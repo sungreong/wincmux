@@ -3,6 +3,8 @@ import vm from "node:vm";
 
 const rendererDir = new URL("../renderer/", import.meta.url);
 const orderedFiles = [
+  "terminal-management.js",
+  "pane-arrangement.js",
   "tauri-adapter.js",
   "terminal-links.js",
   "agent-command-input.js",
@@ -34,7 +36,8 @@ const orderedFiles = [
   "renderer.quickcmd.js",
   "renderer.hidden.js",
   "renderer.mcp.js",
-  "renderer.js"
+  "renderer.js",
+  "ssh-workspace.js"
 ];
 const MAX_RENDERER_LINES = 800;
 

@@ -502,6 +502,68 @@ function setPaneGroupHint(paneId, groupId) {
   persistWorkspaceGroupState();
 }
 
+const terminalManager = window.wincmuxTerminalManagement;
+const terminalMetadata = terminalManager.metadata("wincmux.terminal-management");
+
+function localTerminalSession(paneId) {
+  return state.paneSessions[paneId] ?? state.dormantPaneSessions[paneId]?.session_id ?? null;
+}
+
+function markLocalTerminalUse(paneId) {
+  terminalMetadata.use(localTerminalSession(paneId) ?? paneId);
+}
+
+function updateLocalFavoriteMark(paneId) {
+  const title = state.paneMeta.get(paneId)?.idEl;
+  const favorite = Boolean(terminalMetadata.get(localTerminalSession(paneId) ?? paneId).favorite);
+  if (title && title.dataset.terminalFavorite !== String(favorite)) title.dataset.terminalFavorite = String(favorite);
+}
+
+function toggleLocalFavorite(paneId, key = localTerminalSession(paneId) ?? paneId) {
+  terminalMetadata.toggle(key);
+  updateLocalFavoriteMark(paneId);
+}
+
+function localTerminalRows(workspaceId, groupId) {
+  if (state.selectedWorkspaceId !== workspaceId) return [];
+  const details = (id, sessionId, group, name, hidden) => {
+    const session = state.sessionsById.get(sessionId);
+    const startedAt = Date.parse(session?.started_at);
+    return {
+      id, name, group: group?.name, hidden, version: sessionId,
+      detail: session?.spawn_cmd?.split(/[\\/]/).at(-1),
+      running: session?.status === "running", ended: Boolean(sessionId),
+      startedAt, ...terminalMetadata.get(sessionId ?? id)
+    };
+  };
+  const rows = leafPanes().flatMap(({ pane_id: paneId }, index) => {
+    const group = groupForPane(paneId);
+    return !groupId || group?.id === groupId
+      ? [details(paneId, localTerminalSession(paneId), group, `Terminal ${index + 1}`, false)] : [];
+  });
+  for (const item of state.hiddenPanesByWorkspace[workspaceId] ?? []) {
+    const group = paneGroupById(item.group_id) ?? groupForSession(item.session_id);
+    if (!groupId || group?.id === groupId) {
+      rows.push(details(item.id, item.session_id, group, item.label || "Hidden terminal", true));
+    }
+  }
+  return rows;
+}
+
+function openLocalTerminalManager(groupId, initial) {
+  const ws = selectedWorkspace();
+  if (!ws) return;
+  const group = paneGroupById(groupId);
+  terminalManager.open({
+    name: group ? `${ws.name} · ${group.name}` : ws.name,
+    list: () => localTerminalRows(ws.id, groupId),
+    toggle: row => toggleLocalFavorite(row.id, row.version ?? row.id),
+    warning: "Closing these terminals ends any work running in them.",
+    close: rows => closeManagedLocalTerminals(ws.id, rows),
+    report: setStatus
+  }, initial);
+}
+
 function renderGroupBar() {
   if (!groupBar) {
     return;
@@ -543,6 +605,9 @@ function renderGroupBar() {
     }
     setStatus("Pane group: All");
   });
+  terminalManager.bindMenu(allBtn, allBtn, () => [
+    { label: "Manage terminals", run: () => openLocalTerminalManager(null) }
+  ]);
   groupBar.appendChild(allBtn);
 
   for (const group of state.paneGroups) {
@@ -553,7 +618,7 @@ function renderGroupBar() {
     const count = counts.get(group.id) ?? { panes: 0, running: 0 };
     btn.title = group.name === "Default"
       ? `${group.name}: ${count.panes} pane${count.panes === 1 ? "" : "s"}, ${count.running} running`
-      : `${group.name}: ${count.panes} pane${count.panes === 1 ? "" : "s"}, ${count.running} running. Double-click or right-click to rename.`;
+      : `${group.name}: ${count.panes} pane${count.panes === 1 ? "" : "s"}, ${count.running} running. Double-click to rename.`;
     btn.style.setProperty("--group-color", group.color ?? "#6b7c93");
     btn.textContent = `${group.name} ${count.panes}`;
     btn.addEventListener("click", () => {
@@ -570,12 +635,15 @@ function renderGroupBar() {
         ev.stopPropagation();
         showGroupRenameInput(group, btn);
       });
-      btn.addEventListener("contextmenu", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        showGroupRenameInput(group, btn);
-      });
     }
+    terminalManager.bindMenu(btn, btn, () => [
+      { label: "New terminal in group", run: () => createTerminalInGroup(group.id).catch(err => setStatus(String(err), true)) },
+      group.name !== "Default" && { label: "Rename group", run: () => showGroupRenameInput(group, btn) },
+      { label: "Manage group terminals", run: () => openLocalTerminalManager(group.id) },
+      { label: "Close group terminals…", danger: true,
+        disabled: !localTerminalRows(ws.id, group.id).some(row => !row.favorite),
+        run: () => openLocalTerminalManager(group.id, "unstarred") }
+    ]);
     groupBar.appendChild(btn);
   }
 
@@ -598,6 +666,13 @@ function renderGroupBar() {
     showGroupCreateInput(addBtn);
   });
   groupBar.appendChild(addBtn);
+  const manageBtn = document.createElement("button");
+  manageBtn.type = "button";
+  manageBtn.className = "group-chip terminal-manage-trigger";
+  manageBtn.textContent = "Manage terminals";
+  manageBtn.setAttribute("aria-haspopup", "dialog");
+  manageBtn.addEventListener("click", () => openLocalTerminalManager(state.selectedGroupId));
+  groupBar.appendChild(manageBtn);
 }
 
 function showGroupCreateInput(anchorEl, options = {}) {

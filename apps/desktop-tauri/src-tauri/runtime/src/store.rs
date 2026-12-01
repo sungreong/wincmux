@@ -177,7 +177,7 @@ pub fn load_layout(db: &Connection, workspace_id: &str) -> Result<Layout> {
     }
 }
 
-fn save_layout(db: &Connection, workspace: &str, layout: &Layout) -> Result<()> {
+pub fn save_layout(db: &Connection, workspace: &str, layout: &Layout) -> Result<()> {
     db.execute(
         &format!("INSERT INTO layout_snapshots(workspace_id,payload,updated_at) VALUES(?,?,{NOW})
                   ON CONFLICT(workspace_id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at"),
@@ -504,6 +504,10 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
                         text(p, "target_pane_id")?,
                         text(p, "placement")?,
                     )?;
+                    ok
+                }
+                "layout.arrange" => {
+                    layout.arrange(serde_json::from_value(p["rows"].clone())?)?;
                     ok
                 }
                 _ => return Err(format!("method not found: {method}").into()),

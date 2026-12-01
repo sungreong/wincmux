@@ -318,10 +318,18 @@ function scheduleSessionRefresh() {
   }
   state.streamRefreshTimer = setTimeout(async () => {
     state.streamRefreshTimer = null;
-    await loadSessions();
+    const workspaceId = state.selectedWorkspaceId;
+    await loadSessions(workspaceId);
     await loadWorkspaces();
-    cleanupHiddenSessionsForWorkspace(state.selectedWorkspaceId, true);
+    if (state.selectedWorkspaceId !== workspaceId) return;
+    cleanupHiddenSessionsForWorkspace(workspaceId, true);
+    const hasEnded = leafPanes().some(({ pane_id }) => {
+      const sid = state.paneSessions[pane_id];
+      return sid && !state.runningSessionIds.has(sid);
+    });
     paneApi.normalizePaneSessions();
+    if (hasEnded) await tryRestorePaneSessions(workspaceId);
+    if (state.selectedWorkspaceId !== workspaceId) return;
     paneApi.refreshPaneBindings();
     hiddenRefreshPanesUi();
   }, 80);
@@ -923,6 +931,7 @@ async function startSessionForPane(paneId, options = {}) {
   if (!sid) {
     throw new Error("session.run returned no session_id");
   }
+  terminalMetadata.transfer(existing ?? dormant?.session_id ?? paneId, sid);
   if (accountProfiles && Object.values(accountProfiles).some(Boolean)) localStorage.setItem("wincmux.accounts.session."+sid,JSON.stringify(accountProfiles));
   clearDormantPaneSession(paneId);
   state.paneSessions[paneId] = sid;
@@ -1032,6 +1041,7 @@ async function closeSessionForPane(paneId) {
   }
   await rpc("session.close", { session_id: sid });
   clearPromptDetectorSession(sid);
+  terminalMetadata.transfer(sid, paneId);
   delete state.paneSessions[paneId];
   await loadSessions();
   paneApi.normalizePaneSessions();
@@ -1048,26 +1058,25 @@ async function tryRestorePaneSessions(workspaceId, transitionSeq = null) {
     return;
   }
   const res = await rpc("pane.session.bindings", { workspace_id: workspaceId }).catch(() => null);
-  if (!res?.bindings?.length) return;
-  if (isTransitionStale(transitionSeq, workspaceId)) {
+  if (!res || isTransitionStale(transitionSeq, workspaceId) || workspaceId !== state.selectedWorkspaceId) {
     return;
   }
   clearDormantPaneSessionsForWorkspace(workspaceId);
   const running = new Set(runningSessionsForWorkspace(workspaceId).map((s) => s.id));
+  const hidden = hiddenSessionIdsForWorkspace(workspaceId);
   const currentLeafIds = new Set(leafPanes().map((p) => p.pane_id));
   for (const binding of res.bindings) {
     if (isTransitionStale(transitionSeq, workspaceId)) {
       return;
     }
     const { pane_id, session_id, spawn_cmd, spawn_args, spawn_cwd } = binding;
-    if (!currentLeafIds.has(pane_id)) continue;
+    if (!currentLeafIds.has(pane_id) || hidden.has(session_id)) continue;
     if (running.has(session_id)) {
       state.paneSessions[pane_id] = session_id;
       clearDormantPaneSession(pane_id);
       continue;
     }
-    if (!spawn_cmd) continue;
-    if (!state.paneSessions[pane_id]) {
+    if (!running.has(state.paneSessions[pane_id])) {
       state.dormantPaneSessions[pane_id] = {
         workspace_id: workspaceId,
         pane_id,
@@ -1440,6 +1449,38 @@ async function onClosePane(paneId) {
   setStatus("Pane closed");
   await syncActiveContext();
 }
+async function closeManagedLocalTerminals(workspaceId, rows) {
+  if (state.selectedWorkspaceId !== workspaceId) throw new Error("The terminal list changed. Review the selection again.");
+  const transitionSeq = workspaceTransition.activeTransitionSeq;
+  if (rows.some(row => !row.hidden && state.paneViews.get(row.id)?.overlayEl?.dataset.mode === "starting")) {
+    throw new Error("A selected terminal is still starting. Try again once it is ready.");
+  }
+  let result;
+  try {
+    result = await rpc("layout.close_many", {
+      workspace_id: workspaceId,
+      targets: rows.map(row => ({ id: row.id, session_id: row.version, hidden: row.hidden }))
+    });
+  } catch (error) {
+    await refreshWorkspaceState(workspaceId, { forceLayout: true }, transitionSeq).catch(() => {});
+    throw error;
+  }
+  for (const row of rows) {
+    terminalMetadata.forget(row.version ?? row.id);
+    terminalMetadata.forget(row.id);
+    if (!row.hidden) removePaneFontSize(workspaceId, row.id);
+  }
+  if (isTransitionStale(transitionSeq, workspaceId) || state.selectedWorkspaceId !== workspaceId) return;
+  for (const row of rows) {
+    if (row.hidden) continue;
+    delete state.paneSessions[row.id];
+    delete state.paneGroupHints[row.id];
+    clearDormantPaneSession(row.id);
+  }
+  persistWorkspaceGroupState(workspaceId);
+  state.selectedPaneId = result.focus_pane_id;
+  await refreshWorkspaceState(workspaceId, { forceLayout: true }, transitionSeq);
+}
 async function splitPaneInternal(paneId, direction, options = {}) {
   const { newPaneSessionId = null, autoStartIfMissing = true } = options;
   const ws = selectedWorkspace();
@@ -1462,6 +1503,7 @@ async function splitPaneInternal(paneId, direction, options = {}) {
   });
   const first = res?.pane_ids?.[0] ?? null;
   const second = res?.pane_ids?.[1] ?? null;
+  if (first) terminalMetadata.transfer(previousPaneId, first);
   delete state.paneSessions[previousPaneId];
   setPaneGroupHint(previousPaneId, null);
   const previousDormant = dormantPaneSession(previousPaneId);
@@ -1511,12 +1553,15 @@ async function createTerminalInGroup(groupId) {
   const ws = selectedWorkspace();
   if (!ws || !paneGroupById(groupId)) throw new Error("Select a pane group first.");
   const panes = leafPanes();
+  const reusable = panes.find(({ pane_id }) => !localTerminalSession(pane_id)
+    && state.paneViews.get(pane_id)?.overlayEl?.dataset.mode !== "starting"
+    && (panes.length === 1 || groupForPane(pane_id)?.id === groupId));
   const source = panes.find((pane) => groupForPane(pane.pane_id)?.id === groupId)?.pane_id
     ?? (panes.some((pane) => pane.pane_id === state.selectedPaneId) ? state.selectedPaneId : null)
     ?? panes[0]?.pane_id;
   if (!source) throw new Error("No terminal pane is available.");
-  const result = await splitPaneInternal(source, "horizontal", { autoStartIfMissing: false });
-  const paneId = result?.second;
+  const paneId = reusable?.pane_id
+    ?? (await splitPaneInternal(source, "horizontal", { autoStartIfMissing: false }))?.second;
   if (!paneId) throw new Error("Could not create terminal pane.");
   setPaneGroupHint(paneId, groupId);
   setWorkspaceSelectedGroup(groupId);
@@ -3445,10 +3490,7 @@ function bindEvents() {
     toggleNotificationPanel(),
   );
   if (equalizePanesBtn) {
-    equalizePanesBtn.addEventListener("click", () => {
-      paneApi.equalizePaneSizes();
-      setStatus("Pane sizes equalized");
-    });
+    equalizePanesBtn.addEventListener("click", openLocalPaneArrangement);
   }
   shortcutHelpBtn?.addEventListener("click", () => toggleShortcutHelp());
   shortcutCloseBtn?.addEventListener("click", () => hideShortcutHelp());
@@ -3474,6 +3516,37 @@ function bindEvents() {
   bindWsInfoPanel();
   bindInputAssetPrompt();
   bindKeyboardShortcuts();
+}
+
+function openLocalPaneArrangement() {
+  const workspaceId = state.selectedWorkspaceId;
+  const groupId = state.selectedGroupId;
+  const visiblePaneIds = () => [...paneSurface.querySelectorAll(".pane-leaf")].map(pane => pane.dataset.paneId);
+  const items = visiblePaneIds();
+  window.wincmuxPaneArrangement.open({
+    items,
+    equalize() {
+      paneApi.equalizePaneSizes();
+      setStatus("Pane sizes equalized");
+    },
+    async arrange(rows) {
+      if (workspaceId !== state.selectedWorkspaceId || groupId !== state.selectedGroupId
+          || visiblePaneIds().join(",") !== items.join(",")) {
+        throw new Error("The pane list changed. Open the arrangement menu again.");
+      }
+      const oldSplits = state.panes.filter(pane => pane.split);
+      await rpc("layout.arrange", { workspace_id: workspaceId, rows });
+      await loadPanes(workspaceId);
+      if (state.selectedWorkspaceId !== workspaceId) return;
+      const remaining = new Set(state.panes.map(pane => pane.pane_id));
+      for (const pane of oldSplits) {
+        if (!remaining.has(pane.pane_id)) delete state.splitRatios[`${workspaceId}:${pane.pane_id}`];
+      }
+      saveSplitRatios();
+      paneApi.renderPaneSurface(true);
+      setStatus("Pane grid arranged");
+    }
+  });
 }
 
 const FONT_SCALE_STEPS = [80, 85, 90, 95, 100, 110, 120];

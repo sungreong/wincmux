@@ -1842,58 +1842,15 @@ function fitAllPanes(options = {}) {
   });
 }
 
-function countLeaves(node, paneMap) {
-  if (!node.split) {
-    return 1;
-  }
-  const first = paneMap.get(node.split.first);
-  const second = paneMap.get(node.split.second);
-  return (first ? countLeaves(first, paneMap) : 1) + (second ? countLeaves(second, paneMap) : 1);
-}
-
-function applyEqualFlex(node, paneMap, el) {
-  if (!node.split) {
-    return;
-  }
-  const firstChild = paneMap.get(node.split.first);
-  const secondChild = paneMap.get(node.split.second);
-  const firstLeaves = firstChild ? countLeaves(firstChild, paneMap) : 1;
-  const secondLeaves = secondChild ? countLeaves(secondChild, paneMap) : 1;
-
-  // Children of this split are the first and second .pane-split-item elements
-  const items = Array.from(el.children).filter((c) => c.classList.contains("pane-split-item"));
-  if (items.length === 2) {
-    items[0].style.flex = `${firstLeaves} 1 0`;
-    items[1].style.flex = `${secondLeaves} 1 0`;
-  }
-
-  // Recurse into sub-splits
-  if (firstChild?.split && items[0]) {
-    applyEqualFlex(firstChild, paneMap, items[0]);
-  }
-  if (secondChild?.split && items[1]) {
-    applyEqualFlex(secondChild, paneMap, items[1]);
-  }
-}
-
 function equalizePaneSizes() {
-  if (!state.panes || state.panes.length === 0) {
-    return;
+  for (const split of paneSurface.querySelectorAll(".pane-split[data-split-key]")) {
+    delete state.splitRatios[split.dataset.splitKey];
+    for (const child of [split.firstElementChild, split.lastElementChild]) {
+      if (split.classList.contains("pane-grid-split")) child.style.removeProperty("flex");
+      else child.style.flex = `${child.querySelectorAll(".pane-leaf").length || 1} 1 0`;
+    }
   }
-  // Reset stored ratios
-  state.splitRatios = {};
   saveSplitRatios();
-
-  const paneMap = new Map(state.panes.map((p) => [p.pane_id, p]));
-  const root = state.panes.find((p) => p.parent_id === null);
-  if (!root) {
-    return;
-  }
-  const rootEl = paneSurface.firstElementChild;
-  if (!rootEl) {
-    return;
-  }
-  applyEqualFlex(root, paneMap, rootEl);
 
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
@@ -3083,6 +3040,13 @@ function createPaneLeaf(node, hosts) {
   idEl.className = "pane-id";
   idEl.textContent = `Terminal ${Math.max(0, leafPanes().findIndex((p) => p.pane_id === paneId)) + 1}`;
   idEl.title = `Pane ${paneId}`;
+  idEl.tabIndex = 0;
+  terminalManager.bindMenu(header, idEl, () => [
+    { label: terminalMetadata.get(localTerminalSession(paneId) ?? paneId).favorite ? "Remove favorite" : "Add favorite",
+      run: () => toggleLocalFavorite(paneId) },
+    { label: "Manage group terminals", run: () => openLocalTerminalManager(groupForPane(paneId)?.id) },
+    { label: "Close this terminal…", danger: true, run: () => openLocalTerminalManager(groupForPane(paneId)?.id, paneId) }
+  ]);
   const unreadBadgeEl = document.createElement("span");
   unreadBadgeEl.className = "pane-unread-badge";
   unreadBadgeEl.hidden = true;
@@ -3284,6 +3248,13 @@ function createPaneLeaf(node, hosts) {
   card.addEventListener("pointerleave", () => {
     clearPaneMoveTarget(paneId);
   });
+  card.addEventListener("focusin", event => {
+    if (event.target !== idEl) markLocalTerminalUse(paneId);
+  });
+  card.addEventListener("keydown", event => {
+    if (event.target !== idEl) markLocalTerminalUse(paneId);
+  }, true);
+  card.addEventListener("input", () => markLocalTerminalUse(paneId));
   card.addEventListener("pointerdown", (ev) => {
     if (ev.button !== 0) {
       return;
@@ -3307,6 +3278,7 @@ function createPaneLeaf(node, hosts) {
       return;
     }
     const isTerminalClick = target instanceof HTMLElement && Boolean(target.closest(".pane-terminal-host"));
+    markLocalTerminalUse(paneId);
     selectPane(paneId, { persist: true, focusTerm: false })
       .then(async () => {
         await acknowledgePaneAgent(paneId);
@@ -3391,6 +3363,8 @@ function renderPaneNode(node, paneMap, hosts) {
 
   wrap.append(firstNode, divider, secondNode);
   const splitKey = `${state.selectedWorkspaceId ?? "none"}:${node.pane_id}`;
+  wrap.dataset.splitKey = splitKey;
+  if (node.split.grid_weights) window.wincmuxPaneArrangement.setWeights(wrap, ...node.split.grid_weights);
   makeSplitResizableSafe(wrap, firstNode, secondNode, divider, node.split.direction, splitKey);
   applyStoredSplitRatioSafe(firstNode, secondNode, splitKey, node.split.direction);
   return wrap;
@@ -3882,6 +3856,7 @@ function refreshPaneBindings() {
     const shouldUpdateBinding = meta?._bindingKey !== binding.key;
     if (meta) {
       if (meta.idEl) meta.idEl.textContent = `Terminal ${leaves.findIndex((p) => p.pane_id === paneId) + 1}`;
+      updateLocalFavoriteMark(paneId);
       if (shouldUpdateBinding) {
         meta.statusEl.textContent = binding.statusText;
         meta.statusEl.title = binding.statusTitle;

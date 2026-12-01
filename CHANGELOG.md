@@ -2,6 +2,12 @@
 
 [README](README.md) · [GitHub Releases](https://github.com/sungreong/wincmux/releases)
 
+## 0.2.158 — Terminal cleanup, pane layouts, and remote sidebar
+
+- Select and close multiple terminals in local, SSH, and Docker workspaces, including hidden terminals. Sort by last use or start time and review which sessions will close. Group bulk selection skips favorites by default.
+- Equalize panes in the current layout or rearrange visible panes into a grid with a fixed number of rows or columns. Running sessions stay attached when panes move.
+- Open the SSH and Docker group and terminal menus to rename or favorite items and manage group terminals. The sidebar shows the folder name above the host and path and aligns row actions in a shared column.
+
 ## 0.2.155 — Terminal copy and file viewer improvements
 
 - Drag to select text in local, SSH, or Docker terminals and click Copy. The selection remains available when new output arrives.

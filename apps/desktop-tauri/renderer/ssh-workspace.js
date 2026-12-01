@@ -145,6 +145,8 @@
   let pendingEnvironmentClose;
   const lastPaths = new Map();
   const panes = new Set();
+  const terminalManager = window.wincmuxTerminalManagement;
+  const terminalMetadata = terminalManager.metadata();
   const environments = new Map();
   const viewerPanel = {
     button: el("toggleRemoteViewer"), content: el("workArea"),
@@ -166,7 +168,7 @@
     const node = document.createElement("button");
     node.type = "button";
     node.textContent = label;
-    node.addEventListener("click", fn);
+    if (fn) node.addEventListener("click", fn);
     return node;
   }
 
@@ -615,7 +617,7 @@
     guarded(openProject);
   });
   function createPaneGroup(environment, name = `Group ${++paneGroupNumber}`) {
-    const group = { name, root: document.createElement("div"), hiddenRoot: document.createElement("div"), focused: null };
+    const group = { name, isDefault: !environment.groups.length, favorite: false, root: document.createElement("div"), hiddenRoot: document.createElement("div"), focused: null };
     group.root.className = "pane-group-root";
     group.hiddenRoot.className = "hidden-pane-storage";
     group.hiddenRoot.hidden = true;
@@ -637,13 +639,14 @@
       refitEnvironment(environment);
     }
   }
-  function renderPaneGroups() {
+  function renderPaneGroups(focusGroup = null) {
     const nav = el("paneGroupTabs");
     const environment = activeEnvironment;
     nav.replaceChildren();
     nav.hidden = !environment;
     if (!environment) return;
-    for (const group of environment.groups) {
+    const groups = [...environment.groups].sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || Number(b.favorite) - Number(a.favorite));
+    for (const group of groups) {
       const row = document.createElement("div");
       row.className = "pane-group-tab";
       row.classList.toggle("move-target", Boolean(movingPane && movingPane.group !== group));
@@ -653,26 +656,44 @@
         environment.focused?.focus();
       });
       tab.setAttribute("aria-pressed", String(group === environment.activeGroup));
-      tab.title = `${group.name} · ${[...panes].filter(pane => pane.group === group).length}개 터미널`;
-      row.append(tab);
-      if (environment.groups.length > 1) {
-        const close = button("×", async () => {
-          const members = [...panes].filter(pane => pane.group === group);
-          if (members.length && !window.confirm(`${group.name}의 터미널 ${members.length}개를 종료하고 그룹을 삭제할까요?`)) return;
-          for (const pane of members) await pane.dispose();
-          group.root.remove();
-          group.hiddenRoot.remove();
-          environment.groups.splice(environment.groups.indexOf(group), 1);
-          if (environment.activeGroup === group) switchPaneGroup(environment, environment.groups[0]);
-          else renderPaneGroups();
+      tab.setAttribute("data-i18n-ignore", "");
+      tab.dataset.terminalFavorite = String(group.favorite);
+      function updateGroupName() {
+        const count = [...panes].filter(pane => pane.group === group).length;
+        tab.textContent = group.name;
+        tab.title = `${group.name} · ${window.wincmuxI18n.t(`${count} terminals`)}`;
+      }
+      updateGroupName();
+      const more = paneAction("more", "Group actions");
+      function renameGroup() {
+        renameRemoteTerminalItem("Rename group", "Group name", group.name, 32, name => {
+          if (environment.groups.some(other => other !== group && other.name === name)) {
+            return "A group with this name already exists.";
+          }
+          group.name = name;
+          updateGroupName();
           refreshHiddenPanes();
         });
-        close.className = "group-close";
-        close.title = `${group.name} 삭제`;
-        close.setAttribute("aria-label", `${group.name} 삭제`);
-        row.append(close);
       }
+      terminalManager.bindMenu(tab, tab, () => [
+        { label: "New terminal in group", run: () => guarded(() => {
+          switchPaneGroup(environment, group);
+          return openTerminal("shell");
+        }) },
+        !group.isDefault && { label: "Rename group", run: renameGroup },
+        { label: group.favorite ? "Remove favorite" : "Add favorite", run: () => {
+          group.favorite = !group.favorite;
+          renderPaneGroups(group);
+        } },
+        { label: "Manage group terminals", run: () => openRemoteTerminalManager(environment, group) },
+        { label: "Close group terminals…", danger: true,
+          disabled: !remoteTerminalRows(environment, group).some(row => !row.favorite),
+          run: () => openRemoteTerminalManager(environment, group, "unstarred") },
+        !group.isDefault && { label: "Delete group…", danger: true, run: () => guarded(() => deleteRemotePaneGroup(environment, group)) }
+      ], more);
+      row.append(tab, more);
       nav.append(row);
+      if (group === focusGroup) more.focus({ preventScroll: true });
     }
     nav.append(button("+ 그룹", () => {
       const source = movingPane;
@@ -681,6 +702,87 @@
       status(`${group.name}을 만들었습니다. 이 그룹에서 터미널을 열 수 있습니다.`);
       el("newTerminal").focus();
     }));
+  }
+  const renameDialog = el("renameRemoteTerminalDialog");
+  const renameInput = el("renameRemoteTerminalName");
+  let saveRemoteTerminalName;
+  function renameRemoteTerminalItem(title, label, value, maxLength, save) {
+    if (renameDialog.open) return;
+    el("renameRemoteTerminalTitle").textContent = title;
+    el("renameRemoteTerminalLabel").textContent = label;
+    renameInput.maxLength = maxLength;
+    renameInput.value = value;
+    renameInput.setCustomValidity("");
+    saveRemoteTerminalName = save;
+    renameDialog.showModal();
+    renameInput.select();
+  }
+  el("cancelRemoteTerminalRename").addEventListener("click", () => renameDialog.close());
+  renameInput.addEventListener("input", () => renameInput.setCustomValidity(""));
+  renameDialog.querySelector("form").addEventListener("submit", event => {
+    event.preventDefault();
+    const name = renameInput.value.trim();
+    const message = name ? saveRemoteTerminalName(name) : "Enter a name.";
+    if (message) {
+      renameInput.setCustomValidity(window.wincmuxI18n.t(message));
+      renameInput.reportValidity();
+    } else renameDialog.close();
+  });
+
+  function remoteCloseWarning(environment) {
+    return environment.project.container
+      ? "Closing these terminals ends their running work. The Docker container stays running."
+      : "Closing these terminals ends their running work. The SSH connection stays open.";
+  }
+  async function deleteRemotePaneGroup(environment, group) {
+    const members = [...panes].filter(pane => pane.group === group);
+    const t = window.wincmuxI18n.t;
+    const prompt = members.length
+      ? t(`Delete group ${group.name} and close all ${members.length} terminals in it?`) + "\n" + t(remoteCloseWarning(environment))
+      : t(`Delete group ${group.name}?`);
+    if (!window.confirm(prompt)) return;
+    for (const pane of members) await pane.dispose();
+    group.root.remove();
+    group.hiddenRoot.remove();
+    environment.groups.splice(environment.groups.indexOf(group), 1);
+    if (environment.activeGroup === group) switchPaneGroup(environment, environment.groups[0]);
+    else renderPaneGroups();
+    refreshHiddenPanes();
+  }
+  function remoteTerminalRows(environment, group) {
+    if (environments.get(environment.key) !== environment) return [];
+    return [...panes].filter(pane => pane.environment === environment && (!group || pane.group === group)).map(pane => ({
+      id: pane.managementId, version: pane.id ?? null, name: pane.heading.textContent,
+      group: pane.group.name, hidden: pane.hidden, running: !pane.ended, ended: pane.ended,
+      startedAt: pane.startedAt, ...terminalMetadata.get(pane.managementId)
+    }));
+  }
+  function toggleRemoteFavorite(pane) {
+    terminalMetadata.toggle(pane.managementId);
+    pane.heading.dataset.terminalFavorite = String(terminalMetadata.get(pane.managementId).favorite);
+  }
+  function openRemoteTerminalManager(environment, group, initial) {
+    const recordFor = row => [...panes].find(pane => pane.managementId === row.id);
+    terminalManager.open({
+      name: group ? `${environment.tab.title} · ${group.name}` : environment.tab.title,
+      list: () => remoteTerminalRows(environment, group),
+      toggle: row => { const pane = recordFor(row); if (pane) toggleRemoteFavorite(pane); },
+      warning: remoteCloseWarning(environment),
+      async close(rows) {
+        const selected = rows.map(recordFor);
+        if (selected.some(pane => !pane || (!pane.id && !pane.ended))) {
+          throw new Error("A selected terminal is still starting. Try again once it is ready.");
+        }
+        try {
+          for (const pane of selected) await pane.dispose(true, false);
+        } finally {
+          updateEqualize();
+          refreshHiddenPanes();
+          if (activeEnvironment === environment) renderPaneGroups();
+        }
+      },
+      report: status
+    }, initial);
   }
   function refreshHiddenPanes() {
     const hidden = [...panes].filter(pane => pane.environment === activeEnvironment && pane.hidden);
@@ -738,20 +840,32 @@
       const root = document.createElement("div");
       root.className = "environment-panes";
       const name = dockerItems.find(item => item.ID === project.container)?.Names || (project.container ? "Docker" : "SSH 서버");
-      const tab = button(`${name} · ${project.path}`, () => guarded(async () => {
+      const tab = button("", () => guarded(async () => {
         await switchEnvironment(environment);
         environment.focused?.focus();
       }));
       tab.title = `${name} · ${project.path}`;
+      tab.setAttribute("aria-label", tab.title);
+      const folder = document.createElement("span");
+      folder.className = "environment-label";
+      folder.setAttribute("data-i18n-ignore", "");
+      folder.textContent = project.path.split("/").filter(Boolean).at(-1) || project.path;
+      const location = document.createElement("span");
+      location.className = "environment-location";
+      location.textContent = tab.title;
+      tab.append(folder, location);
       const controls = document.createElement("div");
       controls.className = "environment-tab";
       controls.append(tab);
       environment = { key, project, root, tab, controls, open: false, view: "files", folder: "", treeOpen: new Set(), page: 0, focused: null, groups: [], activeGroup: null };
       const close = paneAction("closePane", `${name} 작업환경 닫기`, () => requestEnvironmentClose(environment));
       close.classList.add("environment-close");
-      const settings = button("⋯", () => accounts.workspace(accountContext(environment)));
-      settings.title = "기본 프로필"; settings.setAttribute("aria-label", settings.title);
-      controls.append(settings, close);
+      const settings = paneAction("more", "Workspace actions");
+      terminalManager.bindMenu(tab, tab, () => [
+        { label: "Manage terminals", run: () => openRemoteTerminalManager(environment) },
+        { label: "Default profiles", run: () => accounts.workspace(accountContext(environment)) }
+      ], settings);
+      controls.append(close, settings);
       environments.set(key, environment);
       el("panes").append(root);
       el("environmentTabs").append(controls);
@@ -1076,13 +1190,20 @@
     if (launch !== "shell") pane.dataset.agent = launch;
     const label = document.createElement("header");
     const heading = document.createElement("strong");
-    heading.textContent = install ? `${launchLabels[install.tool]} 설치 ${++paneNumber}` : `${launchLabels[launch]}${resumeId || resumePicker ? " resume" : ""} ${++paneNumber}`;
-    const installHeading = heading.textContent;
+    heading.setAttribute("data-i18n-ignore", "");
+    let terminalName = install ? `${launchLabels[install.tool]} 설치 ${++paneNumber}` : `${launchLabels[launch]}${resumeId || resumePicker ? " resume" : ""} ${++paneNumber}`;
+    let terminalDetail = "";
+    function updateTerminalHeading(detail = terminalDetail) {
+      terminalDetail = detail;
+      heading.textContent = terminalDetail ? `${terminalName} · ${terminalDetail}` : terminalName;
+      heading.title = `${heading.textContent} · ${containerName} · ${project.path}`;
+    }
+    updateTerminalHeading();
     const installStartedAt = install ? Date.now() : 0;
     let installFinished = false;
     let installBuffer = '';
     const installTimer = install ? setInterval(() => {
-      if (!installFinished) heading.textContent = `${installHeading} · ${Math.floor((Date.now() - installStartedAt) / 1000)}초 경과`;
+      if (!installFinished) updateTerminalHeading(`${Math.floor((Date.now() - installStartedAt) / 1000)}초 경과`);
     }, 1000) : null;
     const finishInstall = code => {
       if (installFinished || !install) return;
@@ -1090,14 +1211,13 @@
       clearInterval(installTimer);
       const elapsed = Math.round((Date.now() - installStartedAt) / 1000);
       if (code === 0) {
-        heading.textContent = `${installHeading} · 완료`;
+        updateTerminalHeading("완료");
         status(`${launchLabels[install.tool]} 설치와 실행 확인 완료 (${elapsed}초). + ${launchLabels[install.tool]}를 눌러 시작하세요.`);
       } else {
-        heading.textContent = `${installHeading} · 실패`;
+        updateTerminalHeading("실패");
         alert(`${launchLabels[install.tool]} 설치 실패 (종료 코드 ${code}, ${elapsed}초). 터미널 출력의 오류를 확인하세요.`);
       }
     };
-    heading.title = `${containerName} · ${project.path}`;
     const surface = document.createElement("div");
     surface.className = "term";
     const links = window.wincmuxTerminalLinks.create(alert);
@@ -1145,15 +1265,21 @@
     const observer = new ResizeObserver(fitTerminal);
     const record = {
       node: pane,
+      heading,
+      managementId: crypto.randomUUID(),
+      startedAt: Date.now(),
+      ended: false,
       environment,
       group,
       hidden: false,
       launch,
       fit: fitTerminal,
       focus: () => term.focus(),
-      async dispose(remote = true) {
+      async dispose(remote = true, refresh = true) {
+        if (remote && id && panes.has(record)) await rpc("terminal-close", { id });
         if (movingPane === record) clearPaneMove();
         if (!panes.delete(record)) return;
+        terminalMetadata.forget(record.managementId);
         if (installTimer) clearInterval(installTimer);
         const refocus = remote && pane.contains(document.activeElement);
         closed = true;
@@ -1165,19 +1291,34 @@
         else window.wincmuxRemoteLayout.remove(pane);
         if (record.group.focused === record) record.group.focused = [...panes].findLast(item => item.group === record.group && !item.hidden) ?? null;
         if (environment.focused === record) environment.focused = record.group.focused;
-        updateEqualize();
-        refreshHiddenPanes();
-        if (environment === activeEnvironment) renderPaneGroups();
+        if (refresh) {
+          updateEqualize();
+          refreshHiddenPanes();
+          if (environment === activeEnvironment) renderPaneGroups();
+        }
         if (refocus) {
           if (environment.focused) environment.focused.focus();
           else el("newTerminal").focus();
         }
-        if (remote && id) await rpc("terminal-close", { id });
       }
     };
     const title = document.createElement("div");
     title.className = "pane-title";
     title.append(heading);
+    heading.tabIndex = 0;
+    const more = paneAction("more", "Terminal actions");
+    terminalManager.bindMenu(label, heading, () => [
+      { label: "Rename terminal", run: () => renameRemoteTerminalItem("Rename terminal", "Terminal name", terminalName, 64, name => {
+        terminalName = name;
+        updateTerminalHeading();
+        refreshHiddenPanes();
+      }) },
+      { label: terminalMetadata.get(record.managementId).favorite ? "Remove favorite" : "Add favorite",
+        run: () => toggleRemoteFavorite(record) },
+      { label: "Manage group terminals", run: () => openRemoteTerminalManager(environment, record.group) },
+      { label: "Close this terminal…", danger: true,
+        run: () => openRemoteTerminalManager(environment, record.group, record.managementId) }
+    ], more);
     let profileTool = launch;
     const accountBtn = accounts.button("", () => accounts.choose(ctx, profileTool, selected[profileTool], (tool, id, replace) => guarded(async () => {
       const check = await rpc("account-status",{tool,account_profiles:{...selected,[tool]:id},source_terminal_id:record.id});
@@ -1223,7 +1364,7 @@
     splitRight.disabled = splitDown.disabled = true;
     const writeClipboard = text => invoke("desktop_action", {action:"clipboard-write", params:{text}});
     const copy = window.wincmuxTerminalCopy.button(() => term, writeClipboard);
-    actions.append(copy, sizeDown, sizeUp, splitRight, splitDown, movePane, find, hide, showPaneFiles, close);
+    actions.append(copy, sizeDown, sizeUp, splitRight, splitDown, movePane, find, hide, showPaneFiles, more, close);
     label.append(title, actions);
     pane.append(label, surface);
     if (composer) pane.append(composer.panel);
@@ -1239,8 +1380,14 @@
       if (movingPane === record) { clearPaneMove(); status("터미널 이동을 취소했습니다."); return; }
       if (movingPane.group === record.group) movePaneToPlacement(movingPane, record, paneDropDirection(pane, event.clientX, event.clientY));
     }, true);
-    pane.addEventListener("focusin", () => { environment.focused = record.group.focused = record; });
+    pane.addEventListener("focusin", event => {
+      if (event.target === heading || more.contains(event.target)) return;
+      environment.focused = record.group.focused = record;
+      terminalMetadata.use(record.managementId);
+    });
+    pane.addEventListener("input", () => terminalMetadata.use(record.managementId));
     pane.addEventListener("keydown", event => {
+      if (event.target !== heading && !more.contains(event.target)) terminalMetadata.use(record.managementId);
       if (event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph") || !["KeyQ", "KeyP", "KeyH"].includes(event.code) || !event.ctrlKey || !event.altKey || event.shiftKey || event.metaKey) return;
       event.preventDefault();
       event.stopPropagation();
@@ -1286,7 +1433,7 @@
         record.launch = "shell";
         showAccount("shell");
         pane.removeAttribute("data-agent");
-        heading.textContent += " · 셸";
+        updateTerminalHeading("셸");
         if (message.abandoned) status(`에이전트가 종료되어 대기 입력 ${message.abandoned}개를 취소했습니다.`);
         ensureShellComposer();
         if (refocus) shellComposer.input.focus();
@@ -1294,9 +1441,10 @@
       }
       if (message.closed) {
         closed = true;
+        record.ended = true;
         if (install && !installFinished) finishInstall(message.exit ?? '연결 종료');
         if (composer) composer.close();
-        else heading.textContent += " · 종료됨";
+        else updateTerminalHeading("종료됨");
         shellComposer?.close();
       }
     };
@@ -1371,7 +1519,7 @@
   function chooseSplit(source, direction) {
     if (!source.id || busy || el("splitLauncher").open) return;
     pendingSplit = { source, direction };
-    el("splitProject").textContent = source.environment.tab.textContent;
+    el("splitProject").textContent = source.environment.tab.title;
     el("splitLauncherTitle").textContent = direction === "right" ? "오른쪽 pane에서 실행" : "아래 pane에서 실행";
     el("splitLauncher").showModal();
   }
@@ -1482,16 +1630,48 @@
   }
   el("cancelMoveRemotePane").addEventListener("click", () => el("moveRemotePaneDialog").close());
   function updateEqualize() {
-    el("equalizeRemotePanes").hidden = !activeEnvironment?.activeGroup?.root.querySelector(".pane-split");
+    const root = activeEnvironment?.activeGroup?.root;
+    const visibleCount = root?.querySelectorAll(".pane").length ?? 0;
+    el("equalizeRemotePanes").hidden = visibleCount < 2;
+    if (root) window.wincmuxRemoteLayout.updateGridWidth(root);
     for (const pane of panes) {
       pane.moveButton.disabled = pane.hidden || (![...panes].some(other => other !== pane && other.group === pane.group && !other.hidden) && pane.environment.groups.length < 2);
     }
   }
-  el("equalizeRemotePanes").addEventListener("click", () => {
-    if (!activeEnvironment) return;
-    window.wincmuxRemoteLayout.equalize(activeEnvironment.activeGroup.root);
-    refitEnvironment(activeEnvironment);
+  function equalizeRemotePaneSizes(environment) {
+    window.wincmuxRemoteLayout.equalize(environment.activeGroup.root);
+    refitEnvironment(environment);
     status("터미널 크기를 균등하게 배분했습니다.");
+  }
+  el("equalizeRemotePanes").addEventListener("click", () => {
+    const environment = activeEnvironment;
+    const group = environment?.activeGroup;
+    if (!group) return;
+    const list = () => [...group.root.querySelectorAll(".pane")];
+    const items = list();
+    window.wincmuxPaneArrangement.open({
+      items,
+      equalize: () => equalizeRemotePaneSizes(environment),
+      arrange(rows) {
+        const current = list();
+        if (environment !== activeEnvironment || environment.activeGroup !== group
+            || current.length !== items.length || current.some((pane, index) => pane !== items[index])) {
+          throw new Error("The pane list changed. Open the arrangement menu again.");
+        }
+        if (movingPane) clearPaneMove();
+        window.wincmuxRemoteLayout.arrange(group.root, rows);
+        updateEqualize();
+        refitEnvironment(environment);
+        status("Pane grid arranged");
+      }
+    });
+  });
+  document.addEventListener("keydown", event => {
+    if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.code === "KeyE"
+        && !event.isComposing && !document.querySelector("dialog:modal") && !el("equalizeRemotePanes").hidden) {
+      event.preventDefault();
+      equalizeRemotePaneSizes(activeEnvironment);
+    }
   });
 
   async function setViewerOpen(open) {

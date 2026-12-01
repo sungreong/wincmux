@@ -6,7 +6,7 @@ use crate::{
     store::{self, id, text, Result, NOW},
     terminal::{hidden_command, History, Spawned, Terminal},
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -760,6 +760,12 @@ impl Core {
                 self.close_session(text(&p, "session_id")?)?;
                 Ok(ok)
             }
+            "layout.close_many" => self.close_panes(&p),
+            "layout.close" | "layout.swap" | "layout.move" | "hidden.add" | "hidden.remove"
+            | "session.delete" => {
+                let _change = self.changes.lock().unwrap();
+                store::dispatch(&self.db.lock().unwrap(), method, &p)
+            }
             "workspace.delete" => {
                 let _change = self.changes.lock().unwrap();
                 let workspace = text(&p, "id")?;
@@ -877,7 +883,8 @@ impl Core {
                 Ok(result)
             }
             "group.create" | "group.rename" | "group.delete" | "session.group.set"
-            | "layout.split" | "layout.focus" | "pane.session.bind" => {
+            | "layout.split" | "layout.focus" | "layout.arrange" | "pane.session.bind" => {
+                let _change = self.changes.lock().unwrap();
                 let workspace_id = if method == "group.rename" || method == "group.delete" {
                     self.db.lock().unwrap().query_row(
                         "SELECT workspace_id FROM pane_groups WHERE id=?",
@@ -1125,6 +1132,106 @@ impl Core {
         );
         let end = session.terminal.history.lock().unwrap().end_offset();
         self.emit_exit(sid, Some(&session.terminal.workspace), status, code, end);
+    }
+
+    fn close_panes(&self, request: &Value) -> Result<Value> {
+        const CHANGED: &str = "The terminal list changed. Review the selection again.";
+        let _change = self.changes.lock().unwrap();
+        let workspace = text(request, "workspace_id")?;
+        let targets = request["targets"]
+            .as_array()
+            .filter(|items| !items.is_empty())
+            .ok_or("missing terminal selection")?;
+        let mut pane_ids = HashSet::new();
+        let mut hidden_ids = HashSet::new();
+        let mut sessions = HashSet::new();
+        let (layout, focus, running) = {
+            let db = self.db.lock().unwrap();
+            let mut layout = store::load_layout(&db, workspace)?;
+            for target in targets {
+                let id = text(target, "id")?;
+                let expected = target.get("session_id").ok_or(CHANGED)?;
+                let actual: Option<String> = if target["hidden"] == true {
+                    hidden_ids.insert(id);
+                    Some(
+                        db.query_row(
+                            "SELECT session_id FROM hidden_sessions WHERE workspace_id=? AND id=?",
+                            params![workspace, id],
+                            |row| row.get(0),
+                        )
+                        .optional()?
+                        .ok_or(CHANGED)?,
+                    )
+                } else {
+                    pane_ids.insert(id);
+                    db.query_row(
+                        "SELECT session_id FROM pane_session_bindings WHERE workspace_id=? AND pane_id=?",
+                        params![workspace, id], |row| row.get(0),
+                    ).optional()?
+                };
+                if *expected != json!(actual) {
+                    return Err(CHANGED.into());
+                }
+                if let Some(sid) = actual {
+                    sessions.insert(sid);
+                }
+            }
+            let focus = layout.close_many(&pane_ids).map_err(|_| CHANGED)?;
+            let mut running = Vec::new();
+            for sid in sessions {
+                let live = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND workspace_id=? AND status='running')",
+                    params![sid, workspace], |row| row.get::<_, bool>(0),
+                )?;
+                if !live {
+                    continue;
+                }
+                let mut statement = db.prepare_cached(
+                    "SELECT pane_id FROM pane_session_bindings WHERE workspace_id=?1 AND session_id=?2
+                     UNION ALL SELECT id FROM hidden_sessions WHERE workspace_id=?1 AND session_id=?2",
+                )?;
+                for reference in
+                    statement.query_map(params![workspace, sid], |row| row.get::<_, String>(0))?
+                {
+                    let reference = reference?;
+                    if !pane_ids.contains(reference.as_str())
+                        && !hidden_ids.contains(reference.as_str())
+                    {
+                        return Err("A selected session is also open in another pane. Select all of its panes to close it.".into());
+                    }
+                }
+                running.push(sid);
+            }
+            (layout, focus, running)
+        };
+        for sid in running {
+            self.close_session(&sid)?;
+        }
+        {
+            let db = self.db.lock().unwrap();
+            let tx = db.unchecked_transaction()?;
+            for id in &pane_ids {
+                tx.execute(
+                    "DELETE FROM pane_session_bindings WHERE workspace_id=? AND pane_id=?",
+                    params![workspace, id],
+                )?;
+            }
+            for id in hidden_ids {
+                tx.execute(
+                    "DELETE FROM hidden_sessions WHERE workspace_id=? AND id=?",
+                    params![workspace, id],
+                )?;
+            }
+            if !pane_ids.is_empty() {
+                store::save_layout(&tx, workspace, &layout)?;
+            }
+            tx.commit()?;
+        }
+        self.emit(
+            "workspace.structure_changed",
+            json!({"workspace_id":workspace,"change":"layout.close_many"}),
+        );
+        Ok(json!({"focus_pane_id":focus}))
     }
 
     fn close_session(&self, sid: &str) -> Result<()> {

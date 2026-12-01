@@ -39,7 +39,7 @@ module.exports = async function checkDockerProfiles(main, port, app, artifacts) 
     await ev('document.querySelector(".account-dialog[open] input").value="개인 Codex";document.querySelector(".account-dialog[open] form").requestSubmit()');
     await until(()=>ev('document.querySelectorAll(".pane").length===3 && !document.querySelector("#newTerminal").disabled'),"second login terminal");
     await until(()=>ev('Object.keys(localStorage).filter(k=>k.startsWith("wincmux.accounts.v1.")).every(k=>{const v=JSON.parse(localStorage.getItem(k));return !Array.isArray(v)||!v.some(row=>row.pending)})'),"login identity verified",30000);
-    await ev('document.querySelector(".environment-tab button:nth-child(2)").click()');
+    await ev('document.querySelector(".environment-tab [data-action=more]").click(); [...document.querySelectorAll(".terminal-context-menu:popover-open button")].find(b=>window.wincmuxI18n.t(b.textContent,"en")==="Default profiles").click()');
     await until(()=>ev('document.querySelectorAll(".account-dialog[open] select").length===2'),"workspace defaults");
     const profileId=await ev('(()=>{const s=document.querySelectorAll(".account-dialog select")[1];s.selectedIndex=1;document.querySelector(".account-dialog section button").click();return s.value})()');
     assert.match(profileId,/^[a-f0-9-]{36}$/);

@@ -10,7 +10,9 @@ async function run() {
   const root = path.resolve(__dirname, '../../..');
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wincmux-remote-layout-'));
   const port = await portNumber();
-  const child = spawn(path.join(root, 'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'), ['--benchmark-hidden'], {
+  const executable = process.env.WINCMUX_REMOTE_LAYOUT_TEST_EXE
+    || path.join(root, 'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe');
+  const child = spawn(executable, ['--benchmark-hidden'], {
     windowsHide: true, stdio: 'ignore', env: {
       ...process.env,
       WINCMUX_TAURI_DATA_DIR: path.join(temp, 'data'),
@@ -65,7 +67,7 @@ async function run() {
     assert.deepEqual(result, {
       movedLeft: true, left: true, movedUp: true, up: true, skewed: true, equal: true,
       horizontalEqual: true, verticalEqual: true, intact: true, remaining: 2,
-      equalizeLabel: '모든 pane 크기 균등 배분', moveDialog: true
+      equalizeLabel: 'pane 배치', moveDialog: true
     });
     console.log('Docker pane move, equalize, and removal passed in WebView2.');
   } finally {

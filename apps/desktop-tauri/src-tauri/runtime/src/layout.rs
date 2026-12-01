@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -7,6 +7,8 @@ pub struct Split {
     direction: String,
     first: String,
     second: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grid_weights: Option<[usize; 2]>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -82,6 +84,7 @@ impl Layout {
             direction: direction.into(),
             first: first.clone(),
             second: second.clone(),
+            grid_weights: None,
         });
         self.panes.insert(
             first.clone(),
@@ -156,6 +159,136 @@ impl Layout {
         Ok(focus)
     }
 
+    pub fn close_many(&mut self, ids: &HashSet<&str>) -> Result<String, String> {
+        let mut surviving_focus = None;
+        let mut leaves = 0;
+        for pane in self.panes.values().filter(|pane| pane.split.is_none()) {
+            leaves += 1;
+            if pane.is_focused && !ids.contains(pane.pane_id.as_str()) {
+                surviving_focus = Some(pane.pane_id.clone());
+            }
+        }
+        for id in ids {
+            self.leaf(id)?;
+        }
+        if ids.len() == leaves {
+            *self = Self::default();
+            return Ok(self.root_pane_id.clone());
+        }
+        let mut focus = self
+            .panes
+            .values()
+            .find(|pane| pane.is_focused)
+            .map(|pane| pane.pane_id.clone())
+            .unwrap_or_else(|| self.root_pane_id.clone());
+        // Use the saved pane order so fallback focus is deterministic.
+        let targets: Vec<_> = self
+            .panes
+            .keys()
+            .filter(|id| ids.contains(id.as_str()))
+            .cloned()
+            .collect();
+        for id in targets {
+            focus = self.close(&id)?;
+        }
+        if let Some(survivor) = surviving_focus {
+            self.focus(&survivor)?;
+            focus = survivor;
+        }
+        Ok(focus)
+    }
+
+    pub fn arrange(&mut self, rows: Vec<Vec<String>>) -> Result<(), String> {
+        let mut targets = HashSet::new();
+        for row in &rows {
+            if row.is_empty() {
+                return Err("empty pane row".into());
+            }
+            for id in row {
+                self.leaf(id)?;
+                if !targets.insert(id.as_str()) {
+                    return Err("duplicate pane in layout".into());
+                }
+            }
+        }
+        if targets.len() < 2 {
+            return Err("at least two panes are required".into());
+        }
+        let row_roots: Vec<_> = rows
+            .iter()
+            .map(|row| self.combine(row, "horizontal"))
+            .collect();
+        let mut replacement = Some(self.combine(&row_roots, "vertical"));
+        let root = self.root_pane_id.clone();
+        self.root_pane_id = self
+            .replace_arranged(root, &targets, &mut replacement)
+            .expect("validated panes belong to the layout");
+        self.panes.get_mut(&self.root_pane_id).unwrap().parent_id = None;
+        Ok(())
+    }
+
+    fn combine(&mut self, roots: &[String], direction: &str) -> String {
+        if roots.len() == 1 {
+            return roots[0].clone();
+        }
+        let middle = roots.len() / 2;
+        let first = self.combine(&roots[..middle], direction);
+        let second = self.combine(&roots[middle..], direction);
+        let id = Uuid::new_v4().to_string();
+        for child in [&first, &second] {
+            self.panes.get_mut(child).unwrap().parent_id = Some(id.clone());
+        }
+        self.panes.insert(
+            id.clone(),
+            Pane {
+                pane_id: id.clone(),
+                parent_id: None,
+                is_focused: false,
+                split: Some(Split {
+                    direction: direction.into(),
+                    first,
+                    second,
+                    grid_weights: Some([middle, roots.len() - middle]),
+                }),
+            },
+        );
+        id
+    }
+
+    fn replace_arranged(
+        &mut self,
+        id: String,
+        targets: &HashSet<&str>,
+        replacement: &mut Option<String>,
+    ) -> Option<String> {
+        if targets.contains(id.as_str()) {
+            return replacement.take();
+        }
+        let Some(split) = self.panes[&id].split.clone() else {
+            return Some(id);
+        };
+        let first = self.replace_arranged(split.first, targets, replacement);
+        let second = self.replace_arranged(split.second, targets, replacement);
+        match (first, second) {
+            (Some(first), Some(second)) => {
+                for child in [&first, &second] {
+                    self.panes.get_mut(child).unwrap().parent_id = Some(id.clone());
+                }
+                let split = self.panes.get_mut(&id).unwrap().split.as_mut().unwrap();
+                if split.first != first || split.second != second {
+                    split.grid_weights = None;
+                }
+                split.first = first;
+                split.second = second;
+                Some(id)
+            }
+            (first, second) => {
+                self.panes.remove(&id);
+                first.or(second)
+            }
+        }
+    }
+
     pub fn move_pane(&mut self, source: &str, target: &str, placement: &str) -> Result<(), String> {
         if source == target {
             return Ok(());
@@ -187,6 +320,7 @@ impl Layout {
                     direction: direction.into(),
                     first: first.into(),
                     second: second.into(),
+                    grid_weights: None,
                 }),
             },
         );

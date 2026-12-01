@@ -120,7 +120,7 @@
           <button type="button" id="remoteConversationBtn" title="현재 작업환경의 Claude·Codex 저장 대화 조회 및 재개" aria-haspopup="dialog">대화 이력</button>
           <button type="button" id="hiddenRemotePanes" title="숨긴 터미널 보기" aria-haspopup="dialog">숨김 (0)</button>
           <div class="terminal-tools" role="group" aria-label="터미널 보기">
-            <button type="button" id="equalizeRemotePanes" class="icon-control" data-icon="equalize" title="모든 pane 크기 균등 배분" aria-label="모든 pane 크기 균등 배분" hidden></button>
+            <button type="button" id="equalizeRemotePanes" class="icon-control" data-icon="equalize" title="Arrange panes" aria-label="Arrange panes" aria-haspopup="dialog" hidden></button>
             <button type="button" id="toggleRemoteViewer" class="icon-control" data-icon="files" title="파일 보기" aria-label="파일 보기" aria-expanded="false" aria-pressed="false" aria-controls="remoteViewer"></button>
           </div>
         </header>
@@ -217,6 +217,17 @@
   <div id="hiddenRemotePanesList"></div>
   <footer><button type="button" id="closeHiddenRemotePanes">닫기</button></footer>
 </dialog>
+<dialog id="renameRemoteTerminalDialog" aria-labelledby="renameRemoteTerminalTitle">
+  <form>
+    <h2 id="renameRemoteTerminalTitle"></h2>
+    <label id="renameRemoteTerminalLabel" for="renameRemoteTerminalName"></label>
+    <input id="renameRemoteTerminalName" type="text" required autofocus>
+    <div class="dialog-actions">
+      <button type="button" id="cancelRemoteTerminalRename">Cancel</button>
+      <button type="submit">Rename</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="moveRemotePaneDialog" aria-labelledby="moveRemotePaneTitle">
   <h2 id="moveRemotePaneTitle">터미널 배치 변경</h2>
   <p id="moveRemotePaneSource"></p>
@@ -298,6 +309,9 @@
 </dialog>
 <script src="./i18n.catalog.js"></script>
 <script src="./i18n.js"></script>
+<link rel="stylesheet" href="./terminal-management.css">
+<script src="./terminal-management.js"></script>
+<script src="./pane-arrangement.js"></script>
 <script src="./vendor/xterm.js"></script>
 <script src="./vendor/addon-fit.js"></script>
 <script src="./vendor/addon-search.js"></script>

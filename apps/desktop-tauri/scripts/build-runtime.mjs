@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 await import("./build-ui.mjs");
 const root = fileURLToPath(new URL("../src-tauri/", import.meta.url));
 const debug = process.argv.includes("--debug");
+const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : resolve(root, "target");
 execFileSync("cargo", ["build", "--locked", "--manifest-path", `${root}/Cargo.toml`, "-p", "wincmux-runtime", "--bins", ...(debug ? [] : ["--release"])], { stdio: "inherit", windowsHide: true });
 const target = execFileSync("rustc", ["--print", "host-tuple"], { encoding: "utf8", windowsHide: true }).trim();
 mkdirSync(`${root}/binaries`, { recursive: true });
-copyFileSync(`${root}/target/${debug ? "debug" : "release"}/wincmux-core.exe`, `${root}/binaries/wincmux-core-${target}.exe`);
-copyFileSync(`${root}/target/${debug ? "debug" : "release"}/wincmux-capture.exe`, `${root}/binaries/wincmux-capture-${target}.exe`);
+copyFileSync(resolve(targetDir, debug ? "debug" : "release", "wincmux-core.exe"), `${root}/binaries/wincmux-core-${target}.exe`);
+copyFileSync(resolve(targetDir, debug ? "debug" : "release", "wincmux-capture.exe"), `${root}/binaries/wincmux-capture-${target}.exe`);
