@@ -195,7 +195,7 @@
         : ready
           ? hook?.active && hook?.agent_id
             ? `${hook.provider} · 훅 연결됨 · 이 터미널 세션에 고정`
-            : '훅 없이 자동 감지 · 실행 중인 Codex·Claude·Gemini와 터미널 입력 대기를 확인합니다.'
+            : '훅 없이 자동 감지 · 실행 중인 Codex·Claude와 터미널 입력 대기를 확인합니다.'
           : '실행 중인 터미널을 선택해 주세요.';
       panel.querySelector('.followup-save').disabled = !ready || panel.dataset.saving === '1';
     }

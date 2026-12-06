@@ -3,6 +3,8 @@ import vm from "node:vm";
 
 const rendererDir = new URL("../renderer/", import.meta.url);
 const orderedFiles = [
+  "team-inventory.js",
+  "team-view.js",
   "terminal-management.js",
   "pane-arrangement.js",
   "tauri-adapter.js",

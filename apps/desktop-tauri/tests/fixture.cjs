@@ -105,9 +105,12 @@ process.stdin.on("data", (data) => {
     ];
     process.stdout.write("\x1b[2J\x1b[H" + lines.join("\r\n") + "\r\n");
   }
-  const ping = /^#ping:(\d+)#$/.exec(pending);
+  const ping = /^#(activity-ping|ping):(\d+)#$/.exec(pending);
   if (ping) {
     pending = "";
-    process.stdout.write("PONG:" + ping[1] + ":END\r\n");
+    if (ping[1] === "activity-ping") {
+      process.stdout.write("\x1b]7501;state=" + (Number(ping[2]) % 2 ? "blocked" : "working") + ":app=fixture\x1b\\");
+    }
+    process.stdout.write("PONG:" + ping[2] + ":END\r\n");
   }
 });

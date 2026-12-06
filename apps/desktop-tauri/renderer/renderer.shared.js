@@ -621,6 +621,11 @@ function renderGroupBar() {
       : `${group.name}: ${count.panes} pane${count.panes === 1 ? "" : "s"}, ${count.running} running. Double-click to rename.`;
     btn.style.setProperty("--group-color", group.color ?? "#6b7c93");
     btn.textContent = `${group.name} ${count.panes}`;
+    btn.dataset.activityGroup = group.id;
+    const groupSummary = document.createElement("small");
+    groupSummary.className = "activity-summary";
+    btn.append(groupSummary);
+    window.wincmuxActivity.renderSummary(groupSummary, localGroupStates(group.id));
     btn.addEventListener("click", () => {
       setWorkspaceSelectedGroup(group.id);
       renderGroupBar();
@@ -1578,7 +1583,16 @@ function applyAgentState(row) {
   state.agentStates.set(row.session_id, row);
 }
 
+function localGroupStates(groupId) {
+  const rows = localTerminalRows(state.selectedWorkspaceId, groupId);
+  return rows.map(row => state.agentStates.get(row.version));
+}
+
 function renderAgentPaneStates() {
+  for (const button of groupBar.querySelectorAll("[data-activity-group]")) {
+    window.wincmuxActivity.renderSummary(button.querySelector(".activity-summary"), localGroupStates(button.dataset.activityGroup));
+  }
+  window.refreshLocalActivity?.();
   for (const [paneId, meta] of state.paneMeta) {
     const row = state.agentStates.get(state.paneSessions[paneId]);
     let badge = meta.statusEl.parentElement.querySelector(".agent-status");
@@ -1612,12 +1626,7 @@ function renderAgentPaneStates() {
 }
 
 function agentWorkspaceSummary(workspaceId) {
-  const counts = {};
-  for (const row of state.agentStates.values()) {
-    if (row.workspace_id === workspaceId && row.source !== "none") counts[row.state] = (counts[row.state] ?? 0) + 1;
-  }
-  return [ ["blocked", "입력 필요"], ["done", "미확인 완료"], ["working", "작업 중"], ["error", "오류"] ]
-    .filter(([key]) => counts[key]).map(([key, label]) => `${label} ${counts[key]}`).join(" · ");
+  return window.wincmuxActivity.summary([...state.agentStates.values()].filter(row => row.workspace_id === workspaceId));
 }
 
 function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
@@ -1648,6 +1657,7 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
     nameEl.type = "button";
     nameEl.className = "ws-title";
     nameEl.title = ws.name;
+    if (isActive) nameEl.setAttribute("aria-current", "true");
     nameEl.addEventListener("click", (ev) => {
       ev.stopPropagation();
       switchWorkspace(ws.id).catch((err) => setStatus(String(err), true));
@@ -1823,7 +1833,7 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
     }
     const summary = document.createElement("div");
     summary.className = "ws-agent-summary";
-    summary.textContent = agentWorkspaceSummary(ws.id);
+    window.wincmuxActivity.renderSummary(summary, [...state.agentStates.values()].filter(row => row.workspace_id === ws.id));
     summary.hidden = !summary.textContent;
     li.appendChild(summary);
     li.addEventListener("click", () => {
@@ -1881,6 +1891,7 @@ function renderWorkspaceFolderHeader(entry, rows, unreadByWorkspace) {
 }
 
 function renderWorkspaces() {
+  window.refreshLocalActivity?.();
   const unreadByWorkspace = unreadCountsByWorkspace();
   const mode = state.workspaceListMode;
   const options = state.workspaceSidebarOptions;

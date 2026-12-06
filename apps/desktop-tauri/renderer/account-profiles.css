@@ -37,3 +37,32 @@
 
 .account-environment { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; padding-bottom:8px; border-bottom:1px solid #354254; }
 .account-environment p { flex-basis:100%; margin:0; color:#b3c1d1; }
+.account-usage-heading,.account-usage-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px; padding-block:6px; }
+.account-usage-row { border-block-start:1px solid var(--border-default); }
+.account-usage-row > div:last-child { grid-column:1/-1; color:var(--text-secondary); overflow-wrap:anywhere; }
+.account-usage-row progress { display:block; width:100%; height:6px; accent-color:var(--accent); }
+
+.account-dialog textarea {width:100%;box-sizing:border-box;font:inherit;background:var(--surface-control);color:inherit;border:1px solid var(--border-default);padding:8px;}
+.account-usage-heading {display:flex;gap:6px;flex-wrap:wrap;}
+.account-usage-heading strong {margin-inline-end:auto;}
+.account-usage-row {overflow-wrap:anywhere;}
+.account-usage-row > small {grid-column:1/-1;}
+.account-dialog:has(.quota-provider) {width:min(690px,calc(100vw - 24px));background:#151b24;padding:clamp(12px,3vw,22px);border-radius:12px;}
+.account-dialog:has(.quota-provider) header strong {font-size:1.15rem;}
+.account-dialog:has(.quota-provider) nav {flex-wrap:wrap;margin:5px 0 7px;}
+.account-dialog .quota-refresh {margin-inline-start:auto;}
+.account-dialog .quota-provider {display:block;padding:0 14px;border:1px solid #354253;border-radius:9px;background:#1b232f;--meter:#87b8f5;}
+.account-dialog .quota-provider.claude {--meter:#e7a27c;}
+.quota-provider .account-usage-heading {padding:12px 0;}
+.quota-provider .account-usage-heading strong {border-inline-start:3px solid var(--meter);padding-inline-start:9px;font-size:1rem;}
+.quota-provider .account-usage-row {padding:10px 0;gap:4px 10px;border-top:1px solid #34404e;}
+.account-usage-row > strong small {display:block;font-size:.78rem;color:#a9b8c9;font-weight:400;}
+.account-usage-row > div:nth-child(2) {display:flex;flex-wrap:wrap;gap:5px;}
+.account-usage-row > div:empty {display:none;}
+.account-dialog .quota-window {display:grid;grid-template-columns:4em 3.2em minmax(70px,1fr) auto;align-items:center;gap:8px;font-size:.8rem;margin:5px 0;}
+.quota-window b {font-variant-numeric:tabular-nums;}
+.quota-window progress {appearance:none;}
+.quota-window progress::-webkit-progress-bar {background:#384352;border-radius:4px;}
+.quota-window progress::-webkit-progress-value {background:var(--meter);border-radius:4px;}
+@media(max-width:540px){.account-dialog .quota-window {grid-template-columns:3em 3em 1fr;}.quota-window small {grid-column:1/-1;}.quota-provider .account-usage-row {grid-template-columns:minmax(0,1fr);}.account-dialog .quota-refresh {margin-inline-start:0;}}
+.account-dialog .quota-refresh {justify-self:end;}

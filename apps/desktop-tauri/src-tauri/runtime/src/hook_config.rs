@@ -75,10 +75,11 @@ fn read(path: &Path) -> Result<Value> {
 
 fn command(core: &Path, provider: &str, event: &str) -> Value {
     if provider == "codex" {
+        // PowerShell must wait for the GUI-subsystem binary so its parent remains verifiable.
         let quoted = core.to_string_lossy().replace('\'', "''");
-        json!({"type":"command","command":format!("& '{quoted}' --agent-hook {provider} {event}"),"timeout":3})
+        json!({"type":"command","command":format!("& '{quoted}' --agent-hook {provider} {event} --work-report | Out-Null"),"timeout":3})
     } else {
-        json!({"type":"command","command":core.to_string_lossy(),"args":["--agent-hook",provider,event],"timeout":3})
+        json!({"type":"command","command":core.to_string_lossy(),"args":["--agent-hook",provider,event,"--work-report"],"timeout":3})
     }
 }
 
@@ -100,13 +101,18 @@ fn owned(value: &Value, provider: &str, event: &str) -> bool {
     }
     let args = value["args"].as_array();
     if args.is_some_and(|a| {
-        a.len() == 3 && a[0] == "--agent-hook" && a[1] == provider && a[2] == event
+        (a.len() == 3 || (a.len() == 4 && a[3] == "--work-report"))
+            && a[0] == "--agent-hook"
+            && a[1] == provider
+            && a[2] == event
     }) {
         return true;
     }
-    value["command"]
-        .as_str()
-        .is_some_and(|s| s.ends_with(&format!("--agent-hook {provider} {event}")))
+    value["command"].as_str().is_some_and(|s| {
+        s.trim_end_matches(" | Out-Null")
+            .trim_end_matches(" --work-report")
+            .ends_with(&format!("--agent-hook {provider} {event}"))
+    })
 }
 
 fn count(value: &Value, provider: &str) -> usize {
@@ -116,9 +122,15 @@ fn count(value: &Value, provider: &str) -> usize {
         .filter(|event| {
             value["hooks"][**event].as_array().is_some_and(|groups| {
                 groups.iter().any(|group| {
-                    group["hooks"]
-                        .as_array()
-                        .is_some_and(|handlers| handlers.iter().any(|h| owned(h, provider, event)))
+                    group["hooks"].as_array().is_some_and(|handlers| {
+                        handlers.iter().any(|h| {
+                            owned(h, provider, event)
+                                && (h["args"].get(3).is_some_and(|a| a == "--work-report")
+                                    || h["command"]
+                                        .as_str()
+                                        .is_some_and(|s| s.ends_with(" --work-report | Out-Null")))
+                        })
+                    })
                 })
             })
         })
@@ -203,10 +215,23 @@ mod tests {
         let codex = read(&codex_path)?;
         assert_eq!(
             codex["hooks"]["Stop"][0]["hooks"][0]["command"],
-            "& 'C:\\Program Files\\WinCMux\\wincmux-core.exe' --agent-hook codex Stop"
+            "& 'C:\\Program Files\\WinCMux\\wincmux-core.exe' --agent-hook codex Stop --work-report | Out-Null"
         );
         assert_eq!(ensure(&root, "codex", core)?["changed"], false);
         let mut legacy = read(&codex_path)?;
+        legacy["hooks"]["Stop"][0]["hooks"][0]["command"] = json!(
+            r#"& 'C:\Program Files\WinCMux\wincmux-core.exe' --agent-hook codex Stop --work-report"#
+        );
+        assert_eq!(count(&legacy, "codex"), 5);
+        fs::write(&codex_path, serde_json::to_vec_pretty(&legacy)?)?;
+        assert_eq!(ensure(&root, "codex", core)?["changed"], true);
+        assert_eq!(
+            read(&codex_path)?["hooks"]["Stop"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         legacy["hooks"]["Stop"][0]["hooks"][0]["command"] =
             json!(r#""C:\Program Files\WinCMux\wincmux-core.exe" --agent-hook codex Stop"#);
         fs::write(&codex_path, serde_json::to_vec_pretty(&legacy)?)?;

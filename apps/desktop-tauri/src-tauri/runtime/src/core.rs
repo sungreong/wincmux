@@ -51,6 +51,7 @@ impl Filter {
 struct LiveSession {
     terminal: Arc<Terminal>,
     detector: Conversation,
+    account_profiles: Value,
     prompt_agent: PromptAgent,
     quota: LimitDetector,
     hook_token: String,
@@ -403,6 +404,7 @@ impl Core {
                         let mut state = live.detector.snapshot();
                         state["session_id"] = json!(sid);
                         state["workspace_id"] = json!(live.terminal.workspace);
+                        state["account_profiles"] = live.account_profiles.clone();
                         if check_process
                             && p["process_session_id"]
                                 .as_str()
@@ -425,6 +427,44 @@ impl Core {
                     })
                     .collect();
                 Ok(json!({"items":items}))
+            }
+            "agent.claude_desktop" => {
+                let _change = self.changes.lock().unwrap();
+                let sid = text(&p, "session_id")?;
+                let conversation = text(&p, "conversation_id")?;
+                let sessions = self.sessions.lock().unwrap();
+                let live = sessions
+                    .running
+                    .get(sid)
+                    .ok_or("Claude 터미널이 종료되었습니다.")?;
+                if live.terminal.workspace != text(&p, "workspace_id")?
+                    || live.detector.hook_binding() != Some(("claude", conversation))
+                {
+                    return Err("Claude 대화가 변경되었습니다. 활동 카드를 다시 선택하세요.".into());
+                }
+                let anchor = live
+                    .hook_anchor
+                    .ok_or("Claude 프로세스를 확인할 수 없습니다.")?;
+                let current = crate::platform::process_identity(anchor.0);
+                if !current.is_some_and(|p| p.started == anchor.1)
+                    || !crate::platform::process_descends_from(anchor.0, live.terminal.pid)
+                {
+                    return Err(
+                        "Claude 프로세스가 종료되었습니다. 활동 카드를 다시 선택하세요.".into(),
+                    );
+                }
+                let history = live.terminal.history.lock().unwrap();
+                let prompt = history.agent_prompt_state(PromptAgent::Claude);
+                if !live.detector.hook_ready("claude", conversation)
+                    || !prompt.agent_composer
+                    || !prompt.empty
+                    || !history.bracketed_paste()
+                {
+                    return Err("Claude 작업이 끝나고 입력칸이 비어 있을 때 다시 누르세요.".into());
+                }
+                drop(history);
+                live.terminal.write("\x1b[200~/desktop\x1b[201~\r")?;
+                Ok(ok)
             }
             "agent.acknowledge" => {
                 let sid = text(&p, "session_id")?;
@@ -505,7 +545,13 @@ impl Core {
                     }
                     let workspace = live.terminal.workspace.clone();
                     let was_blocked = live.detector.snapshot()["state"] == "blocked";
-                    let notice = live.detector.hook(provider, event, agent_id, turn_id)?;
+                    let notice = live.detector.reporting_hook(
+                        provider,
+                        event,
+                        agent_id,
+                        turn_id,
+                        p["excerpt"].as_str(),
+                    )?;
                     live.hook_anchor = (event != "SessionEnd").then_some(anchor);
                     (
                         workspace,
@@ -652,7 +698,11 @@ impl Core {
                     "-NoProfile",
                     "-NonInteractive",
                     "-Command",
-                    include_str!("account_status.ps1"),
+                    if p["usage"].as_bool() == Some(true) {
+                        include_str!("account_usage.ps1")
+                    } else {
+                        include_str!("account_status.ps1")
+                    },
                 ]);
                 let mut claude_profile = None;
                 for (key, path) in crate::account_profiles::local(&p["account_profiles"])? {
@@ -959,6 +1009,7 @@ impl Core {
             LiveSession {
                 terminal: Arc::clone(&spawned.terminal),
                 detector: Conversation::new(cmd, &args),
+                account_profiles: p["account_profiles"].clone(),
                 prompt_agent: PromptAgent::from_program(cmd),
                 quota: LimitDetector::new(cmd, &args),
                 hook_token,
@@ -1789,7 +1840,7 @@ impl Core {
 
     fn announce(&self, sid: &str, workspace: &str, notice: Notice) -> Result<Value> {
         self.notify(json!({"workspace_id":workspace,"session_id":sid,"title":notice.title,"body":notice.body,
-            "kind":notice.kind,"source_kind":notice.source,"source":format!("core-{}",notice.source),
+            "task_report":notice.task_report,"kind":notice.kind,"source_kind":notice.source,"source":format!("core-{}",notice.source),
             "level":if notice.kind == "task_done" {"success"} else if notice.kind == "agent_error" {"error"} else {"info"},
             "dedup_key":format!("{sid}|{}|{}",notice.kind,notice.key)}))
     }

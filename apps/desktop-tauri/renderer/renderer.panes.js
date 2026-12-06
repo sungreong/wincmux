@@ -729,6 +729,16 @@ async function startShellCommandForPane(paneId, commandText, options = {}) {
       return null;
     }
   }
+  // A shared Codex server inherits the first pane's hook environment.
+  // Older clients without a daemon already run inside their launching pane.
+  if (provider === "codex" && !options.accountAuth && !/\s--(?:no-daemon|remote)(?:\s|=|$)/.test(commandText)) {
+    const invocation = commandText.match(/^(\s*(?:&\s*)?(?:"[^"]+"|'[^']+'|[^\s]+))(?=\s|$)/);
+    const rest = commandText.slice(invocation[0].length);
+    if (!rest.trim() || /^\s+(?:resume\b|--)/.test(rest)) {
+      const executable = invocation[0].trim();
+      commandText = `$wincmuxCodexArgs = @(); if ((${executable} --help | Out-String).Contains('--no-daemon')) { $wincmuxCodexArgs = @('--no-daemon') }; ${executable} @wincmuxCodexArgs${rest}`;
+    }
+  }
   const cwdCandidates = uniqueOverlayStrings(options.strictCwd ? [options.cwd] : [options.cwd, ws?.path]);
   const selected = options.accountProfiles ?? (ws?.id ? window.wincmuxLocalAccounts?.selection(ws.id) : undefined);
   const profileShell = options.accountAuth || (provider === "claude" && selected?.claude);

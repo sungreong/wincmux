@@ -7,7 +7,7 @@ const readline = require('node:readline');
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 
-let version = '0.2.158';
+let version = '0.2.169';
 try { version = require('../../package.json').version; } catch { /* Bundled resource has no package.json. */ }
 const pipe = process.env.WINCMUX_TAURI_PIPE || '\\\\.\\pipe\\wincmux-tauri-rpc';
 const OBJECT = { type: 'object', additionalProperties: false };
@@ -33,7 +33,7 @@ const tools = [
     required({ ...workspaceSelector, group_id: { type: 'string' }, name: { type: 'string', minLength: 1, maxLength: 32 } }, ['group_id', 'name']), false),
   tool('wincmux_delete_group', 'Delete a non-default pane group. Its terminals keep running and move to the selected group or Default.',
     required({ ...workspaceSelector, group_id: { type: 'string' }, move_to_group_id: { type: 'string' } }, ['group_id']), false),
-  tool('wincmux_list_terminals', 'List panes and terminal sessions, including running state and agent readiness. Optionally select one workspace.',
+  tool('wincmux_list_terminals', 'List panes and terminal sessions, including per-workspace open, working and completed session counts and individual agent readiness. Optionally select one workspace.',
     { ...OBJECT, properties: { workspace_id: wid, workspace: workspaceText } }, true),
   tool('wincmux_split_pane', 'Split a terminal pane horizontally or vertically. An existing terminal stays in the first child pane; use the second pane_id to start another terminal.',
     required({ ...workspaceSelector, pane_id: { type: 'string' }, direction: { type: 'string', enum: ['horizontal', 'vertical'] } }, ['pane_id', 'direction']), false),
@@ -43,17 +43,17 @@ const tools = [
     required({ ...workspaceSelector, session_id: sid, group_id: { type: 'string' } }, ['session_id', 'group_id']), false),
   tool('wincmux_read_terminal', 'Read the visible text grid of a terminal and a bounded recent raw output tail. The grid requires the updated core.',
     required({ session_id: sid, max_bytes: { type: 'integer', minimum: 1, maximum: 16000 } }, ['session_id']), true),
-  tool('wincmux_start_terminal', 'Start a visible PowerShell terminal in a workspace, optionally launching Claude, Codex, or Gemini. Without pane_id, reuse an empty pane or split a pane and show the new terminal.',
-    required({ workspace_id: wid, workspace: workspaceText, agent: { type: 'string', enum: ['powershell', 'claude', 'codex', 'gemini'] }, pane_id: { type: 'string' }, group_id: { type: 'string' } }, []), false),
+  tool('wincmux_start_terminal', 'Start a visible PowerShell terminal in a workspace, optionally launching Claude or Codex. Without pane_id, reuse an empty pane or split a pane and show the new terminal.',
+    required({ workspace_id: wid, workspace: workspaceText, agent: { type: 'string', enum: ['powershell', 'claude', 'codex'] }, pane_id: { type: 'string' }, group_id: { type: 'string' } }, []), false),
   tool('wincmux_start_group_terminal', 'Open a visible terminal in a pane group. Reuse an empty pane or split a pane, then assign the new terminal to the requested group.',
-    required({ workspace_id: wid, workspace: workspaceText, group_id: { type: 'string' }, agent: { type: 'string', enum: ['powershell', 'claude', 'codex', 'gemini'] }, direction: { type: 'string', enum: ['horizontal', 'vertical'] } }, ['group_id']), false),
+    required({ workspace_id: wid, workspace: workspaceText, group_id: { type: 'string' }, agent: { type: 'string', enum: ['powershell', 'claude', 'codex'] }, direction: { type: 'string', enum: ['horizontal', 'vertical'] } }, ['group_id']), false),
   tool('wincmux_terminal_input', 'Type text directly into a running terminal. Set enter=true to press Enter in the same write. This sends immediately, including while an agent is busy; use wincmux_queue_followup to wait.',
     required({ session_id: sid, text: { type: 'string', maxLength: 16000 }, enter: { type: 'boolean' } }, ['session_id', 'text']), false),
   tool('wincmux_press_key', 'Press Enter, Escape, Tab, Ctrl+C, or an arrow in a running terminal.',
     required({ session_id: sid, key: { type: 'string', enum: ['enter', 'escape', 'tab', 'ctrl_c', 'up', 'down', 'left', 'right'] } }, ['session_id', 'key']), false),
   tool('wincmux_close_terminal', 'Close one specified terminal session. This ends its running process and any pending follow-ups.',
     required({ session_id: sid }, ['session_id']), false),
-  tool('wincmux_queue_followup', 'Queue a prompt for a specific running Claude, Codex, or Gemini terminal. when_ready sends as soon as the CLI accepts input; after_completion waits for a new completed turn.',
+  tool('wincmux_queue_followup', 'Queue a prompt for a specific running Claude or Codex terminal. when_ready sends as soon as the CLI accepts input; after_completion waits for a new completed turn.',
     required({ session_id: sid, prompt: { type: 'string', minLength: 1, maxLength: 16000 }, delivery_mode: { type: 'string', enum: ['when_ready', 'after_completion', 'at_time'] }, due_at: { type: 'integer' } }, ['session_id', 'prompt']), false),
   tool('wincmux_send_followup_now', 'Submit one pending or paused follow-up to its bound terminal immediately, without waiting for readiness or scheduled time. The agent may process it later.',
     required({ id: { type: 'string', description: 'Follow-up ID from wincmux_list_followups' } }, ['id']), false),
@@ -225,8 +225,13 @@ async function dispatchTool(name, args = {}) {
           const group_id = session ? groupBySession.get(session.id) ?? null : null;
           return { group_id, group_name: byGroup.get(group_id) ?? null };
         };
+        const running = sessions.sessions.filter(session => session.status === 'running');
+        const currentAgents = running.map(session => byAgent.get(session.id)).filter(Boolean);
         return {
           workspace_id: workspace.id, workspace_name: workspace.name,
+          summary: { open: running.length,
+            working: currentAgents.filter(agent => agent.state === 'working' && agent.hook?.last_event !== 'SessionEnd').length,
+            completed: currentAgents.filter(agent => agent.completed_at_ms || agent.state === 'done').length },
           groups: groups.groups,
           panes: layout.panes.filter(pane => typeof pane === 'string' || !pane.split).map(pane => {
             const id = typeof pane === 'string' ? pane : pane.pane_id;
@@ -236,7 +241,7 @@ async function dispatchTool(name, args = {}) {
               command: session?.spawn_cmd ?? null, agent: session ? byAgent.get(session.id) ?? null : null,
               ...groupFields(session) };
           }),
-          sessions: sessions.sessions.filter(session => session.status === 'running').map(session => ({
+          sessions: running.map(session => ({
             session_id: session.id, workspace_name: workspace.name, command: session.spawn_cmd, cwd: session.spawn_cwd,
             agent: byAgent.get(session.id) ?? null, ...groupFields(session),
           })),
@@ -287,7 +292,7 @@ async function dispatchTool(name, args = {}) {
       const workspace = await resolveWorkspace(args);
       const workspace_id = workspace.id;
       const agent = args.agent ?? 'powershell';
-      if (!['powershell', 'claude', 'codex', 'gemini'].includes(agent)) throw Error('invalid agent');
+      if (!['powershell', 'claude', 'codex'].includes(agent)) throw Error('invalid agent');
       if (args.pane_id === undefined) {
         const groups = await coreCall('group.list', { workspace_id });
         const group_id = args.group_id ?? groups.groups.find(group => group.name === 'Default')?.id ?? groups.groups[0]?.id;
@@ -324,7 +329,9 @@ async function dispatchTool(name, args = {}) {
           await coreCall('pane.session.bind', { workspace_id, pane_id: args.pane_id, session_id });
         }
         if (agent !== 'powershell') {
-          const command = agent === 'claude' ? `claude --session-id ${randomUUID()}` : agent;
+          const command = agent === 'claude' ? `claude --session-id ${randomUUID()}` : agent === 'codex'
+            ? "if ((codex --help | Out-String).Contains('--no-daemon')) { codex --no-daemon } else { codex }"
+            : agent;
           await coreCall('session.write', { session_id, data: `${command}\r` });
         }
       } catch (error) {
@@ -339,7 +346,7 @@ async function dispatchTool(name, args = {}) {
       const direction = args.direction ?? 'vertical';
       const agent = args.agent ?? 'powershell';
       if (!['horizontal', 'vertical'].includes(direction)) throw Error('invalid direction');
-      if (!['powershell', 'claude', 'codex', 'gemini'].includes(agent)) throw Error('invalid agent');
+      if (!['powershell', 'claude', 'codex'].includes(agent)) throw Error('invalid agent');
       const listed = await dispatchTool('wincmux_list_terminals', { workspace_id });
       if (!listed.workspaces[0].groups.some(group => group.id === group_id)) throw Error('group_id not found in workspace');
       const panes = listed.workspaces[0].panes;

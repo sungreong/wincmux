@@ -5,16 +5,37 @@ process.stdin.setRawMode(true);
 process.stdin.setEncoding('utf8');
 let pending = '';
 let draft = '';
+let reportTurn = 0;
 process.stdout.write('AGENT_FIXTURE_READY\r\n');
 process.stdin.on('data', data => {
   pending += data;
   const hook = /#hook:(SessionStart|UserPromptSubmit|PermissionRequest|Notification|PostToolUse|Stop|StopFailure|SessionEnd)#/.exec(pending);
   if (hook) {
     pending = pending.replace(hook[0], '');
-    const payload = { session_id: 'fixture-agent', turn_id: 'fixture-turn', hook_event_name: hook[1],
+    const payload = { session_id: process.env.WINCMUX_TEST_CONVERSATION_ID || (process.argv.includes('--registered-command') ? '5aa68522-d211-4803-b291-357338a846ad' : 'fixture-agent'), turn_id: 'fixture-turn', hook_event_name: hook[1],
       prompt: 'must never reach WinCMux', tool_input: { secret: 'must never reach WinCMux' } };
     if (hook[1] === 'Notification') payload.notification_type = 'permission_prompt';
-    const result = spawnSync(core, ['--agent-hook', provider, hook[1]], { input: JSON.stringify(payload), encoding: 'utf8', windowsHide: true });
+    const args = ['--agent-hook', provider, hook[1]];
+    if (process.argv.includes('--work-report')) {
+      args.push('--work-report');
+      payload.prompt = 'Run checks\nMore text';
+      payload.last_assistant_message = 'All checks passed\nMore results';
+      if (process.argv.includes('--numbered-reports')) {
+        if (hook[1] === 'UserPromptSubmit') reportTurn++;
+        payload.turn_id = 'team-turn-' + reportTurn;
+        payload.prompt = 'Request ' + reportTurn;
+        payload.last_assistant_message = 'Result ' + reportTurn;
+      }
+    }
+    const options = { input: JSON.stringify(payload), encoding: 'utf8', windowsHide: true };
+    let result;
+    if (process.argv.includes('--registered-command')) {
+      const config = JSON.parse(require('node:fs').readFileSync('.codex/hooks.json', 'utf8'));
+      const command = config.hooks[hook[1]][0].hooks[0].command;
+      result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], options);
+    } else {
+      result = spawnSync(core, args, options);
+    }
     process.stdout.write(`HOOK_EXIT:${hook[1]}:${result.status}\r\n`);
     if (hook[1] === 'Stop') process.stdout.write('\x1b[10;1H\x1b[2K› \x1b[10;3H');
   }

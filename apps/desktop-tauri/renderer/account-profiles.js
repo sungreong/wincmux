@@ -153,16 +153,100 @@
         error.textContent = String(err.message ?? err);
       }
     }
-    function render(tool) {
+    function render(tool, adding = false) {
       body.replaceChildren();
       error.textContent = "";
       const tabs = element("nav");
+      const overview = button("전체 계정", () => render("all"));
+      overview.setAttribute("aria-pressed", String(tool === "all"));
+      tabs.append(overview);
       for (const provider of providers) {
         const tab = button(names[provider], () => render(provider));
         tab.setAttribute("aria-pressed", String(provider === tool));
         tabs.append(tab);
       }
       body.append(tabs);
+      if (tool === "all") {
+        const readers = [];
+        const refresh = button("사용량 새로고침", async () => {
+          refresh.disabled = true;
+          try {
+            for (const load of readers) {
+              if (!refresh.isConnected) break;
+              await load();
+            }
+          } finally { refresh.disabled = false; }
+        });
+        refresh.className = "quota-refresh";
+        body.append(refresh);
+        for (const provider of providers) {
+          const heading = element("div");
+          heading.className = "account-usage-heading";
+          heading.append(element("strong",names[provider]),button("+ 계정 추가",()=>render(provider,true)),button("여러 계정 등록",()=>bulk(provider)));
+          const panel = element("section");
+          panel.className = "quota-provider " + provider;
+          panel.append(heading);
+          body.append(panel);
+          for (const row of [{id:null,name:"환경 기본 계정"},...profiles(ctx,provider)]) {
+            const item = element("article");
+            item.className = "account-usage-row";
+            const identity = element("strong",row.name);
+            if (row.id) identity.dataset.i18nIgnore = "";
+            const details = element("div");
+            details.setAttribute("aria-live","polite");
+            if (row.expected) identity.append(element("small",row.expected));
+            if (row.pending) details.textContent = "로그인 확인 필요";
+            const readUsage = button("사용량 조회",load);
+            const actions = element("div");
+            actions.append(readUsage);
+            if (row.id) actions.append(button("계정 관리",()=>{
+              render(provider);
+              body.querySelector('[data-account-id="'+CSS.escape(row.id)+'"] button')?.focus();
+            }));
+            item.append(identity,actions,details);
+            panel.append(item);
+            async function load() {
+              if (readUsage.disabled) return;
+              readUsage.disabled = true;
+              details.textContent = "조회 중…";
+              try {
+                const status = await probe(provider,row.id);
+                if (!item.isConnected) return;
+                if (!status.authenticated) { details.textContent = "로그인 필요"; return; }
+                if (row.expected && normalizeEmail(status.email) !== row.expected) {
+                  details.textContent = "계정 이메일 불일치"; return;
+                }
+                const usage = await probe(provider,row.id,true);
+                if (!item.isConnected) return;
+                details.replaceChildren();
+                if (!row.expected) { identity.querySelector("small")?.remove(); identity.append(element("small",status.email || "연결됨 · 계정 이메일 확인 불가")); }
+                if (usage.state !== "ok") {
+                  const reason = { expired:"인증 만료 · 다시 로그인하세요", forbidden:"이 계정에는 사용량 조회 권한이 없습니다",
+                    limited:"조회 요청이 많습니다. 잠시 후 다시 시도하세요.", python:"사용량을 조회하려면 이 환경에 Python 3가 필요합니다" };
+                  details.append(element("p",reason[usage.state] || "사용량 정보를 가져올 수 없습니다"));
+                  return;
+                }
+                for (const window of usage.windows) {
+                  const labels = {five_hour:"5시간",seven_day:"7일",18000:"5시간",604800:"7일",86400:"1일"};
+                  const period = labels[window.name] || (typeof window.name === "number" ? window.name / 3600 + "h" : window.name) || "사용 한도";
+                  const line = element("p");
+                  line.className = "quota-window";
+                  line.append(element("span",period),element("b",window.percent+"%"));
+                  const meter = element("progress"); meter.max = 100; meter.value = window.percent;
+                  meter.setAttribute("aria-label",period);
+                  line.append(meter);
+                  const date = window.reset == null ? null : new Date(typeof window.reset === "number" ? window.reset * 1000 : window.reset);
+                  line.append(element("small",date && Number.isFinite(date.getTime()) ? "초기화 · " + date.toLocaleString() : "초기화 시각 미제공"));
+                  details.append(line);
+                }
+              } catch { details.textContent = "계정 조회에 실패했습니다. 연결 상태를 확인하세요."; }
+              finally { readUsage.disabled = false; }
+            }
+            readers.push(load);
+          }
+        }
+        return;
+      }
       const storage = key(ctx.scope, tool);
       function edit(row, remove = false) {
         body.replaceChildren();
@@ -203,6 +287,8 @@
           form.append(element("p", "실행 중인 작업과 인증 파일은 유지됩니다."));
         }
         form.append(button("뒤로", () => render(tool)), submit);
+        const saveOnly = element("button","프로필만 등록");
+        if (!row) { saveOnly.type = "submit"; form.append(saveOnly); }
         form.onsubmit = async event => {
           event.preventDefault();
           if (submit.disabled) return;
@@ -210,7 +296,8 @@
           if (!row && expected) {
             submit.disabled = true;
             try {
-              const existing = await matchingProfile(profiles(ctx,tool),expected,tool,probe);
+              const candidates = profiles(ctx,tool);
+              const existing = candidates.find(p=>p.expected === expected)?.name || await matchingProfile(candidates,expected,tool,probe);
               if (existing) { error.textContent = "이 이메일은 ‘" + existing + "’에 이미 연결되어 있습니다."; return; }
               if (!form.isConnected || !box.open) return;
             } catch (err) { error.textContent = String(err.message ?? err); return; }
@@ -228,12 +315,14 @@
           if (!row) next.push({ id, name, expected, pending:true });
           for (const ref of refs) if (read(ref,null) === id) localStorage.setItem(ref, JSON.stringify(replacement?.value || null));
           localStorage.setItem(storage, JSON.stringify(row && !remove ? list : next));
-          if (!row) { submit.disabled = true; await openLogin(tool,id,expected); }
+          if (!row && event.submitter === saveOnly) render("all");
+          else if (!row) { submit.disabled = true; await openLogin(tool,id,expected); }
           else render(tool);
         };
         body.append(form);
         input.focus();
       }
+      if (adding) { edit(null); return; }
       const environment = element("div");
       environment.className = "account-environment";
       const detail = element("p", "CLI에서 현재 사용하는 계정입니다. 같은 이메일로 프로필을 등록할 수 있습니다.");
@@ -253,6 +342,7 @@
       for (const row of profiles(ctx, tool)) {
         const item = element("div");
         item.className = "account-row";
+        item.dataset.accountId = row.id;
         const name = element("strong", row.name);
         name.title = row.name;
         name.dataset.i18nIgnore = "";
@@ -292,6 +382,39 @@
           button("이름 변경", () => edit(row)), button("등록 해제", () => edit(row, true)));
         body.append(item);
       }
+    }
+    function bulk(tool) {
+      body.replaceChildren(element("strong",names[tool] + " · 여러 계정 등록"));
+      const form = element("form");
+      const label = element("label","한 줄에 계정 이름과 이메일을 쉼표로 구분해 입력하세요.");
+      const input = element("textarea");
+      input.rows = 6;
+      input.required = true;
+      input.placeholder = "업무, work@example.com\n개인, personal@example.com";
+      label.append(input);
+      const submit = element("button","계정 등록");
+      form.append(label,button("뒤로",()=>render("all")),submit);
+      body.append(form);
+      input.focus();
+      form.onsubmit = event => {
+        event.preventDefault();
+        const rows = profiles(ctx,tool);
+        for (const [i,line] of input.value.split(/\r?\n/).entries()) {
+          if (!line.trim()) continue;
+          const [name,address,...extra] = line.split(",").map(value=>value.trim());
+          const expected = normalizeEmail(address);
+          if (!name || name.length>64 || expected.length>254 || !/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(expected) || extra.length) {
+            error.textContent = (i+1)+"번째 줄의 이름과 이메일을 확인하세요."; return;
+          }
+          if (rows.some(row=>row.name===name || row.expected===expected)) {
+            error.textContent = (i+1)+"번째 줄의 이름 또는 이메일이 중복됩니다."; return;
+          }
+          rows.push({id:crypto.randomUUID(),name,expected,pending:true});
+        }
+        if (!input.value.trim()) { error.textContent = "등록할 계정을 입력하세요."; return; }
+        localStorage.setItem(key(ctx.scope,tool),JSON.stringify(rows));
+        render("all");
+      };
     }
     render(initial);
   }

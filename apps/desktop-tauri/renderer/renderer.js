@@ -410,7 +410,12 @@ function handleStreamEvent(event) {
     return;
   }
   const params = event.params ?? {};
+  if (event.method === "session.exit" || event.method === "session.state_changed") {
+    teamStructure.invalidate(params.workspace_id);
+    window.refreshLocalActivity?.();
+  }
   if (event.method === "workspace.list_changed") {
+    teamStructure.invalidate();
     const previous = state.selectedWorkspaceId;
     void loadWorkspaces().then(() => {
       if (previous && previous !== state.selectedWorkspaceId && state.selectedWorkspaceId) {
@@ -420,6 +425,8 @@ function handleStreamEvent(event) {
     return;
   }
   if (event.method === "workspace.structure_changed") {
+    teamStructure.invalidate(params.workspace_id);
+    window.refreshLocalActivity?.();
     scheduleStructureRefresh(params);
     return;
   }
@@ -449,6 +456,7 @@ function handleStreamEvent(event) {
     if (!row?.id) {
       return;
     }
+    if (row.kind === "task_done") window.dispatchEvent(new Event("wincmux:task-completed"));
     if (!state.notifications.some((item) => item.id === row.id)) {
       state.notifications = [row, ...state.notifications];
       scheduleNotificationUiRefresh();
@@ -2035,7 +2043,104 @@ function toggleWorkspacePanel() {
   applyPanelVisibility();
   paneApi.fitAllPanes();
 }
+function localActivityRow(agent, item, workspace) {
+  const provider = agent?.work_provider || agent?.agent_process_provider;
+  return {
+    id: item?.version ?? agent.session_id,
+    workspaceId: workspace?.id ?? agent.workspace_id,
+    workspaceName: workspace?.name,
+    state: agent?.state || "unknown",
+    source: agent?.source,
+    finishedReport: Boolean(agent?.work_provider && agent?.work_excerpt && agent?.state === "idle"),
+    name: window.wincmuxActivity.providerName(provider) || provider || item?.detail || item?.name || agent.session_id,
+    group: item?.group,
+    conversationId: agent?.conversation_id,
+    conversationProvider: agent?.work_provider,
+    setupProvider: window.wincmuxActivity.setupProvider(agent, provider),
+    completedAt: agent?.completed_at_ms,
+    changedAt: agent?.changed_at_ms,
+    message: window.wincmuxActivity.description(agent, provider)
+  };
+}
+
+const teamStructure = teamStructureCache(rpc);
+window.refreshLocalActivity = window.wincmuxActivity.mount({
+  teamScope: () => state.selectedWorkspaceId,
+  teamInventory: () => Promise.all(state.workspaces.map(workspace => localTeamWorkspace(workspace, {
+    structure: teamStructure,
+    hints: state.workspacePaneGroupHints[workspace.id] ?? {},
+    live: new Map(localTerminalRows(workspace.id, null).map(item => [item.id, item])),
+    metadata: id => terminalMetadata.get(id),
+    activity: id => {
+      const agent = state.agentStates.get(id);
+      if (!agent) return null;
+      const row = localActivityRow(agent, null, workspace);
+      return { state: row.state, provider: agent.work_provider || agent.agent_process_provider || agent.hook?.provider,
+        message: row.message, setupProvider: row.setupProvider, source: row.source, completedAt: row.completedAt, changedAt: row.changedAt,
+        ended: agent.hook?.last_event === "SessionEnd" };
+    }
+  }))),
+  historyLoad: params => rpc("activity.history",params),
+  historyWorkspace: () => state.selectedWorkspaceId,
+  hookStatus: row => rpc("workspace.hooks.status", {workspace_id: row.workspaceId, provider: row.setupProvider}).then(value => value.registered),
+  notices: [document.querySelector(".notif-actions"), $("notificationList")],
+  currentTarget: () => {
+    const id = state.paneSessions[state.selectedPaneId];
+    return id ? { id, workspaceId: state.selectedWorkspaceId } : null;
+  },
+  list() {
+    const visible = new Map(localTerminalRows(state.selectedWorkspaceId, null).map(item => [item.version, item]));
+    return [...state.agentStates.values()].map(agent => localActivityRow(
+      agent, visible.get(agent.session_id), state.workspaces.find(ws => ws.id === agent.workspace_id)
+    ));
+  },
+  read() {
+    const ws = selectedWorkspace();
+    const rows = localTerminalRows(ws?.id, null).filter(item => item.version)
+      .map(item => localActivityRow(state.agentStates.get(item.version), item, ws));
+    return { title: ws?.name || "", rows };
+  },
+  async open(row, activateWindow) {
+    if (!row.setup && !(row.fromTeam && !row.id)) {
+      const { sessions } = await rpc("session.list", { workspace_id: row.workspaceId });
+      if (!sessions.some(session => session.id === row.id && session.status === "running")) {
+        throw new Error(window.wincmuxI18n.t("Terminal is no longer available."));
+      }
+    }
+    await activateWindow();
+    if (selectedWorkspace()?.id !== row.workspaceId) {
+      if (row.fromTeam && !row.id) await runWorkspaceTransition(row.workspaceId, { reason:"team", autoSession:false });
+      else await switchWorkspace(row.workspaceId);
+    }
+    if (row.workspaceOnly) return;
+    if (row.openApp) {
+      return window.__TAURI__.core.invoke("open_activity_conversation", {
+        workspaceId: row.workspaceId, sessionId: row.id, conversationId: row.conversationId,
+        provider: row.conversationProvider, accountProfiles: window.wincmuxLocalAccounts?.selection(row.workspaceId) || {}
+      });
+    }
+    if (row.setup) {
+      const result = await window.wincmuxHookRegistration.forActivity(selectedWorkspace(), row.setupProvider);
+      if (result !== "registered") throw new Error(window.wincmuxI18n.t("Hook registration cancelled."));
+      return;
+    }
+    let target = localTerminalRows(row.workspaceId, null).find(item => item.version === row.id && (row.id || item.id === row.paneId));
+    if (target?.hidden) {
+      await onRestoreHiddenPane(target.id, "horizontal");
+      target = localTerminalRows(row.workspaceId, null).find(item => item.version === row.id && !item.hidden);
+    }
+    if (!target || localTerminalSession(target.id) !== row.id) throw new Error(window.wincmuxI18n.t("Terminal is no longer available."));
+    if (row.fromTeam || state.selectedGroupId) setWorkspaceSelectedGroup(groupForPane(target.id)?.id);
+    renderGroupBar();
+    renderPaneSurface(true);
+    if ($("activityList").getClientRects().length) toggleNotificationPanel();
+    await paneApi.selectPane(target.id, { persist: true, focusTerm: true });
+  },
+  report: error => setStatus(String(error), true)
+});
+
 function toggleNotificationPanel() {
+  window.refreshLocalActivity();
   if (toggleCompactPanel("right")) return;
   state.rightCollapsed = !state.rightCollapsed;
   localStorage.setItem(

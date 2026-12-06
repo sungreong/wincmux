@@ -128,7 +128,10 @@ fn validated_terminal_url(value: &str) -> Result<String, String> {
 
 #[tauri::command]
 fn open_terminal_url(url: String) -> Result<(), String> {
-    let url = validated_terminal_url(&url)?;
+    launch_uri(&validated_terminal_url(&url)?)
+}
+
+fn launch_uri(url: &str) -> Result<(), String> {
     use windows::{
         core::{w, PCWSTR},
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
@@ -147,10 +150,161 @@ fn open_terminal_url(url: String) -> Result<(), String> {
     let code = result.0 as isize;
     if code <= 32 {
         return Err(format!(
-            "기본 브라우저로 링크를 열지 못했습니다 (Windows 오류 {code})."
+            "링크를 열 수 없습니다. 연결된 앱의 설치 상태를 확인하세요 (Windows 오류 {code})."
         ));
     }
     Ok(())
+}
+
+async fn check_desktop_link(scheme: &str, name: &str) -> Result<(), String> {
+    use windows::{
+        core::HSTRING,
+        Foundation::Uri,
+        System::{LaunchQuerySupportStatus, LaunchQuerySupportType, Launcher},
+    };
+    let uri = Uri::CreateUri(&HSTRING::from(format!("{scheme}://"))).map_err(|e| e.to_string())?;
+    if let Ok(query) = Launcher::QueryUriSupportAsync(&uri, LaunchQuerySupportType::Uri) {
+        match query.await {
+            Ok(
+                LaunchQuerySupportStatus::AppNotInstalled
+                | LaunchQuerySupportStatus::AppUnavailable,
+            ) => {
+                return Err(format!("{name} 앱을 열 수 없습니다. 앱을 설치하거나 Windows 설정에서 {scheme} 링크 연결을 확인하세요."));
+            }
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_activity_conversation(
+    remote: State<'_, Arc<Remote>>,
+    workspace_id: String,
+    session_id: String,
+    provider: String,
+    conversation_id: String,
+    account_profiles: Value,
+) -> Result<(), String> {
+    let id = uuid::Uuid::parse_str(&conversation_id)
+        .map_err(|_| "대화 ID를 확인할 수 없습니다.")?
+        .to_string();
+    let agents = remote.rpc("agent.list", json!({})).await?;
+    let row = agents["items"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter().find(|r| {
+                r["workspace_id"] == workspace_id
+                    && r["session_id"] == session_id
+                    && r["work_provider"] == provider
+                    && r["conversation_id"] == id
+            })
+        })
+        .ok_or("작업이 변경되었습니다. 활동 목록에서 다시 선택하세요.")?;
+    let account_profiles = row
+        .get("account_profiles")
+        .cloned()
+        .unwrap_or(account_profiles);
+    if provider == "codex" {
+        check_desktop_link("codex", "Codex").await?;
+        return launch_uri(&format!("codex://threads/{id}"));
+    }
+    if provider != "claude" {
+        return Err("지원하지 않는 앱입니다.".into());
+    }
+    check_desktop_link("claude", "Claude Desktop").await?;
+    if row["hook"]["active"] == true {
+        remote
+            .rpc(
+                "agent.claude_desktop",
+                json!({"workspace_id":workspace_id, "session_id":session_id, "conversation_id":id}),
+            )
+            .await?;
+        return Ok(());
+    }
+    let resolved = remote.rpc("conversation.resolve", json!({"workspace_id":workspace_id,"provider":provider,"id":id,"include_children":true,"account_profiles":account_profiles})).await?;
+    let cwd = resolved["cwd"]
+        .as_str()
+        .ok_or("대화 폴더를 찾을 수 없습니다.")?
+        .to_owned();
+    let config = wincmux_runtime::account_profiles::local(&account_profiles)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let cli = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .map(|p| p.join(".local/bin/claude.exe"))
+            .into_iter()
+            .chain(
+                std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join("claude.exe")),
+            )
+            .find(|p| p.is_file())
+            .ok_or("Claude Code CLI를 설치한 뒤 다시 시도하세요.")?;
+        // Claude rejects --desktop when stdin or stdout is redirected.
+        let custom = config
+            .iter()
+            .find(|(key, _)| *key == "CLAUDE_CONFIG_DIR")
+            .map(|(_, dir)| dir.to_string_lossy().into_owned())
+            .or_else(|| std::env::var("CLAUDE_CONFIG_DIR").ok());
+        let env: Vec<_> = custom
+            .as_deref()
+            .map(|dir| ("CLAUDE_CONFIG_DIR", dir))
+            .into_iter()
+            .collect();
+        let spawned = terminal::Spawned::without_hooks(
+            cli.to_str().ok_or("Claude 실행 경로를 확인하세요.")?,
+            &["--desktop".into(), "--resume".into(), id],
+            std::path::Path::new(&cwd),
+            if custom.is_some() {
+                wincmux_runtime::account_profiles::inherited_tokens("CLAUDE_CONFIG_DIR")
+            } else {
+                &[]
+            },
+            &env,
+        )?;
+        let terminal = Arc::clone(&spawned.terminal);
+        let (send, recv) = std::sync::mpsc::channel();
+        spawned.run(
+            |_, _| {},
+            move |code| {
+                let _ = send.send(code);
+            },
+        );
+        match recv.recv_timeout(std::time::Duration::from_secs(45)) {
+            Ok(0) => Ok(()),
+            Ok(code) => {
+                let output = terminal.history.lock().unwrap().text_snapshot();
+                let reason = output["lines"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .take(4)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                Err(format!(
+                    "Claude Desktop 연결 실패 (종료 코드 {code}) {reason}"
+                ))
+            }
+            Err(_) => {
+                terminal.close();
+                Err("Claude Desktop 응답 시간이 초과되었습니다.".into())
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn focus_activity_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .unminimize()
+        .and_then(|_| window.show())
+        .and_then(|_| window.set_focus())
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -284,6 +438,8 @@ fn main() {
             subscribe,
             unsubscribe,
             desktop_action,
+            focus_activity_window,
+            open_activity_conversation,
             take_activation,
             open_terminal_url,
             ssh_window::open_ssh_workspace,

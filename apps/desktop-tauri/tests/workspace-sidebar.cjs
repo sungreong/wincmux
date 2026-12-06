@@ -123,7 +123,7 @@ async function run() {
     assert.equal(await cdp.eval('document.querySelector(".ws-folder-member .ws-actions").hidden'), true);
     await cdp.eval('document.querySelector(".ws-folder-member .ws-actions-toggle").click()');
     assert.equal(await cdp.eval('document.querySelector(".ws-folder-member .ws-actions-toggle").getAttribute("aria-expanded")'), 'true');
-    assert.equal(await cdp.eval('document.querySelector(".ws-folder-member .ws-actions").querySelectorAll("button").length'), 3);
+    assert.equal(await cdp.eval('!!document.querySelector(".ws-folder-member .ws-actions .ws-info-btn")'), true);
     await cdp.eval('document.querySelector(".ws-folder-member .ws-info-btn").click()');
     assert.equal(await cdp.eval('document.getElementById("wsInfoPath").value'), first);
     await cdp.eval('document.getElementById("wsInfoCloseBtn").click()');

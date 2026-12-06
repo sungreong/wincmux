@@ -4,12 +4,14 @@
 
 WinCMux는 Codex CLI, Claude Code, PowerShell 등을 여러 pane에서 쓰는 Windows 터미널 앱입니다. Tauri·WebView2·xterm.js 화면을 Rust와 Windows ConPTY에 연결합니다. 설치된 앱은 자체 코어를 실행하는 데 Node.js가 필요 없습니다.
 
-![WinCMux Tauri 0.2.1의 터미널 분할 화면과 하단 입력창](assets/view.png)
+![팀 보기의 열린 터미널, 작업 중, 완료, 안 읽은 결과](assets/team-cards-0.2.169.png)
 
-*WinCMux Tauri 0.2.1에서 임시 워크스페이스와 예제 출력을 사용해 캡처한 화면입니다.*
+**팀 보기 → 전체 작업**에서 최근 완료순으로 결과를 확인하고 해당 터미널로 이동합니다. **워크스페이스 카드**에서는 그룹을 펼쳐 세부 작업을 볼 수 있습니다. **도구 프로필 관리 → 전체 계정**에서는 Claude Code와 Codex 프로필을 여러 개 등록하고 사용률과 초기화 시각을 조회합니다.
+
+[기능 소개 장표 다운로드](https://github.com/sungreong/wincmux/releases/download/v0.2.169/WinCMux-0.2.169-ko.pptx)
 
 - 터미널을 분할하고 워크스페이스와 그룹으로 정리합니다. 그룹에서 새 터미널을 만들거나 pane을 분할해도 그 그룹에 남습니다. 실행 중인 pane을 숨겼다가 다시 열 수 있습니다.
-- 빈 pane에서 아이콘이 있는 Claude Code·Codex·Gemini·PowerShell 카드를 선택해 실행합니다. 상단 **실행 설정** 또는 **목록 관리**에서 이름·명령어·아이콘·순서·기본 도구를 추가·수정·삭제할 수 있습니다. 목록은 이 PC의 사용자 설정에 저장되며 모든 워크스페이스에서 공유됩니다. **Start**는 선택 화면에서 기본 도구에 먼저 초점을 맞춥니다.
+- 빈 pane에서 아이콘이 있는 Claude Code·Codex·PowerShell 카드를 선택해 실행합니다. 상단 **실행 설정** 또는 **목록 관리**에서 이름·명령어·아이콘·순서·기본 도구를 추가·수정·삭제할 수 있습니다. 목록은 이 PC의 사용자 설정에 저장되며 모든 워크스페이스에서 공유됩니다. **Start**는 선택 화면에서 기본 도구에 먼저 초점을 맞춥니다.
 - 선택한 pane 하단 입력창에서 작성하고 **Ctrl+Enter** 또는 **전송 / 대기열**로 해당 터미널의 에이전트 대기열에 추가합니다. 입력 가능하면 곧바로, 작업 중이면 완료 후 순서대로 제출합니다. pane별 초안은 전환 및 분할 시 유지됩니다.
 - 여러 화면 줄에 걸친 URL을 선택해 **Ctrl+C**를 누르면 주소가 한 줄로 복사됩니다. 일반 텍스트의 줄바꿈은 유지됩니다.
 - 로컬·SSH·Docker 터미널에서 일반 HTTP/HTTPS 주소 또는 OSC 8 하이퍼링크를 클릭하면 Windows 기본 브라우저에서 열립니다.
@@ -35,7 +37,7 @@ WinCMux는 Codex CLI, Claude Code, PowerShell 등을 여러 pane에서 쓰는 Wi
 
 Docker의 **+ 셸**은 컨테이너에 Bash가 있으면 Bash로 열어 Tab 파일명 자동완성을 사용합니다. Bash가 없으면 `sh`로 열립니다. 이미 실행 중인 셸은 새 셸을 열거나 그 셸에서 `exec bash -i`를 실행해야 바뀝니다.
 
-**+ Claude Code**, **+ Codex**, **+ Gemini**로 선택한 환경에서 에이전트를 실행합니다. 작업 중에 보낸 메시지는 해당 pane의 대기열에서 다음 입력 시점을 기다립니다. CLI 실행 파일을 찾지 못하면 공식 설치 명령, 필요한 도구, 설치 확인 명령을 표시합니다. **셸에서 설치하기**를 누르면 해당 SSH 서버나 Docker 컨테이너의 새 터미널에서 설치와 버전 확인을 실행합니다. 명령 복사와 수동 설치도 가능합니다. 설치 후 **다시 실행**으로 에이전트를 시작하세요. 설치에는 인터넷 연결이 필요하며 Gemini CLI에는 Node.js 20 이상과 npm도 필요합니다. [Claude Code 설치](https://code.claude.com/docs/en/setup) · [Codex CLI 설치](https://learn.chatgpt.com/docs/codex/cli) · [Gemini CLI 설치](https://geminicli.com/docs/get-started/installation/)
+**+ Claude Code**, **+ Codex**로 선택한 환경에서 에이전트를 실행합니다. 작업 중에 보낸 메시지는 해당 pane의 대기열에서 다음 입력 시점을 기다립니다. CLI 실행 파일을 찾지 못하면 공식 설치 명령, 필요한 도구, 설치 확인 명령을 표시합니다. **셸에서 설치하기**를 누르면 해당 SSH 서버나 Docker 컨테이너의 새 터미널에서 설치와 버전 확인을 실행합니다. 명령 복사와 수동 설치도 가능합니다. 설치 후 **다시 실행**으로 에이전트를 시작하세요. 설치에는 인터넷 연결이 필요합니다. [Claude Code 설치](https://code.claude.com/docs/en/setup) · [Codex CLI 설치](https://learn.chatgpt.com/docs/codex/cli)
 
 터미널 위 **대화 이력**에서 현재 Docker 컨테이너 또는 SSH 서버에 저장된 Claude·Codex 대화를 확인하고 다시 열 수 있습니다. 검색·날짜 필터·정렬·즐겨찾기·숨김·간결한 보기·페이지 기능을 지원합니다. 기록 조회에는 해당 환경의 Python 3가 필요하며, 대화 원본은 변경하지 않습니다.
 

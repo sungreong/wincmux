@@ -30,11 +30,11 @@ pub fn open(path: &Path) -> Result<Connection> {
     db.execute_batch(&schema.base)?;
     let current: u32 =
         db.query_row("SELECT MAX(version) FROM schema_versions", [], |r| r.get(0))?;
-    if current > 17 {
+    if current > 18 {
         return Err(format!("unsupported database schema version: {current}").into());
     }
-    if current < 17 && existed && path.to_string_lossy() != ":memory:" {
-        let backup = path.with_extension(format!("pre-v17-{}.bak", id()));
+    if current < 18 && existed && path.to_string_lossy() != ":memory:" {
+        let backup = path.with_extension(format!("pre-v18-{}.bak", id()));
         db.backup(rusqlite::DatabaseName::Main, &backup, None)?;
     }
     for (version, statements) in schema.migrations {
@@ -219,6 +219,17 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
             Ok(ok)
         }
         "health.check" => Ok(json!({"status":"ok"})),
+        "activity.history" => {
+            let page = rows(db, "SELECT n.id,n.created_at,n.workspace_id,w.name AS workspace_name,
+                json_extract(n.task_report,'$.agent') AS agent,json_extract(n.task_report,'$.request') AS request,
+                json_extract(n.task_report,'$.result') AS result,n.title,n.body
+                FROM notifications n JOIN workspaces w ON w.id=n.workspace_id WHERE n.kind='task_done' AND n.source_kind!='pattern'
+                AND (?1 IS NULL OR n.workspace_id=?1) AND (?2 IS NULL OR n.workspace_id LIKE 'remote:'||?2||':%')
+                AND (?3 IS NULL OR (n.created_at,n.id)<(?3,?4))
+                ORDER BY n.created_at DESC,n.id DESC LIMIT 51",
+                params![p["workspace_id"].as_str(),p["remote_backend"].as_str(),p["before_time"].as_str(),p["before_id"].as_str()])?;
+            Ok(json!({"has_more":page.len()>50,"items":page.iter().take(50).collect::<Vec<_>>()}))
+        }
         "workspace.list" => Ok(
             json!({"workspaces":rows(db,"SELECT w.*, (SELECT COUNT(*) FROM sessions s WHERE s.workspace_id=w.id AND s.status='running') AS running_count FROM workspaces w WHERE w.id NOT LIKE 'remote:%' ORDER BY w.pinned DESC, w.sort_order, w.last_active DESC",[])?}),
         ),
@@ -545,9 +556,9 @@ pub fn add_notification(db: &Connection, p: &Value) -> Result<(Value, bool)> {
     }
     let id = id();
     db.execute(
-        &format!("INSERT INTO notifications(id,workspace_id,session_id,pane_id,kind,source_kind,title,body,level,created_at,dedup_key,signature_hash,source)
-                  VALUES(?,?,?,?,?,?,?,?,?,{NOW},?,?,?)"),
-        params![id,ws,sid,p["pane_id"].as_str(),kind,p["source_kind"].as_str().unwrap_or("cli"),title,body,p["level"].as_str().unwrap_or("info"),dedup,dedup,p["source"].as_str().unwrap_or("cli")],
+        &format!("INSERT INTO notifications(id,workspace_id,session_id,pane_id,kind,source_kind,title,body,level,created_at,dedup_key,signature_hash,source,task_report)
+                  VALUES(?,?,?,?,?,?,?,?,?,{NOW},?,?,?,?)"),
+        params![id,ws,sid,p["pane_id"].as_str(),kind,p["source_kind"].as_str().unwrap_or("cli"),title,body,p["level"].as_str().unwrap_or("info"),dedup,dedup,p["source"].as_str().unwrap_or("cli"),p.get("task_report").filter(|v| v.is_object()).map(Value::to_string)],
     )?;
     Ok((notification(db, &id)?, false))
 }
@@ -555,6 +566,52 @@ pub fn add_notification(db: &Connection, p: &Value) -> Result<(Value, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completed_history_survives_reopen_and_pages_within_workspace() -> Result<()> {
+        let dir = std::env::temp_dir().join(id());
+        let path = dir.join("state.db");
+        let db = open(&path)?;
+        let mut spaces = Vec::new();
+        for name in ["Design", "Build"] {
+            let ws = dispatch(&db, "workspace.create", &json!({"name":name,"path":&dir}))?;
+            spaces.push(text(&ws["workspace"], "id")?.to_string());
+        }
+        for n in 0..55 {
+            add_notification(
+                &db,
+                &json!({"workspace_id":spaces[0],"kind":"task_done","title":"Completed","body":"Completed","dedup_key":n.to_string(),"task_report":{"agent":"codex","request":format!("request {n}"),"result":format!("result {n}")}}),
+            )?;
+        }
+        add_notification(
+            &db,
+            &json!({"workspace_id":spaces[1],"kind":"task_done","title":"Older notification","body":"Legacy result"}),
+        )?;
+        dispatch(&db, "notify.clear", &json!({}))?;
+        drop(db);
+        let db = open(&path)?;
+        let first = dispatch(&db, "activity.history", &json!({"workspace_id":spaces[0]}))?;
+        let page = first["items"].as_array().unwrap();
+        assert_eq!(page.len(), 50);
+        assert_eq!(first["has_more"], true);
+        let last = page.last().unwrap();
+        let next = dispatch(
+            &db,
+            "activity.history",
+            &json!({"workspace_id":spaces[0],"before_time":last["created_at"],"before_id":last["id"]}),
+        )?;
+        assert_eq!(next["has_more"], false);
+        let remainder = next["items"].as_array().unwrap();
+        assert_eq!(remainder.len(), 5);
+        assert!(remainder
+            .iter()
+            .all(|r| !page.iter().any(|p| p["id"] == r["id"])));
+        let other = dispatch(&db, "activity.history", &json!({"workspace_id":spaces[1]}))?;
+        assert_eq!(other["items"][0]["body"], "Legacy result");
+        drop(db);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 
     #[test]
     fn split_moves_session_binding_to_the_new_leaf_atomically() -> Result<()> {
@@ -603,7 +660,7 @@ mod tests {
             )?;
             reminder_id = reminder["id"].as_str().unwrap().to_owned();
             db.execute_batch(
-                "DELETE FROM schema_versions WHERE version=17; DELETE FROM schema_versions WHERE version=16; DELETE FROM schema_versions WHERE version=15; DROP TABLE mcp_activity; DELETE FROM schema_versions WHERE version=14; DROP TABLE mcp_settings; DELETE FROM schema_versions WHERE version=13; DELETE FROM schema_versions WHERE version=12; DROP INDEX idx_agent_followups_due; DROP TABLE agent_followups; DELETE FROM schema_versions WHERE version=11; DROP INDEX idx_notifications_scheduled_delivery; ALTER TABLE reminders DROP COLUMN observed_at; DELETE FROM schema_versions WHERE version=10;",
+                "DELETE FROM schema_versions WHERE version>=17; DELETE FROM schema_versions WHERE version=16; DELETE FROM schema_versions WHERE version=15; DROP TABLE mcp_activity; DELETE FROM schema_versions WHERE version=14; DROP TABLE mcp_settings; DELETE FROM schema_versions WHERE version=13; DELETE FROM schema_versions WHERE version=12; DROP INDEX idx_agent_followups_due; DROP TABLE agent_followups; DELETE FROM schema_versions WHERE version=11; DROP INDEX idx_notifications_scheduled_delivery; ALTER TABLE reminders DROP COLUMN observed_at; DELETE FROM schema_versions WHERE version=10;",
             )?;
         }
         let db = open(&path)?;
@@ -617,11 +674,11 @@ mod tests {
         assert_eq!(
             db.query_row("SELECT MAX(version) FROM schema_versions", [], |r| r
                 .get::<_, u32>(0))?,
-            17
+            18
         );
         assert!(std::fs::read_dir(&root)?
             .filter_map(|e| e.ok())
-            .any(|e| e.file_name().to_string_lossy().contains("pre-v17")));
+            .any(|e| e.file_name().to_string_lossy().contains("pre-v18")));
         Ok(())
     }
 
@@ -633,7 +690,7 @@ mod tests {
         {
             let db = open(&path)?;
             db.execute("INSERT INTO agent_followups(id,workspace_id,session_id,provider,agent_id,anchor_pid,anchor_started,prompt,due_at,status,created_at,updated_at) VALUES('old','ws','session','codex','agent',1,1,'Retained prompt',1,'pending',1,1)", [])?;
-            db.execute_batch("ALTER TABLE agent_followups DROP COLUMN completion_after; ALTER TABLE agent_followups DROP COLUMN delivery_mode; DELETE FROM schema_versions WHERE version=17; DELETE FROM schema_versions WHERE version=16; DELETE FROM schema_versions WHERE version=15; DROP TABLE mcp_activity; DELETE FROM schema_versions WHERE version=14; DROP TABLE mcp_settings; DELETE FROM schema_versions WHERE version=13; DELETE FROM schema_versions WHERE version=12;")?;
+            db.execute_batch("ALTER TABLE agent_followups DROP COLUMN completion_after; ALTER TABLE agent_followups DROP COLUMN delivery_mode; DELETE FROM schema_versions WHERE version>=17; DELETE FROM schema_versions WHERE version=16; DELETE FROM schema_versions WHERE version=15; DROP TABLE mcp_activity; DELETE FROM schema_versions WHERE version=14; DROP TABLE mcp_settings; DELETE FROM schema_versions WHERE version=13; DELETE FROM schema_versions WHERE version=12;")?;
         }
         let db = open(&path)?;
         let row = row(&db, "SELECT prompt,status,delivery_mode,completion_after FROM agent_followups WHERE id='old'", [])?;

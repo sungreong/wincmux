@@ -24,9 +24,9 @@ function harness(store = new Map(), run = async () => 'new-session') {
 }
 const plain = value => JSON.parse(JSON.stringify(value));
 
-test('first launch supplies four tools with editable plain commands', () => {
+test('first launch supplies three tools with editable plain commands', () => {
   const h = harness();
-  assert.deepEqual(plain(h.api.getAll()).items.map(p => p.command), ['claude', 'codex', 'gemini', 'powershell.exe']);
+  assert.deepEqual(plain(h.api.getAll()).items.map(p => p.command), ['claude', 'codex', 'powershell.exe']);
   assert.equal(h.api.getDefault().id, 'powershell');
   assert.equal(h.store.size, 0, 'opening does not overwrite stored preferences');
 });
@@ -42,14 +42,14 @@ test('create, update, reorder and delete survive reloading the profile store', (
   next = loaded.getAll();
   next.items[0].name = '새 이름';
   next.items[0].command = 'claude --model sonnet';
-  next.items = next.items.filter(p => p.id !== 'gemini');
+  next.items = next.items.filter(p => p.id !== 'claude');
   loaded.save(next);
   loaded = harness(h.store).api;
-  assert.equal(loaded.getAll().items.length, 4);
+  assert.equal(loaded.getAll().items.length, 3);
   assert.equal(loaded.getDefault().name, '새 이름');
   assert.equal(loaded.getDefault().command, 'claude --model sonnet');
   const copy = loaded.getAll(); copy.items.length = 0;
-  assert.equal(loaded.getAll().items.length, 4, 'reading does not expose mutable settings');
+  assert.equal(loaded.getAll().items.length, 3, 'reading does not expose mutable settings');
 });
 
 test('removing every tool remains empty after reload; removed defaults fall back', () => {

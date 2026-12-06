@@ -31,14 +31,14 @@
       state.paneCards.get(paneId)?.scrollIntoView({block:"nearest",inline:"nearest"});
     }};
   }
-  function manager(initial="claude") {
+  function manager(initial="all") {
     const ctx = context();
     accounts.manage(ctx, (tool,id,action,email) => {
       const cmd = tool === "codex" ? (action === "login" ? "codex login --device-auth" : "codex login status") :
         (action === "login" ? "claude auth login" : "claude auth status");
       const hint = tool === "claude" && /^[a-z0-9_.+@-]+$/i.test(email || "") ? " --email " + email : "";
       return launch(ctx,state.selectedPaneId,cmd + hint,{[tool]:id},false);
-    },initial,(tool,id)=>rpc("account.status",{tool,account_profiles:{[tool]:id}}));
+    },initial,(tool,id,usage=false)=>rpc("account.status",{tool,usage,account_profiles:{[tool]:id}}));
   }
   document.getElementById("localAccountManager").onclick = report(() => manager());
 

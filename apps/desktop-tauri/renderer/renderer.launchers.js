@@ -14,7 +14,6 @@
   const defaults = () => ({ version: 1, defaultId: "powershell", items: [
     { id: "claude", name: "Claude Code", command: "claude", icon: "claude" },
     { id: "codex", name: "Codex", command: "codex", icon: "codex" },
-    { id: "gemini", name: "Gemini", command: "gemini", icon: "gemini" },
     { id: "powershell", name: "PowerShell", command: "powershell.exe", icon: "powershell" }
   ] });
   const clone = value => JSON.parse(JSON.stringify(value));
@@ -35,7 +34,10 @@
   function load() {
     try {
       const raw = localStorage.getItem(storageKey);
-      return raw == null ? defaults() : validate(JSON.parse(raw));
+      if (raw == null) return defaults();
+      const saved = JSON.parse(raw);
+      saved.items = saved.items.filter(p => !(p.id === "gemini" && p.name === "Gemini" && p.command === "gemini"));
+      return validate(saved);
     } catch (err) {
       console.warn("Could not load launch profiles", err);
       return defaults();

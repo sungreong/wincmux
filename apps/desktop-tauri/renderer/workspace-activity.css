@@ -1,0 +1,142 @@
+.activity-picker { display: flex; gap: 4px; }
+.activity-picker button[aria-pressed="true"] { border-color: var(--accent, #9ab9df); }
+.activity-list { min-width: 0; overflow: auto; padding: 8px; }
+.workspace-alert-dialog .activity-list { max-height: 55vh; }
+.activity-list strong, .activity-list button { display: block; overflow-wrap: anywhere; }
+.activity-list h3, .activity-list summary { font-size: 0.92em; margin: 8px 0 4px; }
+.activity-list button { width: 100%; text-align: left; margin: 2px 0; }
+#activityList [data-activity-id] {
+  display: grid;
+  gap: 5px;
+  padding: 8px 10px;
+  margin-block: 4px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-container);
+  background: var(--surface-control);
+  color: var(--text-primary);
+}
+#activityList [data-activity-id]:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+.activity-row-header, .activity-row-meta { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.activity-row-header { justify-content: space-between; flex-wrap: wrap; }
+.activity-row-header strong { font-size: var(--type-body); font-weight: var(--weight-strong); }
+.activity-message { color: var(--text-primary); font-size: var(--type-label); line-height: 1.5; white-space: normal; }
+.activity-row-meta { flex-wrap: wrap; color: var(--text-secondary); font-size: var(--type-caption); }
+.activity-row-meta time { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.activity-list h3, .activity-list summary { color: var(--text-secondary); margin-block-start: 12px; }
+.activity-badge {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  background: var(--surface-hover);
+  font-size: var(--type-caption);
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.activity-badge[data-state="working"] { background: var(--accent-surface); color: var(--accent); }
+.activity-badge[data-state="blocked"] { background: var(--warning-surface); color: var(--warning); }
+.activity-badge[data-state="error"] { background: var(--danger-surface); color: var(--danger); }
+.activity-badge[data-state="done"] { background: var(--success-surface); color: var(--success); }
+.ws-agent-summary:not([hidden]), .activity-summary:not(:empty) { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+#workspaceList li.active, .environment-tab:has(> [aria-pressed="true"]), .pane-group-tab:has(> [aria-pressed="true"]) {
+  box-shadow: inset 3px 0 var(--accent);
+  background-color: var(--surface-selected);
+}
+#workspaceList li.active .ws-index { color: var(--accent); }
+.environment-tab .activity-summary:not(:empty), .pane-group-tab .activity-summary:not(:empty) {
+  display: flex;
+  margin: 4px 0 0;
+}
+.workspace-sidebar { background: var(--surface-panel); border-color: var(--border-default); }
+.environment-location { color: var(--text-secondary); }
+.workspace-context { color: var(--text-primary); }
+.activity-recovery { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 8px; overflow-wrap: anywhere; }
+.activity-summary { font-size: 0.85em; margin-inline-start: 4px; }
+.activity-picker[hidden], .activity-summary:empty, #activityList[hidden], #notificationList[hidden], .notif-actions[hidden], #workspaceAlertList[hidden] { display: none; }
+
+.activity-picker:has(.activity-filters) { flex-wrap: wrap; align-items: center; }
+.activity-filters summary { cursor: pointer; padding: 4px; color: var(--text-secondary); }
+.activity-filters[open] { flex: 1 0 100%; }
+.activity-filters label:not([hidden]) { display: grid; grid-template-columns: 5em minmax(0,1fr); align-items: center; gap: 4px; margin: 3px; }
+.activity-filters select { min-width: 0; width: 100%; }
+.activity-list .activity-workspace > h3 { border-bottom: 1px solid var(--border-default); padding: 6px 0; color: var(--text-primary); overflow-wrap: anywhere; }
+
+.activity-recovery[hidden] { display: none; }
+
+.activity-picker > .activity-recovery { flex-basis: 100%; }
+
+.activity-agent-card { margin-block: 6px; padding: 5px; border: 1px solid var(--border-default); border-radius: var(--radius-container); }
+.activity-agent-card small { display: block; color: var(--text-secondary); }
+.activity-agent-card .activity-recovery { margin-top: 4px; border-top: 1px solid var(--border-default); }
+
+.task-history[hidden] { display: none; }
+.task-history { grid-row: 3 / -1; min-height: 0; }
+.task-history .activity-agent-card { overflow-wrap: anywhere; }
+.task-history p { margin: 5px 0; }
+.task-history button[hidden] { display: none; }
+#teamView:not([hidden]) { display:block; flex:1 1 0; grid-column:1/-1; min-width:0; overflow:auto; padding:16px; color:inherit; }
+.team-mode #workspaceContent > :not(#teamView), .team-mode #workArea > :not(#teamView), .team-mode #groupBar { display:none!important; }
+.team-controls { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.team-controls select { max-width:100%; color:var(--text-primary); background:var(--surface-control); border:1px solid var(--border-default); border-radius:var(--radius-control); padding:4px; }
+#teamView h2 { display:flex; align-items:center; gap:10px; font-size:1.15rem; margin:22px 0 8px; }
+#teamView small { font-size:.77rem; color:var(--text-secondary); }
+.team-group { display:block; width:100%; text-align:start; background:transparent; border:0; border-bottom:1px solid var(--border-strong); padding:8px; }
+.team-row { display:grid; grid-template-columns:minmax(90px,1fr) minmax(72px,.6fr) minmax(80px,2.6fr) auto; align-items:center; gap:10px; border-bottom:1px solid var(--border-default); padding:8px 4px; }
+.team-current { box-shadow:inset 3px 0 var(--accent); }
+.team-identity { display:grid; padding-inline-start:6px; min-width:0; }
+.team-identity button,.team-detail { background:transparent; border:0; text-align:start; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.team-detail.expanded { white-space:pre-wrap; overflow-wrap:anywhere; }
+.team-columns { display:grid; grid-template-columns:minmax(90px,1fr) minmax(72px,.6fr) minmax(80px,2.6fr) minmax(114px,auto); gap:10px; margin-top:14px; padding:6px 4px; border-bottom:1px solid var(--border-default); color:var(--text-secondary); font-size:var(--type-caption); }
+.team-identity:has(.team-initial) { position:relative; padding-inline-start:28px; }
+.team-initial { position:absolute; left:2px; top:50%; transform:translateY(-50%); display:grid; place-items:center; inline-size:21px; block-size:21px; border-radius:50%; font-size:var(--type-caption); background:var(--surface-selected); color:var(--accent); }
+:is(#teamMode,#terminalMode)[aria-pressed=true] { border-bottom:2px solid var(--accent); }
+#teamView { container-type:inline-size; }
+@container (max-width: 480px) {
+  .team-columns { display:none; }
+  .team-row { grid-template-columns:minmax(0,1fr) auto; }
+  .team-detail { grid-row:2; }
+}
+#teamRail { display:none; }
+.team-mode #teamRail { display:grid; align-content:start; gap:3px; overflow:auto; }
+.team-mode #teamRail button { text-align:start; padding:8px; border:0; background:transparent; }
+.team-mode #teamRail .team-subgroup { padding-inline-start:22px; }
+.team-mode #teamRail [aria-current=true] { background:var(--surface-selected); color:var(--text-primary); }
+.team-mode .panel-left > :not(h2,#teamRail), .team-mode #workspaceSidebar > :not(header,#teamRail) { display:none!important; }
+.team-mode #workspace[hidden],.team-mode #workArea[hidden] { display:flex!important; }
+.team-mode #setup { display:none!important; }
+
+.team-status { font-size:var(--type-label); color:var(--text-secondary); }
+.team-status[data-state="working"] { color:var(--accent); }
+.team-status[data-state="blocked"] { color:var(--warning); }
+.team-status[data-state="error"] { color:var(--danger); }
+.team-status[data-state="done"] { color:var(--success); }
+#teamRail button, .team-row > button:last-child { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#teamView h2 { overflow-wrap:anywhere; flex-wrap:wrap; }
+.team-row > button:last-child { color:var(--accent); border-color:transparent; background:transparent; }
+.team-row > button:last-child:hover, .team-row > button:last-child:focus-visible { background:var(--surface-hover); }
+
+.team-card-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:12px;margin-top:14px;align-items:start;}
+.team-workspace-card {min-width:0;padding:14px;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-control);}
+#teamView .team-workspace-card h2 {margin:0 0 12px;flex-wrap:wrap;overflow-wrap:anywhere;}
+.team-metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:10px;}
+.team-metrics .team-count {display:grid;gap:4px;}
+.team-metrics b {font-size:1.35rem;font-variant-numeric:tabular-nums;color:var(--text-primary);}
+.team-count[data-state="working"] b {color:var(--accent);}
+.team-count[data-state="completed"] b {color:var(--success);}
+.team-count[data-state="unread"] b {color:var(--warning);}
+.team-counts {display:flex;flex-wrap:wrap;gap:6px;}
+.team-counts .team-count {display:inline-flex;gap:3px;font-size:.73rem;}
+.team-controls [aria-pressed=true] {background:var(--surface-selected);border-color:var(--accent);}
+.team-status small {display:block;}
+.team-tag {justify-self:start;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--surface-control);border:1px solid var(--border-default);padding:1px 5px;border-radius:4px;}
+.team-workspace-card .team-row {grid-template-columns:minmax(0,1fr) auto;}
+.team-workspace-card .team-detail {grid-row:2;}
+.team-mode #teamRail button {height:auto;min-height:32px;line-height:1.4;white-space:normal;overflow-wrap:anywhere;}
+.team-counts:not(:empty) {margin-top:3px;}
+.team-counts .team-count {padding:1px 5px;background:var(--surface-control);border-radius:4px;}
+.team-mode .toolbar > :not(#terminalMode,#teamMode,.toolbar-group:has(#toggleWorkspacePanelBtn),.toolbar-notifications),
+.team-mode .toolbar-group > :not(#toggleWorkspacePanelBtn,#toggleNotificationPanelBtn),
+.team-mode .top > :not(#terminalMode,#teamMode,#workspaceSidebarToggle,.workspace-notice-tools),
+.team-mode .workspace-notice-tools > :not(#workspaceAlerts) { display:none!important; }

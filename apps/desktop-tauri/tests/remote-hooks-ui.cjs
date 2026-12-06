@@ -26,7 +26,7 @@ import json, os, subprocess, time
 with open('.claude/settings.local.json', encoding='utf-8') as source:
     hooks = json.load(source)['hooks']
 for event in ('SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'Stop'):
-    subprocess.run(hooks[event][-1]['hooks'][-1]['command'], shell=True, check=True)
+    subprocess.run(hooks[event][-1]['hooks'][-1]['command'], shell=True, check=True, input=json.dumps({'prompt':'Run checks','last_assistant_message':'Checks passed'}).encode())
     time.sleep(.35)
 time.sleep(5)
 PY
@@ -56,6 +56,7 @@ PY
     assert.equal(before.registered, false);
     await page.eval(`document.getElementById('newClaude').click()`);
     await until(() => page.eval('document.getElementById("remoteHookDialog").open'), 'hook registration alert');
+    assert.match(await page.eval('document.getElementById("remoteHookState").textContent'), /작업 요약 비활성/);
     await page.eval(`document.getElementById('remoteHookRegister').click()`);
     await until(() => page.eval('!document.getElementById("remoteHookDialog").open'), 'hook registration completed');
     const after = await page.eval(`window.__TAURI__.core.invoke('ssh_workspace',{action:'hooks-status',params:{provider:'claude'}})`);
@@ -67,6 +68,17 @@ PY
     assert.deepEqual(settings.permissions.allow, ['Bash(ls)']);
     assert.equal(settings.hooks.Stop.length, 2);
     await until(() => page.eval(`[...document.querySelectorAll('.remote-agent-state')].some(e => e.title.includes('훅 수신') && e.textContent === '작업 완료')`).catch(() => false), 'received hook and task completion', 12000);
+    await page.eval("document.querySelector('#workspaceAlerts').click(); document.querySelector('#activityPicker button').click()");
+    await until(() => page.eval("document.querySelector('#activityList').textContent.includes('Checks passed')"), 'result excerpt in pane activity');
+    await page.eval("document.querySelector('#workspaceAlertDialog').close()");
+    await until(() => page.eval("!document.querySelector('.remote-agent-state')"), 'agent hands pane back to shell');
+    await page.eval("document.querySelector('#workspaceAlerts').click(); document.querySelector('#activityPicker button').click()");
+    const resultRow = "[...document.querySelectorAll('#activityList [data-activity-id]')].find(b=>b.textContent.includes('Checks passed'))";
+    assert.match(await page.eval(resultRow + ".innerText"), /Claude Code/);
+    const sid = await page.eval("JSON.parse(" + resultRow + ".dataset.activityId)[2]");
+    await page.eval("window.__TAURI__.core.invoke('ssh_workspace',{action:'terminal-input',params:{id:" + JSON.stringify(sid) + ",text:'echo new-task\\r'}})");
+    await until(() => page.eval("!document.querySelector('#activityList').textContent.includes('Checks passed')"), 'new shell task clears final report');
+    await page.eval("document.querySelector('#workspaceAlertDialog').close()");
     const codex = await page.eval(`window.__TAURI__.core.invoke('ssh_workspace',{action:'hooks-ensure',params:{provider:'codex'}})`);
     assert.equal(codex.registered, true);
     assert.equal(codex.total, 6);
@@ -98,7 +110,10 @@ INSTALL
     await page.eval(`document.getElementById('newClaude').click()`);
     await until(() => page.eval('document.getElementById("remoteHookDialog").open && !document.getElementById("remoteHookError").hidden'), 'hook registration error alert');
     assert.match(await page.eval('document.getElementById("remoteHookPrompt").value'), /settings\.local\.json/);
-    await page.eval(`document.getElementById('remoteHookCancel').click()`);
+    assert.match(await page.eval('document.getElementById("remoteHookState").textContent'), /작업 요약 비활성/);
+    assert.equal(await page.eval('document.getElementById("remoteHookRegister").disabled'), false);
+    await page.eval(`document.getElementById('remoteHookWithout').click()`);
+    await until(() => page.eval('!document.getElementById("remoteHookDialog").open'), 'continue without hooks');
     console.log('Docker hooks, registration error alert, and Claude install progress/completion passed.');
   } finally {
     page?.close(); main?.close(); child.kill();

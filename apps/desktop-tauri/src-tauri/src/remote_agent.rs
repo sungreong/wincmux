@@ -32,9 +32,37 @@ pub const SHELL_READY_MARKER: &[u8] = b"\x1b]777;wincmux-shell-ready\x07";
 #[derive(Default)]
 pub struct ShellHandoff {
     matched: usize,
+    showing_result: bool,
 }
 
 impl ShellHandoff {
+    pub fn forward(
+        &mut self,
+        agent: &mut Option<AgentSession>,
+        bytes: &[u8],
+        stream: &Channel<Value>,
+    ) {
+        let Some(live) = agent.as_mut() else { return };
+        live.output(bytes);
+        if self.observe(bytes) {
+            live.detector.hook_process_gone();
+            let report = live.detector.snapshot();
+            self.showing_result = report["work_provider"].is_string();
+            let _ = stream.send(
+                json!({"shell_ready": true, "abandoned": live.pending_count(),
+                "final_report": self.showing_result.then_some(report)}),
+            );
+            *agent = None;
+        }
+    }
+
+    pub fn input(&mut self, bytes: &[u8], stream: &Channel<Value>) {
+        if self.showing_result && bytes.iter().any(|b| matches!(b, b'\r' | b'\n')) {
+            self.showing_result = false;
+            let _ = stream.send(json!({"clear_final_report": true}));
+        }
+    }
+
     pub fn observe(&mut self, bytes: &[u8]) -> bool {
         for &byte in bytes {
             self.matched = if byte == SHELL_READY_MARKER[self.matched] {
@@ -168,7 +196,12 @@ impl Launch {
             _ => "\"$executable\"".into(),
         };
         let run = if matches!(self, Self::Codex) {
-            format!("if [ -n \"${{OPENAI_API_KEY:-}}${{CODEX_ACCESS_TOKEN:-}}${{OPENAI_IDENTITY_TOKEN_FILE:-}}\" ] || \"$executable\" login status >/dev/null 2>&1 || \"$executable\" login --device-auth; then {command}; else printf '%s\\n' 'Codex 기기 코드 로그인이 완료되지 않았습니다. 계정에서 기기 코드 로그인을 허용한 뒤 다시 실행하세요.' >&2; fi")
+            let command = command.replacen(
+                "\"$executable\"",
+                "\"$executable\" ${wincmux_daemon_arg:-}",
+                1,
+            );
+            format!("wincmux_daemon_arg=; if \"$executable\" --help 2>/dev/null | grep -q -- '--no-daemon'; then wincmux_daemon_arg=--no-daemon; fi; if [ -n \"${{OPENAI_API_KEY:-}}${{CODEX_ACCESS_TOKEN:-}}${{OPENAI_IDENTITY_TOKEN_FILE:-}}\" ] || \"$executable\" login status >/dev/null 2>&1 || \"$executable\" login --device-auth; then {command}; else printf '%s\\n' 'Codex 기기 코드 로그인이 완료되지 않았습니다. 계정에서 기기 코드 로그인을 허용한 뒤 다시 실행하세요.' >&2; fi")
         } else {
             command
         };
@@ -375,7 +408,7 @@ impl AgentSession {
                         "notify.push",
                         json!({
                             "workspace_id":project["id"], "session_id":sid, "kind":notice.kind,
-                            "title":notice.title, "body":notice.body, "source_kind":notice.source,
+                            "task_report":notice.task_report, "title":notice.title, "body":notice.body, "source_kind":notice.source,
                             "source":"remote-agent", "level":if notice.kind == "task_done" {"success"} else {"info"},
                             "dedup_key":format!("{sid}|{}|{}",notice.kind,notice.key)
                         }),
@@ -419,8 +452,14 @@ impl AgentSession {
     pub fn output(&mut self, data: &[u8]) {
         if let Some(hooks) = &mut self.hooks {
             let provider = hooks.provider().to_owned();
-            for event in hooks.feed(data) {
-                if let Ok(notice) = self.detector.hook(&provider, &event, None, None) {
+            for (event, excerpt, id) in hooks.feed(data) {
+                if let Ok(notice) = self.detector.reporting_hook(
+                    &provider,
+                    &event,
+                    id.as_deref(),
+                    None,
+                    excerpt.as_deref(),
+                ) {
                     self.announce(notice);
                 }
             }
@@ -663,7 +702,9 @@ mod tests {
         assert!(claude.contains(&format!("\"$executable\" --resume {id}")));
         assert!(claude.contains("wincmux-shell-ready"));
         let codex = Launch::Codex.resume_command("/app/project", false, Some(id), false);
-        assert!(codex.contains(&format!("\"$executable\" resume {id}")));
+        assert!(codex.contains(&format!(
+            "\"$executable\" ${{wincmux_daemon_arg:-}} resume {id}"
+        )));
         assert!(codex.contains("login --device-auth"));
         assert!(Launch::Claude
             .container_resume_command(None, true)
@@ -695,7 +736,7 @@ mod tests {
         );
         assert!(codex.contains("OPENAI_API_KEY"));
         assert!(codex.contains("CODEX_ACCESS_TOKEN"));
-        assert!(codex.contains("then \"$executable\"; else printf"));
+        assert!(codex.contains("then \"$executable\" ${wincmux_daemon_arg:-}; else printf"));
         assert!(!Launch::Claude.container_command().contains("--device-auth"));
     }
 

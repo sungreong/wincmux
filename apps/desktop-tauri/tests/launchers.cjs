@@ -25,9 +25,9 @@ async function run() {
     await ready();
     const ws = await cdp.eval(`rpc('workspace.create',${JSON.stringify({ name: 'Launcher preview', path: temp, backend: 'custom' })})`);
     await cdp.eval(`loadWorkspaces().then(()=>switchWorkspace(${JSON.stringify(ws.workspace.id)}))`);
-    await until(() => cdp.eval('state.paneViews.size>0 && document.querySelectorAll(".launch-profile-card[data-profile-id]").length===4'), 'default launch cards');
+    await until(() => cdp.eval('state.paneViews.size>0 && document.querySelectorAll(".launch-profile-card[data-profile-id]").length===3'), 'default launch cards');
     const get = () => cdp.eval('window.wincmuxLaunchProfiles.getAll()');
-    assert.deepEqual((await get()).items.map(p => p.command), ['claude', 'codex', 'gemini', 'powershell.exe']);
+    assert.deepEqual((await get()).items.map(p => p.command), ['claude', 'codex', 'powershell.exe']);
     const artifacts = path.join(root, 'artifacts', 'launch-profiles');
     fs.mkdirSync(artifacts, { recursive: true });
     const capture = async name => {
@@ -46,7 +46,7 @@ async function run() {
     })()`);
     await action('add'); await action('save');
     assert.equal(await cdp.eval('document.querySelector(".launch-settings-error").hidden'), false);
-    assert.equal((await get()).items.length, 4, 'invalid add is not persisted');
+    assert.equal((await get()).items.length, 3, 'invalid add is not persisted');
     const command = "Write-Output 'LAUNCH_PROFILE_OK 한글'; Write-Output (Get-Location).Path";
     await fill('프로젝트 셸', command, 'bolt');
     await cdp.eval(`(() => {const c=document.querySelector('#launchSettingsDialog [name="defaultProfile"]');c.checked=true;c.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -54,27 +54,27 @@ async function run() {
     let config = await get();
     const custom = config.items.find(p => p.name === '프로젝트 셸');
     assert.ok(custom); assert.equal(config.defaultId, custom.id);
-    assert.equal(await cdp.eval('document.querySelectorAll(".launch-profile-card[data-profile-id]").length'), 5);
+    assert.equal(await cdp.eval('document.querySelectorAll(".launch-profile-card[data-profile-id]").length'), 4);
     await cdp.eval('window.wincmuxLaunchProfiles.openSettings()');
     await cdp.eval(`([...document.querySelectorAll('.launch-settings-row')].find(b=>b.textContent.includes('프로젝트 셸'))).click()`);
     await fill('나의 프로젝트 셸', command, 'powershell');
     await action('up'); await capture('settings.png'); await action('save');
     config = await get();
-    assert.equal(config.items[3].id, custom.id);
-    assert.equal(config.items[3].icon, 'powershell');
+    assert.equal(config.items[2].id, custom.id);
+    assert.equal(config.items[2].icon, 'powershell');
     await cdp.eval('window.wincmuxLaunchProfiles.openSettings()');
-    await cdp.eval(`([...document.querySelectorAll('.launch-settings-row')].find(b=>b.textContent.includes('Gemini'))).click()`);
+    await cdp.eval(`([...document.querySelectorAll('.launch-settings-row')].find(b=>b.textContent.includes('Claude Code'))).click()`);
     await action('delete'); await action('cancel');
-    assert.equal((await get()).items.length, 5, 'cancel retains the removed item');
+    assert.equal((await get()).items.length, 4, 'cancel retains the removed item');
     await cdp.eval('window.wincmuxLaunchProfiles.openSettings()');
-    await cdp.eval(`([...document.querySelectorAll('.launch-settings-row')].find(b=>b.textContent.includes('Gemini'))).click()`);
+    await cdp.eval(`([...document.querySelectorAll('.launch-settings-row')].find(b=>b.textContent.includes('Claude Code'))).click()`);
     await action('delete'); await action('save');
-    assert.ok(!(await get()).items.some(p => p.id === 'gemini'));
+    assert.ok(!(await get()).items.some(p => p.id === 'claude'));
     const saved = await get();
     await cdp.eval('window.__launcherReloadMarker=true');
     await cdp.request('Page.reload');
     await until(()=>cdp.eval('window.__launcherReloadMarker!==true && typeof state!=="undefined" && state.bootstrapReady===true && Boolean(window.wincmuxLaunchProfiles)').catch(()=>false),'new launcher document after reload');
-    await until(() => cdp.eval('document.querySelectorAll(".launch-profile-card[data-profile-id]").length===4'), 'cards after reload');
+    await until(() => cdp.eval('document.querySelectorAll(".launch-profile-card[data-profile-id]").length===3'), 'cards after reload');
     assert.deepEqual(await get(), saved);
     await cdp.eval(`startSessionForPane(state.selectedPaneId)`);
     assert.equal(await cdp.eval('document.activeElement.dataset.profileId'), custom.id, 'start selects the configured default');
@@ -89,7 +89,7 @@ async function run() {
     await cdp.eval('window.wincmuxLaunchProfiles.openSettings()');
     await fill('Claude Custom', 'claude --model sonnet', 'claude'); await action('save');
     assert.equal((await sessions()).find(s => s.status === 'running').id, sid, 'settings never restart a live shell');
-    console.log(JSON.stringify({ defaultCards: 4, create: true, update: true, delete: true, cancel: true, reordered: true, reload: true, defaultSelection: true, exactCommand: true, workingDirectory: true, doubleClickGuard: true, liveSessionPreserved: true, artifacts }, null, 2));
+    console.log(JSON.stringify({ defaultCards: 3, create: true, update: true, delete: true, cancel: true, reordered: true, reload: true, defaultSelection: true, exactCommand: true, workingDirectory: true, doubleClickGuard: true, liveSessionPreserved: true, artifacts }, null, 2));
   } finally {
     if (cdp) { await cdp.eval("rpc('runtime.shutdown_all',{confirmed:true})").catch(() => {}); cdp.close(); }
     if (child.exitCode === null) child.kill();

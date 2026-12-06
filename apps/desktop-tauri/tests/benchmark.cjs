@@ -473,6 +473,16 @@ async function benchmark(executable, screenshots) {
         assert.equal(rows.length, 3000, JSON.stringify({paneRows:rows.length,first:rows.slice(0,5),last:rows.slice(-5)}));
         for (let i = 0; i < rows.length; i++) assert.equal(rows[i], String(i).padStart(4, "0") + "|" + output);
       }
+      const activity = process.env.WINCMUX_ACTIVITY_BENCHMARK === "1";
+      async function mainThreadMs() {
+        const { metrics } = await cdp.request("Performance.getMetrics");
+        return metrics.find(metric => metric.name === "TaskDuration").value * 1000;
+      }
+      if (activity) {
+        await cdp.eval("if(state.rightCollapsed) toggleNotificationPanel(); document.querySelector('#activityPicker button')?.click()");
+        await cdp.request("Performance.enable");
+      }
+      const beforeTasks = activity && await mainThreadMs();
       const latency = await cdp.eval(`(async () => {
         const v=[...state.paneViews.values()][0], results=[];
         await selectPane(v.paneId,{persist:false,focusTerm:false});
@@ -486,18 +496,31 @@ async function benchmark(executable, screenshots) {
                 clearTimeout(timeout); sub.dispose(); resolve(performance.now()-start);
               }
             });
-            writeToPane(v.paneId,"#ping:"+i+"#");
+            writeToPane(v.paneId,"${activity ? "#activity-ping:" : "#ping:"}"+i+"#");
           });
           results.push(duration);
+          if (${activity}) {
+            const expected = i % 2 ? "blocked" : "working";
+            const deadline = performance.now() + 3000;
+            while (state.agentStates.get(v.sessionId)?.state !== expected) {
+              if (performance.now() > deadline) throw Error("activity event did not reach renderer: " + i);
+              await new Promise(resolve => setTimeout(resolve, 5));
+            }
+          }
         }
         return results.sort((a,b)=>a-b);
       })()`, 60000);
+      const activityMetrics = activity ? {
+        verifiedStatusChanges: latency.length, mainThreadTaskMs: Math.round(await mainThreadMs() - beforeTasks)
+      } : {};
+      const measurements = { panes, ...activityMetrics, exactOutputRows: panes * 3000, burstMs,
+        roundTripP95Ms: Math.round(latency[28] * 10) / 10 };
+      if (activity) return measurements;
       await sleep(2500);
       const rows = await cdp.eval("rpc('session.list',{workspace_id:state.selectedWorkspaceId})");
       const fixtureIds = rows.sessions.filter((item) => sessions.has(item.id)).map((item) => item.pid);
       const coreInfo = await cdp.eval("rpc('runtime.info',{})").catch(() => null);
-      return { panes, exactOutputRows: panes * 3000, burstMs, roundTripP95Ms: Math.round(latency[28] * 10) / 10,
-        ...privateMemory(child.pid, fixtureIds, coreInfo?.pid) };
+      return { ...measurements, ...privateMemory(child.pid, fixtureIds, coreInfo?.pid) };
     }
     const one = await measure(1);
     const firstWorkspace = await cdp.eval("state.selectedWorkspaceId");

@@ -3,7 +3,7 @@
   const byId = (id) => document.getElementById(id);
   let queue = Promise.resolve();
 
-  async function ask(workspace, provider) {
+  async function ask(workspace, provider, activity) {
     const name = provider === 'claude' ? 'Claude Code' : 'Codex';
     const relative = provider === 'claude' ? '.claude/settings.local.json' : '.codex/hooks.json';
     let status = null;
@@ -25,8 +25,10 @@
     const { signal } = controller;
     byId('workspaceHookTitle').textContent = `${name} 훅 등록`;
     help.textContent = `${workspace.name} (${workspace.path})에서 ${name}을 시작합니다. 훅을 등록하면 승인 대기와 작업 완료 상태를 직접 받을 수 있습니다. 기존 설정과 훅은 유지됩니다.`;
+    if (activity) help.textContent = `${workspace.name} (${workspace.path})의 ${name} 작업 상태와 대화 연결에 사용할 훅을 등록합니다.`;
+    byId('workspaceHookWithout').hidden = !!activity;
     statusLine.textContent = status
-      ? `현재 ${status.events}/${status.total}개 등록 · 훅 없이 시작하면 터미널 출력으로 상태를 추정합니다.`
+      ? `현재 ${status.events}/${status.total}개 등록 · 작업 요약 비활성 · 훅 등록 후 새 세션에서 작업 요청과 최종 응답의 첫 줄을 표시합니다.`
       : '훅 상태를 읽지 못했습니다. 등록을 다시 시도하거나 출력 기반 감지로 시작할 수 있습니다.';
     errorBox.hidden = true;
     register.disabled = false;
@@ -37,7 +39,7 @@
       errorText.textContent = reason;
       prompt.value = `WinCMux에서 ${name} 훅을 등록하려고 했지만 실패했습니다.\n워크스페이스: ${workspace.path}\n설정 파일: ${relative}\n오류: ${reason}\n기존 설정과 다른 훅을 보존하면서 등록 실패 원인을 확인하고, 이 워크스페이스에 WinCMux 상태 감지 훅을 추가해 주세요. 수정 후 설정 파일과 등록된 이벤트를 확인해 주세요.`;
       errorBox.hidden = false;
-      statusLine.textContent = `${name} 훅 등록 실패 · 훅 없이 시작하거나 아래 문제 해결 프롬프트를 복사할 수 있습니다.`;
+      statusLine.textContent = `${name} 작업 요약 비활성 · 훅 등록을 다시 시도하거나 아래 문제 해결 프롬프트를 복사할 수 있습니다.`;
       setStatus(`${name} Hook 등록 실패: ${reason}`, true);
     };
     if (statusError) showFailure(statusError);
@@ -76,12 +78,12 @@
     });
   }
 
-  function promptForLaunch(workspace, provider) {
+  function promptForLaunch(workspace, provider, activity = false) {
     if (!workspace?.id || !['claude', 'codex'].includes(provider)) return Promise.resolve('fallback');
-    const task = queue.then(() => ask(workspace, provider));
+    const task = queue.then(() => ask(workspace, provider, activity));
     queue = task.catch(() => {});
     return task;
   }
 
-  window.wincmuxHookRegistration = { promptForLaunch };
+  window.wincmuxHookRegistration = { promptForLaunch, forActivity: (workspace, provider) => promptForLaunch(workspace, provider, true) };
 })();

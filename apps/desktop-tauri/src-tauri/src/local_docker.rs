@@ -311,6 +311,7 @@ pub fn stream_terminal(
                             Input::Data(data)
                         }
                         Input::Data(data) => {
+                            handoff.input(&data, &stream);
                             if let Some(agent) = &mut agent { agent.manual(&data); }
                             Input::Data(data)
                         }
@@ -344,18 +345,6 @@ fn forward_output(
     handoff: &mut ShellHandoff,
     data: &str,
 ) {
-    let ready = agent.is_some() && handoff.observe(data.as_bytes());
-    if !ready {
-        if let Some(agent) = agent.as_mut() {
-            agent.output(data.as_bytes());
-        }
-    }
+    handoff.forward(agent, data.as_bytes(), stream);
     let _ = stream.send(json!({"data":STANDARD.encode(data)}));
-    if ready {
-        let abandoned = agent
-            .take()
-            .map(|agent| agent.pending_count())
-            .unwrap_or_default();
-        let _ = stream.send(json!({"shell_ready":true,"abandoned":abandoned}));
-    }
 }

@@ -39,3 +39,5 @@
 .viewer-rule-dialog .rule-bulk, .viewer-rule-dialog form { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
 .viewer-rule-dialog input[type=search] { width: 100%; }
 .viewer-rule-dialog input[type=checkbox] { width: 16px; height: 16px; vertical-align: middle; }
+.tree-file-icon::before,.tree-link-icon::before {content:"";display:inline-block;width:8px;height:11px;border:1px solid currentColor;border-radius:1px;margin-inline:3px 8px;vertical-align:-1px;opacity:.58;}
+.tree-link-icon::before {content:"↗";width:auto;height:auto;border:0;}

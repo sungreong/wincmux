@@ -55,8 +55,30 @@ async function run() {
     fs.writeFileSync(path.join(temp,"data","accounts","codex",ids.codex,"auth.json"),JSON.stringify({tokens:{id_token:"test."+claim+".fixture"}}));
     assert.deepEqual(await probe("codex",ids.codex),{authenticated:true,email:"local@example.org"});
     await ev("window.qaCtx="+JSON.stringify({scope:"local",workspace:ws,label:"결제 서비스"})+";window.qaIds="+JSON.stringify(ids));
+    await ev(`wincmuxAccounts.manage(qaCtx,()=>{},"all",async (tool,id,usage)=>usage
+      ? {state:"ok",windows:[{name:18000,percent:18,reset:1796529600},{name:604800,percent:42,reset:1796961600}]}
+      : {authenticated:true,email:tool+"@example.org"})`);
+    await ev('document.querySelector(".quota-refresh").click()');
+    await until(()=>ev('document.querySelectorAll(".quota-window progress").length===4'),"provider usage snapshots");
+    for (const width of [360,900]) {
+      await cdp.request("Emulation.setDeviceMetricsOverride",{width,height:760,deviceScaleFactor:1,mobile:false});
+      assert.ok(await ev('document.querySelector(".account-dialog").scrollWidth<=document.querySelector(".account-dialog").clientWidth+1'));
+      const shot=await cdp.request("Page.captureScreenshot",{format:"png"});
+      fs.writeFileSync(path.join(artifacts,"usage-"+width+".png"),Buffer.from(shot.data,"base64"));
+    }
+    await ev('document.querySelector(".account-dialog").close()');
     await ev(`for(const tool of ["claude","codex"]){const key=parts=>"wincmux.accounts.v1."+JSON.stringify(parts);localStorage.setItem(key(["local",tool]),JSON.stringify([{id:qaIds[tool],name:"개인 프로젝트 전용 프로필".repeat(4),duplicate:tool==="claude"?"환경 기본":""}]));localStorage.setItem(key(["local",qaCtx.workspace,tool]),JSON.stringify(qaIds[tool]));} localStorage.setItem("wincmux.ui.language","ko");`);
     await ev('document.getElementById("localAccountManager").click()');
+    await until(()=>ev('document.querySelectorAll(".account-usage-row").length===4'),"both providers and their default accounts");
+    await ev('document.querySelectorAll(".account-usage-heading button")[3].click()');
+    const stage = value => ev('document.querySelector(".account-dialog textarea").value='+JSON.stringify(value)+';document.querySelector(".account-dialog form").requestSubmit()');
+    await stage("Work, work@example.org\nOther, WORK@example.org");
+    assert.equal(await ev('JSON.parse(localStorage.getItem("wincmux.accounts.v1."+JSON.stringify(["local","codex"]))).length'),1);
+    await stage("Work, work@example.org\nPersonal, home@example.org");
+    assert.equal(await ev('document.querySelectorAll(".account-usage-row").length'),6);
+    await ev('[...document.querySelectorAll(".account-usage-row")].find(row=>row.textContent.includes("work@example.org")).querySelector("button").click()');
+    await until(()=>ev('[...document.querySelectorAll(".account-usage-row")].some(row=>row.textContent.includes("work@example.org") && row.textContent.includes("로그인 필요"))'),"profile without credentials");
+    await ev('document.querySelector(".account-dialog nav button:nth-child(2)").click()');
     await until(()=>ev('!!document.querySelector(".account-dialog[open] .account-row")'),"manager");
     await until(()=>ev('wincmuxLocalAccounts.selection(qaCtx.workspace).claude===qaIds.claude').catch(()=>false),"restore existing Claude profile even when default has same email");
     const sizes=[[2560,1440],[1920,1080],[1440,900],[1180,740],[960,640],[900,640],[760,580],[640,640],[420,640],[360,620]];
@@ -135,6 +157,7 @@ async function run() {
     await ev('[...document.querySelectorAll(".account-row")].find(row=>row.querySelector("strong").textContent==="Retry sign-in").querySelector("button:nth-of-type(2)").click()');
     await waitForLogin(first);
     await ev('localStorage.removeItem("wincmux.accounts.v1."+JSON.stringify(["local","claude"]));document.getElementById("localAccountManager").click()');
+    await ev('document.querySelector(".account-dialog nav button:nth-child(2)").click()');
     await until(()=>ev('!!document.querySelector(".account-environment")'),"default account is separate");
     await ev('document.querySelector(".account-environment button").click()');
     await until(()=>ev('document.querySelector(".account-environment p").textContent==="local@example.org"'),"default CLI email");

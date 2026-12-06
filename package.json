@@ -1,6 +1,6 @@
 {
   "name": "wincmux",
-  "version": "0.2.158",
+  "version": "0.2.169",
   "private": true,
   "description": "WinCMux Windows terminal workspace powered by Tauri and Rust",
   "scripts": {
@@ -22,6 +22,7 @@
     "test:reminders": "node --experimental-websocket apps/desktop-tauri/tests/reminders.cjs",
     "test:conversations": "node --experimental-websocket apps/desktop-tauri/tests/conversations.cjs",
     "test:sidebar": "node --experimental-websocket apps/desktop-tauri/tests/workspace-sidebar.cjs",
+    "test:team": "node --test apps/desktop-tauri/tests/team-inventory.test.cjs && node --experimental-websocket apps/desktop-tauri/tests/team-view-ui.cjs",
     "test:reminder-runtime": "node --test apps/desktop-tauri/tests/reminder-runtime.test.cjs",
     "package:win": "cd apps/desktop-tauri && tauri build --bundles nsis",
     "test:runtime": "node --test apps/desktop-tauri/tests/runtime.test.cjs apps/desktop-tauri/tests/agent-hooks.test.cjs bridge/mcp/live.test.cjs",

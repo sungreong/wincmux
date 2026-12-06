@@ -33,7 +33,7 @@ async fn run() -> Result<()> {
         .unwrap_or_else(|| r"\\.\pipe\wincmux-tauri-rpc".into());
     if let Some(position) = args.iter().position(|a| a == "--agent-hook") {
         // Hooks must never delay or fail the agent that invoked them. The
-        // payload may contain prompts and tool output; only named IDs leave here.
+        // registered report hooks also send a bounded excerpt for the activity list.
         let provider = args.get(position + 1).map(String::as_str).unwrap_or("");
         let event = args.get(position + 2).map(String::as_str).unwrap_or("");
         let sid = std::env::var("WINCMUX_HOOK_SESSION_ID").unwrap_or_default();
@@ -60,6 +60,7 @@ async fn run() -> Result<()> {
                     };
                     let agent_id = payload["session_id"]
                         .as_str()
+                        .or_else(|| payload["thread_id"].as_str())
                         .or_else(|| payload["thread-id"].as_str());
                     let turn_id = payload["turn_id"]
                         .as_str()
@@ -70,10 +71,30 @@ async fn run() -> Result<()> {
                     )
                     .await
                     {
+                        let field = match event {
+                            "UserPromptSubmit" => "prompt",
+                            "Stop" => "last_assistant_message",
+                            _ => "",
+                        };
+                        let excerpt = args
+                            .iter()
+                            .any(|a| a == "--work-report")
+                            .then(|| payload[field].as_str())
+                            .flatten()
+                            .map(|text| {
+                                text.trim()
+                                    .lines()
+                                    .next()
+                                    .unwrap_or("")
+                                    .chars()
+                                    .filter(|c| !c.is_control())
+                                    .take(160)
+                                    .collect::<String>()
+                            });
                         let hook_process = platform::process_identity(std::process::id());
                         let _ = tokio::time::timeout(Duration::from_secs(2), connection.request("agent.hook", json!({
                             "session_id":sid,"token":token,"provider":provider,"event":signal,
-                            "agent_id":agent_id,"turn_id":turn_id,
+                            "agent_id":agent_id,"turn_id":turn_id,"excerpt":excerpt,
                             "hook_pid":std::process::id(),"hook_started":hook_process.map(|p| p.started)
                         }))).await;
                     }

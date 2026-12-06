@@ -1,4 +1,23 @@
 use crate::screen::PromptState;
+use base64::{
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+    Engine as _,
+};
+
+fn activity_message(fields: &str) -> Option<String> {
+    let encoded = fields
+        .split(':')
+        .find_map(|field| field.strip_prefix("msg="))?;
+    let bytes = STANDARD
+        .decode(encoded)
+        .or_else(|_| STANDARD_NO_PAD.decode(encoded))
+        .ok()?;
+    let message = String::from_utf8(bytes).ok()?;
+    if message.chars().any(char::is_control) {
+        return None;
+    }
+    Some(message.chars().take(220).collect())
+}
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
@@ -54,6 +73,7 @@ pub fn missing_conversation(output: &str) -> Option<&str> {
 }
 
 pub struct Notice {
+    pub task_report: Option<Value>,
     pub kind: &'static str,
     pub title: &'static str,
     pub body: String,
@@ -73,6 +93,8 @@ pub struct Conversation {
     source: &'static str,
     reason: String,
     revision: u64,
+    changed_at_ms: Option<u64>,
+    completed_at_ms: Option<u64>,
     changed: bool,
     explicit: bool,
     reported: &'static str,
@@ -85,7 +107,9 @@ pub struct Conversation {
     last_output: Option<Instant>,
     approval: String,
     resume_seen: HashSet<String>,
+    work_excerpt: Option<String>,
     hook_provider: Option<String>,
+    conversation_id: Option<Uuid>,
     hook_agent_id: Option<String>,
     hook_event: Option<String>,
     hook_turn_id: Option<String>,
@@ -131,19 +155,70 @@ impl Conversation {
             self.state = state;
             self.source = source;
             self.reason = reason.chars().take(220).collect();
+            self.changed_at_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|duration| duration.as_millis() as u64);
+            if state == "done" {
+                self.completed_at_ms = self.changed_at_ms;
+            } else if state != "idle" {
+                self.completed_at_ms = None;
+            }
             self.revision += 1;
             self.changed = true;
         }
     }
 
+    fn finished_hook_turn(&self) -> bool {
+        self.source == "hook" && matches!(self.state, "done" | "idle" | "error")
+    }
+
     pub fn snapshot(&self) -> Value {
         json!({"state":self.state,"source":self.source,"reason":self.reason,"revision":self.revision,
+            "conversation_id":self.conversation_id.filter(|_| self.hook_active || self.finished_hook_turn()).map(|id| id.to_string()),
+            "completed_at_ms":self.completed_at_ms,"changed_at_ms":self.changed_at_ms,"work_excerpt":self.work_excerpt,
+            "work_provider":self.hook_provider.as_deref().filter(|_| self.hook_active || self.finished_hook_turn()),
+            "status_message":(self.source == "osc7501" && self.reason != "Program reported status through OSC 7501").then_some(&self.reason),
             "terminal_completed_count":self.terminal_completed_count,"terminal_ready":self.terminal_ready(),
             "terminal_prompt_visible":self.screen_prompt_visible,"terminal_prompt_empty":self.screen_prompt_empty,
             "hook":{"received":self.hook_count>0,"active":self.hook_active,"count":self.hook_count,
                 "provider":self.hook_provider,"agent_id":self.hook_agent_id,
                 "last_event":self.hook_event,"last_seen_at":self.hook_seen_at,
                 "completed_count":self.hook_completed_count}})
+    }
+
+    pub fn report_excerpt(&mut self, text: Option<&str>) {
+        self.work_excerpt = text
+            .and_then(|s| s.trim().lines().next())
+            .map(|s| s.chars().filter(|c| !c.is_control()).take(160).collect())
+            .filter(|s: &String| !s.is_empty());
+    }
+
+    pub fn reporting_hook(
+        &mut self,
+        provider: &str,
+        event: &str,
+        agent_id: Option<&str>,
+        turn_id: Option<&str>,
+        excerpt: Option<&str>,
+    ) -> Result<Option<Notice>, String> {
+        let request = if event == "Stop"
+            && self.agent_turn_submitted
+            && self.hook_event.as_deref() != Some("Stop")
+        {
+            self.work_excerpt.clone()
+        } else {
+            None
+        };
+        let mut notice = self.hook(provider, event, agent_id, turn_id)?;
+        if event == "UserPromptSubmit" || (event == "Stop" && notice.is_some()) {
+            self.report_excerpt(excerpt);
+        }
+        if let Some(done) = notice.as_mut().filter(|n| n.kind == "task_done") {
+            done.task_report =
+                Some(json!({"agent":provider, "request":request, "result":self.work_excerpt}));
+        }
+        Ok(notice)
     }
 
     pub fn hook(
@@ -205,8 +280,15 @@ impl Conversation {
             .ok()
             .map(|d| d.as_secs());
         self.hook_event = Some(event.into());
+        if event == "SessionStart" || self.hook_provider.as_deref() != Some(provider) {
+            self.conversation_id = None;
+        }
+        if let Some(id) = agent_id.and_then(|id| Uuid::parse_str(id).ok()) {
+            self.conversation_id = Some(id);
+        }
         self.hook_provider = Some(provider.into());
         if event == "SessionStart" {
+            self.work_excerpt = None;
             self.agent_turn_submitted = false;
             self.startup_ready_seen = false;
             self.awaiting_prompt_hook = false;
@@ -220,15 +302,11 @@ impl Conversation {
                 "Agent session started; waiting for a turn",
             );
         } else if event == "SessionEnd" {
-            self.startup_ready_seen = false;
-            self.awaiting_prompt_hook = false;
-            self.hook_active = false;
-            self.hook_agent_id = None;
-            self.hook_turn_id = None;
-            self.set_state("unknown", "hook", "Agent session ended");
+            self.end_hook("Agent session ended");
         } else {
             self.hook_active = true;
             if event == "UserPromptSubmit" {
+                self.work_excerpt = None;
                 self.agent_turn_submitted = true;
                 self.startup_ready_seen = false;
                 self.awaiting_prompt_hook = false;
@@ -246,6 +324,7 @@ impl Conversation {
                     self.set_state("working", "hook", "Agent resumed after input")
                 }
                 "Stop" if !duplicate_stop && !stale_stop => {
+                    self.work_excerpt = None;
                     self.hook_completed_count += 1;
                     self.set_state("done", "hook", "Agent turn completed")
                 }
@@ -255,6 +334,7 @@ impl Conversation {
         }
         Ok(match event {
             "PermissionRequest" if !duplicate_stop => Some(Notice {
+                task_report: None,
                 kind: "assistant_prompt",
                 title: "Assistant needs attention",
                 body: self.reason.clone(),
@@ -262,6 +342,7 @@ impl Conversation {
                 source: "hook",
             }),
             "StopFailure" => Some(Notice {
+                task_report: None,
                 kind: "agent_error",
                 title: "Assistant turn failed",
                 body: self.reason.clone(),
@@ -269,6 +350,7 @@ impl Conversation {
                 source: "hook",
             }),
             "Stop" if !duplicate_stop && !stale_stop => Some(Notice {
+                task_report: None,
                 kind: "task_done",
                 title: "Assistant response completed",
                 body: self.reason.clone(),
@@ -280,15 +362,21 @@ impl Conversation {
     }
 
     pub fn hook_process_gone(&mut self) {
+        self.end_hook("Previously observed agent process exited");
+    }
+
+    fn end_hook(&mut self, reason: &str) {
+        self.startup_ready_seen = false;
         self.awaiting_prompt_hook = false;
         self.hook_active = false;
         self.hook_agent_id = None;
         self.hook_turn_id = None;
-        self.set_state(
-            "unknown",
-            "hook",
-            "Previously observed agent process exited",
-        );
+        self.last_output = None;
+        self.changed = true;
+        if !self.finished_hook_turn() {
+            self.work_excerpt = None;
+            self.set_state("unknown", "hook", reason);
+        }
     }
     pub fn hook_binding(&self) -> Option<(&str, &str)> {
         self.hook_active.then_some((
@@ -362,6 +450,7 @@ impl Conversation {
             && self.terminal_completed_count > 0
     }
     pub fn scheduled_terminal_input(&mut self) {
+        self.work_excerpt = None;
         self.submitted_done_fingerprint = self.screen_done_fingerprint;
         self.agent_turn_submitted = true;
         self.startup_ready_seen = false;
@@ -380,6 +469,9 @@ impl Conversation {
         );
     }
     pub fn observe_screen(&mut self, prompt: PromptState) -> Option<Notice> {
+        if !self.hook_active && self.finished_hook_turn() {
+            return None;
+        }
         if let Some(fingerprint) = prompt.completion_fingerprint {
             self.screen_done_fingerprint = Some(fingerprint);
         }
@@ -434,6 +526,7 @@ impl Conversation {
             .flatten()
     }
     pub fn scheduled_input(&mut self) {
+        self.work_excerpt = None;
         self.agent_turn_submitted = true;
         self.startup_ready_seen = false;
         self.awaiting_prompt_hook = true;
@@ -479,6 +572,7 @@ impl Conversation {
                                 _ => None,
                             };
                             if let Some(state) = state.filter(|_| !self.hook_active) {
+                                self.work_excerpt = None;
                                 if matches!(state, "done" | "idle")
                                     && self.agent_turn_submitted
                                     && !matches!(self.state, "done" | "idle")
@@ -490,16 +584,21 @@ impl Conversation {
                                 self.assistant = true;
                                 self.last_output = None;
                                 // Repeated done reports must not undo a user's acknowledgement.
-                                let duplicate_done = state == "done"
+                                let duplicate_done = self.source == "osc7501"
+                                    && state == "done"
                                     && self.reported == "done"
                                     && self.state == "idle";
-                                let unread_idle = state == "idle" && self.state == "done";
+                                let unread_idle = self.source == "osc7501"
+                                    && state == "idle"
+                                    && self.state == "done";
                                 self.reported = state;
                                 if !duplicate_done && !unread_idle {
                                     self.set_state(
                                         state,
                                         "osc7501",
-                                        "Program reported status through OSC 7501",
+                                        activity_message(fields)
+                                            .as_deref()
+                                            .unwrap_or("Program reported status through OSC 7501"),
                                     );
                                 }
                             }
@@ -566,6 +665,10 @@ impl Conversation {
         self.gemini_session |= GEMINI_LAUNCH.is_match(&self.input);
         let keys = PASTE.replace_all(text, "");
         if keys.contains(['\r', '\n']) {
+            if self.finished_hook_turn() {
+                self.work_excerpt = None;
+                self.set_state("unknown", "none", "New terminal input");
+            }
             self.submitted_done_fingerprint = self.screen_done_fingerprint;
             if self.screen_agent_composer
                 && (self.startup_ready_seen
@@ -617,10 +720,11 @@ impl Conversation {
                 .insert(cmd.clone())
                 .then_some(Resume { tool, cmd })
         });
-        if self.explicit || self.hook_active || !self.assistant {
+        if self.explicit || self.hook_active || self.finished_hook_turn() || !self.assistant {
             let notice = if self.explicit && !self.hook_active && self.revision != previous {
                 match self.state {
                     "done" | "blocked" | "error" => Some(Notice {
+                        task_report: None,
                         kind: if self.state == "done" {
                             "task_done"
                         } else {
@@ -658,6 +762,7 @@ impl Conversation {
                 self.set_state("blocked", "pattern", &body);
                 return (
                     Some(Notice {
+                        task_report: None,
                         kind: "assistant_prompt",
                         source: "pattern",
                         title: "Assistant needs input",
@@ -721,6 +826,7 @@ impl Conversation {
         lines.reverse();
         let body: String = lines.join(" ").chars().take(220).collect();
         Some(Notice {
+            task_report: None,
             kind: "task_done",
             source: "pattern",
             title: "Assistant response completed",
@@ -896,6 +1002,57 @@ mod tests {
     }
 
     #[test]
+    fn desktop_target_follows_the_turn_and_survives_agent_exit() {
+        let mut detector = Conversation::new("powershell", &[]);
+        for provider in ["claude", "codex"] {
+            let id = Uuid::new_v4().to_string();
+            detector
+                .hook(provider, "SessionStart", Some(&id), None)
+                .unwrap();
+            detector.hook(provider, "Stop", Some(&id), None).unwrap();
+            detector
+                .hook(provider, "SessionEnd", Some(&id), None)
+                .unwrap();
+            assert_eq!(detector.snapshot()["conversation_id"], id);
+            detector.input("next\r");
+            assert!(detector.snapshot()["conversation_id"].is_null());
+        }
+    }
+
+    #[test]
+    fn completed_hook_report_survives_exit_until_the_next_activity() {
+        for provider in ["claude", "codex"] {
+            for acknowledge in [false, true] {
+                let mut d = Conversation::new("powershell", &[]);
+                d.hook(provider, "SessionStart", Some("id"), None).unwrap();
+                d.hook(provider, "UserPromptSubmit", Some("id"), None)
+                    .unwrap();
+                d.hook(provider, "Stop", Some("id"), None).unwrap();
+                d.report_excerpt(Some("Final result"));
+                if acknowledge {
+                    d.acknowledge(d.revision);
+                }
+                d.hook(provider, "SessionEnd", Some("id"), None).unwrap();
+                d.hook_process_gone();
+                d.output("PowerShell prompt");
+                let report = d.snapshot();
+                assert_eq!(report["state"], if acknowledge { "idle" } else { "done" });
+                assert_eq!(report["work_provider"], provider);
+                assert_eq!(report["work_excerpt"], "Final result");
+                assert!(!d.hook_ready(provider, "id"));
+                if acknowledge {
+                    d.input("echo next\r");
+                } else {
+                    d.output("\x1b]7501;state=working:msg=TmV4dA==\x07");
+                    assert_eq!(d.snapshot()["status_message"], "Next");
+                }
+                assert!(d.snapshot()["work_provider"].is_null());
+                assert!(d.snapshot()["work_excerpt"].is_null());
+            }
+        }
+    }
+
+    #[test]
     fn hook_refuses_other_agent_and_clears_authority_on_session_end() {
         let mut d = Conversation::new("powershell", &[]);
         d.hook("claude", "SessionStart", Some("agent-a"), None)
@@ -925,6 +1082,20 @@ mod tests {
             assert_eq!(d.snapshot()["state"], "working");
             assert_eq!(d.snapshot()["source"], "osc7501");
         }
+    }
+
+    #[test]
+    fn activity_message_follows_state_and_duplicate_does_not_change_revision() {
+        let mut conversation = Conversation::new("pwsh", &[]);
+        let report = "\x1b]7501;state=blocked:msg=QXBwcm92ZT8=\x07";
+        conversation.output(report);
+        let row = conversation.snapshot();
+        assert_eq!(row["status_message"], "Approve?");
+        assert!(row["changed_at_ms"].is_number());
+        conversation.output(report);
+        assert_eq!(conversation.snapshot()["revision"], row["revision"]);
+        conversation.output("\x1b]7501;state=working\x07");
+        assert!(conversation.snapshot()["status_message"].is_null());
     }
 
     #[test]

@@ -96,6 +96,7 @@ window.wincmuxRemoteAlerts = ({ request, localDocker, focusTarget, reportError }
   });
   void event.listen("wincmux-notify", ({ payload }) => {
     if (payload.method === "notify.created" && !payload.params?.notification?.workspace_id?.startsWith(prefix)) return;
+    if (payload.method === "notify.created" && payload.params?.notification?.kind === "task_done") window.dispatchEvent(new Event("wincmux:task-completed"));
     for (const notify of listeners) notify(payload);
     if (payload.method === "notify.created" || payload.method === "notify.read_changed") schedule();
   }).catch(reportError);

@@ -16,9 +16,11 @@
   <link rel="stylesheet" href="./terminal-search.css">
   <link rel="stylesheet" href="./i18n.css">
   <link rel="stylesheet" href="./workspace-reminders.css">
+<link rel="stylesheet" href="./workspace-activity.css">
 </head>
 <body>
 <header class="top">
+  <button type="button" id="teamMode" aria-pressed="false">팀 보기</button>
   <button type="button" id="workspaceSidebarToggle" class="icon-control" data-icon="sidebar" title="작업공간 사이드바 열기/접기" aria-label="작업공간 사이드바 열기/접기" aria-expanded="true" aria-controls="workspaceSidebar" hidden></button>
   <strong id="workspaceTitle">원격 작업공간</strong>
   <span>MCP 미지원</span>
@@ -114,9 +116,10 @@
     <nav id="paneGroupTabs" class="pane-group-tabs" aria-label="Pane groups" hidden></nav>
     </aside>
     <div id="workArea" hidden>
+      <section id="teamView" hidden></section>
       <section class="terminals">
         <header class="terminal-launch">
-          <strong>터미널</strong><button type="button" id="newTerminal">+ 셸</button><button type="button" id="newClaude">+ Claude Code</button><button type="button" id="newCodex">+ Codex</button><button type="button" id="newGemini">+ Gemini</button>
+          <strong>터미널</strong><button type="button" id="newTerminal">+ 셸</button><button type="button" id="newClaude">+ Claude Code</button><button type="button" id="newCodex">+ Codex</button>
           <button type="button" id="remoteConversationBtn" title="현재 작업환경의 Claude·Codex 저장 대화 조회 및 재개" aria-haspopup="dialog">대화 이력</button>
           <button type="button" id="hiddenRemotePanes" title="숨긴 터미널 보기" aria-haspopup="dialog">숨김 (0)</button>
           <div class="terminal-tools" role="group" aria-label="터미널 보기">
@@ -172,7 +175,9 @@
     <button type="button" id="clearWorkspaceAlerts">모두 읽음</button>
     <button type="button" id="closeWorkspaceAlerts" class="icon-control" data-icon="closePane" title="알림 닫기" aria-label="알림 닫기"></button>
   </header>
-  <div id="workspaceAlertList"></div>
+  <div id="activityPicker" class="activity-picker"><button type="button">Activity</button><button type="button">Notifications</button></div>
+          <div id="activityList" class="activity-list" hidden></div>
+<div id="workspaceAlertList"></div>
 </dialog>
 <dialog id="registerDialog" aria-labelledby="registerTitle">
   <form id="registerForm">
@@ -209,7 +214,7 @@
     <button type="button" data-split-launch="shell">셸</button>
     <button type="button" data-split-launch="claude">Claude Code</button>
     <button type="button" data-split-launch="codex">Codex</button>
-    <button type="button" data-split-launch="gemini">Gemini CLI</button>
+    
   </footer>
 </dialog>
 <dialog id="hiddenRemotePanesDialog" aria-labelledby="hiddenRemotePanesTitle">
@@ -338,7 +343,11 @@
 <script src="./remote-conversations.js"></script>
 <script src="./workspace-viewer-panel.js"></script>
 <script src="./remote-pane-layout.js"></script>
-<script src="./remote-workspace-alerts.js"></script>
+<script src="./team-view.js"></script>
+<script src="./activity-windows.js"></script>
+    <script src="./task-history.js"></script>
+    <script src="./workspace-activity.js"></script>
+    <script src="./remote-workspace-alerts.js"></script>
 <link rel="stylesheet" href="./account-profiles.css"><script src="./account-profiles.js"></script>
 <script src="./ssh-workspace.js"></script>
 <script src="./renderer.reminders.js"></script>

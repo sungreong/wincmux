@@ -82,7 +82,7 @@ module.exports = async function checkDockerProfiles(main, port, app, artifacts) 
     await ev('(()=>{document.querySelector(".pane-title .account-trigger:not([hidden])").click();document.querySelector(".account-menu[open] section button:nth-child(3)").click();document.querySelector(".account-dialog[open] section button:last-child").click();document.querySelector(".account-dialog[open] section button:last-child").click()})()');
     await until(()=>ev('!document.querySelector("#notice").hidden && !document.querySelector("#newTerminal").disabled'),"expired profile blocks replacement");
     assert.equal(await ev('document.querySelectorAll(".pane").length'),5);
-    await ev('document.querySelector("#accountManager").click();document.querySelector(".account-dialog[open] section > button").click()');
+    await ev('document.querySelector("#accountManager").click();document.querySelector(".account-dialog nav button:nth-child(2)").click();document.querySelector(".account-dialog[open] section > button").click()');
     await ev('document.querySelector(".account-dialog[open] input").value="개인 Claude";document.querySelector(".account-dialog[open] form").requestSubmit()');
     await until(()=>ev('document.querySelectorAll(".pane").length===6 && !document.querySelector("#newTerminal").disabled'),"Claude login shell");
     await until(()=>ev('Object.keys(localStorage).filter(k=>k.startsWith("wincmux.accounts.v1.")).every(k=>{const v=JSON.parse(localStorage.getItem(k));return !Array.isArray(v)||!v.some(row=>row.pending)})'),"login identity verified",30000);
@@ -96,7 +96,7 @@ module.exports = async function checkDockerProfiles(main, port, app, artifacts) 
     await until(()=>docker("exec",id,"sh","-c","if test -f /tmp/wincmux-received-claude; then printf yes; fi") === "yes", "Claude test CLI wrote its profile");
     assert.equal(docker("exec",id,"cat","/tmp/wincmux-received-claude"),"/root/.wincmux/accounts/claude/"+claudeId,"Claude inherits selected account");
     for (const tool of ["claude","codex"]) {
-      const tab = tool === "claude" ? "first-child" : "last-child";
+      const tab = tool === "claude" ? "nth-child(2)" : "last-child";
       const expected = (tool === "claude" ? claudeId : profileId) + "@example.org";
       const panes = await ev('document.querySelectorAll(".pane").length');
       await ev('document.querySelector("#accountManager").click();document.querySelector(".account-dialog[open] nav button:'+tab+'").click();document.querySelector(".account-dialog[open] .account-row button:nth-of-type(2)").click()');

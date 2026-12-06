@@ -6,7 +6,7 @@
   const previewLimit = el("previewLimit");
   previewLimit.value = ["8", "16", "32", "64"].includes(localStorage.getItem(previewLimitKey)) ? localStorage.getItem(previewLimitKey) : "8";
   const maxPreviewBytes = () => Number(previewLimit.value) * 1024 * 1024;
-  const launchButtons = { newTerminal: "shell", newClaude: "claude", newCodex: "codex", newGemini: "gemini" };
+  const launchButtons = { newTerminal: "shell", newClaude: "claude", newCodex: "codex" };
   const launchLabels = { shell: "셸", claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI" };
   const localDocker = new URLSearchParams(location.search).get("mode") === "docker";
   const rpc = (action, params = {}) => invoke("ssh_workspace", { action, params });
@@ -118,14 +118,17 @@
     if (persist && !compactSidebar.matches) localStorage.setItem(sidebarKey, String(collapsed));
     requestAnimationFrame(() => activeEnvironment && refitEnvironment(activeEnvironment));
   }
+  function environmentLocation(project) {
+    const host = profile?.alias || profile?.host;
+    const container = dockerItems.find(item => item.ID === project.container)?.Names || project.container?.slice(0, 12);
+    return [!localDocker && ["SSH", host].filter(Boolean).join(" "), container && "Docker " + container, project.path].filter(Boolean).join(" · ");
+  }
   function updateWorkspaceContext() {
     const context = el("workspaceContext");
     const environment = activeEnvironment;
     context.hidden = !environment;
     if (!environment) return;
-    const name = dockerItems.find(item => item.ID === environment.project.container)?.Names
-      || (environment.project.container ? "Docker" : profile?.name || "SSH 서버");
-    context.textContent = `${name} · ${environment.project.path}`;
+    context.textContent = environmentLocation(environment.project);
     context.title = context.textContent;
   }
   el("workspaceSidebarToggle").addEventListener("click", () => setSidebarCollapsed(!el("workspaceSidebar").hidden));
@@ -153,6 +156,64 @@
     panel: el("remoteViewer"), divider: el("remoteViewerResize")
   };
 
+  const refreshActivity = window.wincmuxActivity.mount({
+    teamScope: () => activeEnvironment?.key,
+    teamInventory: () => [...environments.values()].map(environment => ({
+      id: environment.key,
+      name: [!localDocker && (profile?.alias || profile?.host), environment.project.container && (dockerItems.find(item => item.ID === environment.project.container)?.Names || environment.project.container.slice(0,12)), environment.project.path].filter(Boolean).join(" · "),
+      environment: localDocker ? "Docker" : environment.project.container ? "SSH · Docker" : "SSH",
+      groups: environment.groups.map(group => ({
+        id: group.id, name: group.name,
+        members: [...panes].filter(pane => pane.group === group && !pane.ended).map(pane => {
+          const row = remoteActivityRow(pane);
+          return { ...row, ...terminalMetadata.get(pane.managementId), running:Boolean(pane.id) && !pane.ended, canOpen: Boolean(pane.id), paneId: pane.managementId, groupId: group.id, focused: environment.focused === pane,
+            provider: pane.activity?.work_provider || pane.launch || pane.activity?.hook?.provider,
+            ended: pane.activity?.hook?.last_event === "SessionEnd" };
+        })
+      }))
+    })),
+    historyLoad: params => rpc("activity.history",params),
+    historyWorkspace: () => activeEnvironment?.project.notification_workspace,
+    hookStatus: row => rpc("hooks-status", {provider: row.setupProvider, source_terminal_id: row.id}).then(value => value.registered),
+    notices: [el("workspaceAlertList"), el("clearWorkspaceAlerts")],
+    currentTarget: () => activeEnvironment?.focused?.id ? { id: activeEnvironment.focused.id, workspaceId: activeEnvironment.key } : null,
+    list: () => [...panes].filter(pane => pane.id && !pane.ended).map(remoteActivityRow),
+    read() {
+      const environment = activeEnvironment;
+      const rows = [...panes].filter(pane => pane.environment === environment && pane.id && !pane.ended)
+        .map(remoteActivityRow);
+      return { title: environment?.tab.title || "", rows };
+    },
+    async open(row, activateWindow) {
+      if (row.workspaceOnly && environments.has(row.workspaceId)) {
+        await activateWindow();
+        await switchEnvironment(environments.get(row.workspaceId));
+        return;
+      }
+      const pane = row.id && [...panes].find(item => item.id === row.id && !item.ended && item.environment.key === row.workspaceId);
+      if (!pane) throw new Error(window.wincmuxI18n.t("Terminal is no longer available."));
+      await activateWindow();
+      await switchEnvironment(pane.environment);
+      if (!panes.has(pane) || pane.ended) throw new Error(window.wincmuxI18n.t("Terminal is no longer available."));
+      if (row.openApp && (pane.activity?.conversation_id !== row.conversationId || pane.activity?.work_provider !== row.conversationProvider)) {
+        throw new Error(window.wincmuxI18n.t("This task has changed."));
+      }
+      el("workspaceAlertDialog").close();
+      if (row.setup) {
+        const result = await promptRemoteHook(row.setupProvider, pane.environment, pane, true);
+        if (result !== "registered") throw new Error(window.wincmuxI18n.t("Hook registration cancelled."));
+        status(row.setupProvider === "codex" ? "Codex에서 /hooks로 WinCMux 훅을 검토한 뒤 새 메시지를 보내세요." : "훅 등록됨 · 새 에이전트 세션에서 수신을 확인하세요.");
+        return;
+      }
+      if (pane.hidden) restorePane(pane);
+      else switchPaneGroup(pane.environment, pane.group);
+      pane.focus();
+      if (row.openApp && !pane.activity?.hook?.active) {
+        await openTerminal(row.conversationProvider, pane, "right", null, row.conversationId, false);
+      }
+    },
+    report: alert
+  });
   const subscribeAlerts = window.wincmuxRemoteAlerts({ request: rpc, localDocker, focusTarget: focusAlertTarget, reportError: alert });
   window.wincmuxRemindersConfig = {
     request: rpc, subscribe: subscribeAlerts,
@@ -617,7 +678,7 @@
     guarded(openProject);
   });
   function createPaneGroup(environment, name = `Group ${++paneGroupNumber}`) {
-    const group = { name, isDefault: !environment.groups.length, favorite: false, root: document.createElement("div"), hiddenRoot: document.createElement("div"), focused: null };
+    const group = { id: crypto.randomUUID(), name, isDefault: !environment.groups.length, favorite: false, root: document.createElement("div"), hiddenRoot: document.createElement("div"), focused: null };
     group.root.className = "pane-group-root";
     group.hiddenRoot.className = "hidden-pane-storage";
     group.hiddenRoot.hidden = true;
@@ -642,6 +703,7 @@
   function renderPaneGroups(focusGroup = null) {
     const nav = el("paneGroupTabs");
     const environment = activeEnvironment;
+    refreshRemoteActivity();
     nav.replaceChildren();
     nav.hidden = !environment;
     if (!environment) return;
@@ -660,10 +722,18 @@
       tab.dataset.terminalFavorite = String(group.favorite);
       function updateGroupName() {
         const count = [...panes].filter(pane => pane.group === group).length;
-        tab.textContent = group.name;
+        groupName.textContent = group.name;
         tab.title = `${group.name} · ${window.wincmuxI18n.t(`${count} terminals`)}`;
       }
+      const groupName = document.createElement("span");
+      groupName.className = "environment-label";
+      tab.replaceChildren(groupName);
       updateGroupName();
+      const activity = document.createElement("small");
+      activity.className = "activity-summary";
+      group.activityLabel = activity;
+      window.wincmuxActivity.renderSummary(activity, [...panes].filter(item => item.group === group && !item.ended).map(item => item.activity));
+      tab.append(activity);
       const more = paneAction("more", "Group actions");
       function renameGroup() {
         renameRemoteTerminalItem("Rename group", "Group name", group.name, 32, name => {
@@ -748,6 +818,26 @@
     if (environment.activeGroup === group) switchPaneGroup(environment, environment.groups[0]);
     else renderPaneGroups();
     refreshHiddenPanes();
+  }
+  function remoteActivityRow(pane) {
+    return { id: pane.id, workspaceId: pane.environment.key, remoteConversation: true,
+      conversationId: pane.activity?.conversation_id, conversationProvider: pane.activity?.work_provider,
+      workspaceName: [localDocker ? "Docker" : profile?.alias || profile?.host || "SSH", pane.environment.tab.title].join(" · "),
+      setupProvider: window.wincmuxActivity.setupProvider(pane.activity, pane.launch), state: pane.activity?.state || "unknown", source: pane.activity?.source, completedAt: pane.activity?.completed_at_ms, changedAt: pane.activity?.changed_at_ms, message: ["codex", "claude"].includes(pane.launch) && pane.environment.workReportSupported === false
+        ? window.wincmuxI18n.t("Install Python 3 in this environment to enable task summaries.")
+        : window.wincmuxActivity.description(pane.activity, pane.launch),
+      finishedReport: Boolean(pane.activity?.work_provider && pane.activity?.work_excerpt && pane.activity?.state === "idle"),
+      name: window.wincmuxActivity.providerName(pane.activity?.work_provider) || pane.heading.textContent, group: pane.group.name };
+  }
+  function refreshRemoteActivity() {
+    refreshActivity();
+    for (const environment of environments.values()) {
+      const live = [...panes].filter(pane => pane.environment === environment && !pane.ended);
+      window.wincmuxActivity.renderSummary(environment.activityLabel, live.map(item => item.activity));
+      for (const group of environment.groups) {
+        if (group.activityLabel) window.wincmuxActivity.renderSummary(group.activityLabel, live.filter(item => item.group === group).map(item => item.activity));
+      }
+    }
   }
   function remoteTerminalRows(environment, group) {
     if (environments.get(environment.key) !== environment) return [];
@@ -844,7 +934,7 @@
         await switchEnvironment(environment);
         environment.focused?.focus();
       }));
-      tab.title = `${name} · ${project.path}`;
+      tab.title = environmentLocation(project);
       tab.setAttribute("aria-label", tab.title);
       const folder = document.createElement("span");
       folder.className = "environment-label";
@@ -858,6 +948,9 @@
       controls.className = "environment-tab";
       controls.append(tab);
       environment = { key, project, root, tab, controls, open: false, view: "files", folder: "", treeOpen: new Set(), page: 0, focused: null, groups: [], activeGroup: null };
+      environment.activityLabel = document.createElement("small");
+      environment.activityLabel.className = "activity-summary";
+      tab.append(environment.activityLabel);
       const close = paneAction("closePane", `${name} 작업환경 닫기`, () => requestEnvironmentClose(environment));
       close.classList.add("environment-close");
       const settings = paneAction("more", "Workspace actions");
@@ -1089,25 +1182,31 @@
   }
   el("agentInstallDismiss").addEventListener("click", () => el("agentInstallDialog").close());
 
-  async function promptRemoteHook(launch, environment, source) {
+  async function promptRemoteHook(launch, environment, source, setupOnly = false) {
     if (!['claude', 'codex'].includes(launch)) return 'fallback';
     const params = { provider: launch, source_terminal_id: source?.id };
     let current;
     let initialError;
     try {
       current = await rpc('hooks-status', params);
-      if (current.registered) return 'registered';
+      environment.workReportSupported = current.work_report_supported;
+      if (current.registered) {
+        if (environment.workReportSupported === false) status(window.wincmuxI18n.t("Install Python 3 in this environment to enable task summaries."));
+        return 'registered';
+      }
     } catch (error) { initialError = error; }
     const dialog = el('remoteHookDialog');
     const controller = new AbortController();
     const { signal } = controller;
     const name = launchLabels[launch];
     const relative = launch === 'claude' ? '.claude/settings.local.json' : '.codex/hooks.json';
+    el('remoteHookWithout').hidden = setupOnly;
     el('remoteHookTitle').textContent = `${name} 훅 등록`;
     el('remoteHookHelp').textContent = `${environment.tab.title} · ${environment.project.path}에 ${name} 훅을 등록하면 승인 대기와 작업 완료를 해당 터미널에서 직접 감지합니다. 기존 설정은 유지됩니다.`;
     el('remoteHookState').textContent = current
-      ? `현재 ${current.events}/${current.total}개 등록 · ${current.os} · 훅이 없으면 터미널 출력으로 상태를 감지합니다.`
+      ? `현재 ${current.events}/${current.total}개 등록 · ${current.os} · 작업 요약 비활성 · 훅 등록 후 새 세션에서 작업 요청과 최종 응답의 첫 줄을 표시합니다.`
       : '훅 설정을 읽지 못했습니다. 등록을 다시 시도하거나 출력 감지로 시작할 수 있습니다.';
+    if (current?.work_report_supported === false) el('remoteHookState').append(" ", window.wincmuxI18n.t("Install Python 3 in this environment to enable task summaries."));
     el('remoteHookError').hidden = true;
     el('remoteHookRegister').disabled = false;
     el('remoteHookCopy').textContent = '프롬프트 복사';
@@ -1116,7 +1215,7 @@
       el('remoteHookErrorText').textContent = reason;
       el('remoteHookPrompt').value = `WinCMux에서 ${name} 원격 훅 등록에 실패했습니다.\n작업 공간: ${environment.tab.title}\n폴더: ${environment.project.path}\n설정 파일: ${relative}\n오류: ${reason}\n원격 OS와 설정 파일 권한을 확인하고, 기존 훅을 보존하면서 WinCMux 훅을 등록해 주세요.`;
       el('remoteHookError').hidden = false;
-      el('remoteHookState').textContent = '등록 실패 · 출력 감지로 시작하거나 해결 프롬프트를 복사할 수 있습니다.';
+      el('remoteHookState').textContent = '작업 요약 비활성 · 훅 등록을 다시 시도하거나 출력 감지로 시작하거나 해결 프롬프트를 복사할 수 있습니다.';
     };
     if (initialError) fail(initialError);
     el('remoteHookCopy').addEventListener('click', async () => {
@@ -1159,15 +1258,15 @@
     if (!project.account_scope) throw new Error("작업 폴더를 다시 여세요.");
     return { scope: project.account_scope, scopeLabel: localDocker ? environment.tab.title.split(" · ")[0] : (profile?.alias || (profile?.user+"@"+profile?.host)) + (project.container ? " · "+project.container.slice(0,12) : ""), workspace: project.path, label: `${localDocker ? "Docker" : profile?.alias || (profile?.user+"@"+profile?.host)} · ${environment.tab.title}` };
   }
-  function manager(initial="claude") {
+  function manager(initial="all") {
     el("connectionOptions").open = false;
     const env = activeEnvironment;
     accounts.manage(accountContext(env), (tool,id,action,email) => guarded(() => {
       if (env !== activeEnvironment) throw new Error("작업환경이 변경되었습니다.");
       return openTerminal("shell",null,null,null,null,false,{[tool]:id},{tool,action,email});
-    },true),initial,(tool,id)=>{
+    },true),initial,(tool,id,usage=false)=>{
       if (env !== activeEnvironment) throw new Error("작업환경이 변경되었습니다.");
-      return rpc("account-status",{tool,account_profiles:{[tool]:id}});
+      return rpc("account-status",{tool,usage,account_profiles:{[tool]:id}});
     });
   }
   el("accountManager").onclick = () => guarded(() => manager());
@@ -1408,6 +1507,31 @@
     search = window.wincmuxTerminalSearch(term, surface);
     window.wincmuxTerminalRenderer.register(term, alert);
     fitTerminal();
+    term.parser.registerOscHandler(7501, payload => {
+      if (record.launch !== "shell" || record.ended) return false;
+      const fields = new URLSearchParams(payload.split(":").map(field => {
+        const at = field.indexOf("=");
+        return [field.slice(0, at), field.slice(at + 1)];
+      }));
+      const state = fields.get("state");
+      if (!["working", "blocked", "idle", "done", "error", "clear"].includes(state)) return true;
+      let message;
+      if (fields.has("msg")) {
+        try {
+          message = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(fields.get("msg")), c => c.charCodeAt(0)));
+          if (/[\u0000-\u001f\u007f-\u009f]/u.test(message)) return true;
+          message = [...message].slice(0, 220).join("");
+        } catch { return true; }
+      }
+      if (state === "clear") record.activity = null;
+      else if (record.activity?.state !== state || record.activity?.status_message !== message) {
+        const now = Date.now();
+        record.activity = { state, source: "osc7501", status_message: message, changed_at_ms: now,
+          completed_at_ms: state === "done" ? now : state === "idle" ? record.activity?.completed_at_ms : null };
+      } else return true;
+      refreshRemoteActivity();
+      return true;
+    });
     const stream = new Channel();
     stream.onmessage = message => {
       if (!panes.has(record)) return;
@@ -1424,16 +1548,29 @@
           }
         }
       }
-      if (message.agent && composer) composer.update(message.agent);
-      if (message.error) alert(message.error);
+      if (message.agent && !(record.activity?.revision > message.agent.revision)) {
+        record.activity = message.agent;
+        composer?.update(message.agent);
+        refreshRemoteActivity();
+      }
+      if (message.error) {
+        record.streamError = String(message.error);
+        alert(message.error);
+      }
+      if (message.clear_final_report && record.activity?.work_provider) {
+        record.activity = null;
+        refreshRemoteActivity();
+      }
       if (message.shell_ready && composer) {
         const refocus = composer.panel.contains(document.activeElement);
         composer.handoff();
         composer = null;
+        record.activity = message.final_report;
         record.launch = "shell";
         showAccount("shell");
         pane.removeAttribute("data-agent");
         updateTerminalHeading("셸");
+        refreshRemoteActivity();
         if (message.abandoned) status(`에이전트가 종료되어 대기 입력 ${message.abandoned}개를 취소했습니다.`);
         ensureShellComposer();
         if (refocus) shellComposer.input.focus();
@@ -1442,9 +1579,52 @@
       if (message.closed) {
         closed = true;
         record.ended = true;
+        refreshRemoteActivity();
         if (install && !installFinished) finishInstall(message.exit ?? '연결 종료');
         if (composer) composer.close();
-        else updateTerminalHeading("종료됨");
+        const interrupted = message.exit == null || Boolean(record.streamError);
+        updateTerminalHeading(interrupted ? window.wincmuxI18n.t("Terminal disconnected") : "종료됨");
+        if (interrupted || message.exit !== 0) {
+          const feedback = document.createElement("div");
+          feedback.className = "activity-recovery";
+          feedback.setAttribute("role", "status");
+          const reason = document.createElement("span");
+          reason.textContent = record.streamError || window.wincmuxI18n.t(interrupted ? "Terminal disconnected" : `Process exited with code ${message.exit}`);
+          feedback.append(reason);
+          const last = record.activity;
+          if (last?.state && last.source !== "none") {
+            const detail = document.createElement("span");
+            const label = window.wincmuxActivity.stateLabel(last);
+            detail.textContent = [window.wincmuxI18n.t("Last activity"), label, last.work_excerpt || last.status_message].filter(Boolean).join(" · ");
+            feedback.append(detail);
+          }
+          if (environment.project.container) {
+            const id = environment.project.container;
+            async function checkStopped() {
+              // The PTY can close while Docker still lists a stopping container.
+              for (const delay of [0, 500, 1500]) {
+                if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+                if (!panes.has(record)) return;
+                const items = await rpc("containers");
+                if (!items.some(item => item.ID === id)) {
+                  reason.textContent = window.wincmuxI18n.t("Container is no longer running");
+                  return;
+                }
+              }
+            }
+            void checkStopped().catch(() => {});
+          }
+          const retry = button(window.wincmuxI18n.t("Open new shell"), () => guarded(async () => {
+            if (!panes.has(record) || !record.ended) return;
+            await switchEnvironment(environment);
+            // Revalidate the original immutable container ID and path before starting a new PTY.
+            environment.project = await rpc("set-target", environment.project);
+            switchPaneGroup(environment, group);
+            await openTerminal("shell");
+          }));
+          feedback.append(retry);
+          pane.append(feedback);
+        }
         shellComposer?.close();
       }
     };
@@ -1473,6 +1653,7 @@
     try {
       id = await invoke("ssh_pty", { params: { launch, account_profiles:selected, watch_profiles:true, profile_email:auth?.email || null, profile_login:auth ? `${auth.tool}-${auth.action}` : null, cols: term.cols, rows: term.rows, source_terminal_id: source?.id, resume_id: resumeId, resume_picker: resumePicker, install_tool: install?.tool }, stream });
       record.id = id;
+      refreshRemoteActivity();
       if (panes.has(record)) splitRight.disabled = splitDown.disabled = false;
       if (panes.has(record) && !closed) {
         for (const [action, data] of startupInput.splice(0)) send(action, data);
@@ -1834,7 +2015,7 @@
       row.className = "viewer-tree-row";
       row.style.setProperty("--tree-depth", Math.min(depth, 12));
       let toggle = null;
-      const name = button(`${item.kind === "directory" ? "📁" : "·"} ${item.name}`, () => {
+      const name = button(item.kind === "directory" ? "📁 " + item.name : item.name, () => {
         if (item.kind === "directory") {
           folder = item.relative;
           updateViewerScope();
@@ -1842,6 +2023,7 @@
         } else loadPreview(item.relative);
       });
       name.className = "viewer-tree-name";
+      if (item.kind !== "directory") name.classList.add("tree-file-icon");
       name.title = item.relative;
       name.setAttribute("role", "treeitem");
       name.setAttribute("aria-level", String(depth + 1));

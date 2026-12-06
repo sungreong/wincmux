@@ -540,6 +540,7 @@ pub async fn ssh_pty(
                 input = receiver.recv() => {
                     let result = match input {
                         Some(Input::Data(data)) => {
+                            handoff.input(&data, &stream);
                             if let Some(agent) = &mut agent { agent.manual(&data); }
                             channel.data_bytes(data).await
                         }
@@ -571,18 +572,12 @@ pub async fn ssh_pty(
                 }
                 message = channel.wait() => match message {
                     Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
-                        let ready = agent.is_some() && handoff.observe(&data);
-                        if !ready {
-                            if let Some(agent) = &mut agent { agent.output(&data); }
-                        }
+                        handoff.forward(&mut agent, &data, &stream);
                         if stream.send(json!({"data":STANDARD.encode(data)})).is_err() {
                             let _ = channel.close().await;
                             break;
                         }
-                        if ready {
-                            let abandoned = agent.take().map(|agent| agent.pending_count()).unwrap_or_default();
-                            let _ = stream.send(json!({"shell_ready":true,"abandoned":abandoned}));
-                        }
+
                     }
                     Some(ChannelMsg::Failure) => {
                         let _ = stream.send(json!({"error":"서버가 터미널 요청을 거부했습니다."}));

@@ -430,7 +430,8 @@
     button.className = "workspace-viewer-row";
     if (item.directory) button.classList.toggle("is-saved", savedFolders().includes(item.relativePath));
     button.style.paddingLeft = `${8 + depth * 15}px`;
-    button.textContent = `${item.directory ? "▸ 📁" : item.symlink ? "↗" : "·"} ${item.name}`;
+    button.textContent = item.directory ? "▸ 📁 " + item.name : item.name;
+    if (!item.directory) button.classList.add(item.symlink ? "tree-link-icon" : "tree-file-icon");
     button.title = item.relativePath;
     item.element = button;
     button.viewerItem = item;
@@ -823,7 +824,7 @@
       const result = await rpc("workspace.hooks.status", { workspace_id: wsId, provider });
       if (!viewer.open || viewer.workspaceId !== wsId || hookProvider() !== provider) return;
       const relative = provider === "codex" ? ".codex/hooks.json" : ".claude/settings.local.json";
-      label.textContent = `${provider === "codex" ? "Codex" : "Claude"} 훅 ${result.events}/${result.total}개 · ${result.registered ? "등록됨" : "등록 필요 · 출력 기반 감지"} · ${relative}`;
+      label.textContent = `${provider === "codex" ? "Codex" : "Claude"} 훅 ${result.events}/${result.total}개 · ${result.registered ? "등록됨" : "작업 요약 비활성 · 훅 등록 후 새 세션을 시작하세요"} · ${relative}`;
       button.textContent = result.registered ? "훅 다시 등록" : "훅 등록";
       button.disabled = false;
     } catch (error) {

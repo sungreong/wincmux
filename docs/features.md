@@ -14,6 +14,18 @@
 | Input assets | Save and reuse text snippets and clipboard or imported images |
 | Integrations | Open the workspace in Explorer or VS Code and use the local JSON-RPC bridge |
 
+## Team view and accounts (0.2.169)
+
+| View | What it shows |
+|---|---|
+| All tasks | Current activity and latest replies across workspaces, with workspace tags and links to the source pane. |
+| Workspace cards | Open terminal count, working sessions, current completions and unread results. Expand a group for its members. |
+| Completed task history | Earlier completed turns, including prior results from the same pane. |
+| Accounts | Register named Claude Code and Codex profiles individually or in bulk. Query each signed-in account for its usage windows and reset times. |
+| MCP | `wincmux_list_terminals` returns `summary.open`, `summary.working` and `summary.completed` for local workspaces. Unread results belong to the viewer window. |
+
+**TODO — Gemini integration.** The supported agent launchers in this release are Claude Code and Codex. Gemini account integration and its built-in launcher are deferred.
+
 ## Terminal shortcuts
 
 | Shortcut | Action |

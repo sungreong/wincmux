@@ -68,6 +68,35 @@ test('workspace hook registration merges existing settings and avoids duplicates
   }
 });
 
+test('registered Codex PowerShell command delivers both work excerpts', { timeout: 30000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wincmux-codex-report-'));
+  const pipe = '\\\\.\\pipe\\wincmux-report-' + randomUUID();
+  const core = spawn(exe, ['--data-dir', root, '--pipe', pipe, '--no-tray'], { windowsHide: true, stdio: 'ignore' });
+  let client;
+  try {
+    client = await until(() => connect(pipe).catch(() => null), 'core');
+    const workspace = (await client.rpc('workspace.create', { name: 'Report', path: root, backend: 'custom' })).workspace;
+    await client.rpc('workspace.hooks.ensure', { workspace_id: workspace.id, provider: 'codex' });
+    const session = (await client.rpc('session.run', {
+      workspace_id: workspace.id, cmd: process.execPath, cwd: root,
+      args: [path.resolve(__dirname, 'agent-fixture.cjs'), '--work-report', '--registered-command']
+    })).session.session_id;
+    const rpc = (method, params = {}) => client.rpc(method, { session_id: session, ...params });
+    await until(async () => (await rpc('session.tail')).output.includes('AGENT_FIXTURE_READY'), 'terminal fixture');
+    for (const [event, excerpt] of [['UserPromptSubmit', 'Run checks'], ['Stop', 'All checks passed']]) {
+      await rpc('session.write', { data: '#hook:' + event + '#' });
+      await until(async () => (await client.rpc('agent.list')).items.some(
+        item => item.session_id === session && item.hook.last_event === event && item.work_excerpt === excerpt
+          && item.conversation_id === '5aa68522-d211-4803-b291-357338a846ad'
+      ), event + ' through registered command');
+    }
+  } finally {
+    if (client) await client.rpc('runtime.shutdown_all', { confirmed: true }).catch(() => {});
+    client?.close();
+    if (core.exitCode === null) core.kill();
+  }
+});
+
 test('Claude permission notification changes status and clears after tool use', { timeout: 20000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wincmux-claude-hook-notice-'));
   const pipe = '\\\\.\\pipe\\wincmux-claude-hook-notice-' + randomUUID();
@@ -80,7 +109,7 @@ test('Claude permission notification changes status and clears after tool use', 
     const ws = (await client.rpc('workspace.create', { name: 'Claude notices', path: root, backend: 'custom' })).workspace.id;
     const sid = (await client.rpc('session.run', { workspace_id: ws, cmd: 'powershell.exe', args: ['-NoLogo', '-NoProfile'], cwd: root })).session.session_id;
     const script = path.resolve(__dirname, 'agent-fixture.cjs').replaceAll("'", "''");
-    await client.rpc('session.write', { session_id: sid, data: `& '${process.execPath.replaceAll("'", "''")}' '${script}' --claude\r` });
+    await client.rpc('session.write', { session_id: sid, data: `& '${process.execPath.replaceAll("'", "''")}' '${script}' --claude --work-report\r` });
     const tail = async () => (await client.rpc('session.tail', { session_id: sid })).output;
     await until(async () => (await tail()).includes('AGENT_FIXTURE_READY'), 'Claude fixture');
     const signal = async event => {
@@ -92,6 +121,7 @@ test('Claude permission notification changes status and clears after tool use', 
     const state = async () => (await client.rpc('agent.list')).items.find(item => item.session_id === sid);
     await signal('SessionStart');
     await signal('UserPromptSubmit');
+    assert.equal((await state()).work_excerpt, 'Run checks');
     await signal('Notification');
     assert.equal((await state()).state, 'blocked');
     assert.equal((await client.rpc('notify.unread', { workspace_id: ws })).items.filter(row => row.session_id === sid && row.source_kind === 'hook' && row.kind === 'assistant_prompt').length, 1);
@@ -100,6 +130,7 @@ test('Claude permission notification changes status and clears after tool use', 
     assert.equal((await client.rpc('notify.unread', { workspace_id: ws })).items.filter(row => row.session_id === sid && row.source_kind === 'hook' && row.kind === 'assistant_prompt').length, 0);
     await signal('Stop');
     assert.equal((await state()).state, 'done');
+    assert.equal((await state()).work_excerpt, 'All checks passed');
     await signal('UserPromptSubmit');
     await signal('StopFailure');
     assert.equal((await state()).state, 'error');

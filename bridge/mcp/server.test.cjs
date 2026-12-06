@@ -130,6 +130,7 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
     assert.ok(fs.statSync(created.workspace.path).isDirectory());
     await assert.rejects(call('wincmux_create_workspace', { name: '..' }), /folder name/);
     const terminals = await call('wincmux_list_terminals', { workspace_id: 'w1' });
+    assert.deepEqual(terminals.workspaces[0].summary,{open:1,working:0,completed:0});
     assert.equal(terminals.workspaces[0].panes[0].session_id, 's1');
     assert.equal((await call('wincmux_list_terminals', { workspace: 'Project' })).workspaces[0].workspace_name, 'Project');
     assert.equal(terminals.workspaces[0].panes[0].group_name, 'Default');

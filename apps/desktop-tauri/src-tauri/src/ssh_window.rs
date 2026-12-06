@@ -419,6 +419,10 @@ pub async fn ssh_workspace(
                 .take()
                 .unwrap_or(Value::Null))
         }
+        "activity.history" => {
+            params["remote_backend"] = json!(backend);
+            return remote.rpc(&action, params).await;
+        }
         "alert-list" | "alert-clear" => {
             let method = if action == "alert-list" {
                 "notify.unread"
@@ -473,6 +477,14 @@ pub async fn ssh_workspace(
             let prefix =
                 wincmux_runtime::account_profiles::shell_prefix(&params["account_profiles"])?;
             let tool = params["tool"].as_str().unwrap();
+            if params["usage"].as_bool() == Some(true) {
+                let script = format!("{prefix}if command -v python3 >/dev/null; then python3 - {tool} <<'WINCMUX_USAGE'\n{}\nWINCMUX_USAGE\nelse echo '{{\"state\":\"python\",\"windows\":[]}}'; fi", include_str!("account_usage.py"));
+                let result = host
+                    .exec(&project.path, project.container.as_deref(), &script, 8192)
+                    .await?;
+                return serde_json::from_slice(&result)
+                    .map_err(|_| "사용량을 조회하지 못했습니다.".into());
+            }
             let script = format!("{prefix}export PATH=\"$HOME/.local/bin:$PATH\"; if command -v python3 >/dev/null; then python3 - {tool} <<'WINCMUX_STATUS'\n{}\nWINCMUX_STATUS\nelif {cmd} >/dev/null 2>&1; then echo '{{\"authenticated\":true}}'; else echo '{{\"authenticated\":false}}'; fi", include_str!("account_status.py"));
             let result = host
                 .exec(&project.path, project.container.as_deref(), &script, 4096)

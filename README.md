@@ -4,9 +4,9 @@
 
 WinCMux is a Windows terminal workspace for Codex CLI, Claude Code, PowerShell, and other CLI tools. It uses Tauri, WebView2, xterm.js, and a Rust core built on Windows ConPTY. The installed app runs its core without Node.js.
 
-![WinCMux Tauri 0.2.1 with two terminal panes and the bottom prompt editor](assets/view.png)
+![Team view with open terminals, active work, completions and unread results](assets/team-cards-0.2.169.png)
 
-*WinCMux terminal workspace with sample terminal output.*
+Open **Team view → All tasks** to review recent results across workspaces and jump to their terminals. **Workspace cards** show counts by workspace. **Manage tool profiles → All accounts** shows Claude Code and Codex profiles, usage limits and reset times.
 
 - Run independent terminals in split panes and organize them into workspaces and groups. New and split panes stay in their group. Hide and reattach running panes.
 - Write in the editor below the selected pane. Press **Ctrl+Enter** or **전송 / 대기열** to queue a message for that pane's agent. It sends when the agent is ready and otherwise waits for completion. Drafts follow each pane through selection and splitting.
@@ -38,7 +38,7 @@ In SSH and local Docker tabs, use a pane's **Move** icon (Ctrl+Alt+P) to place i
 
 In the SSH and local Docker file viewer, the file or Git list stays in a left sidebar while the selected file or search results appear on the right.
 
-Use **+ Claude Code**, **+ Codex**, or **+ Gemini** to start an agent in the selected environment. Prompt input waits for the agent's terminal to accept the next message. If WinCMux cannot find the CLI, it shows the official install command, required tools, and a version check. **Install in shell** opens a terminal in that SSH server or Docker container and runs the installer and version check. You can still copy the command for manual installation, then use **Retry** to start the agent. Installation needs internet access. Gemini CLI also needs Node.js 20 or later and npm. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Codex CLI installation](https://learn.chatgpt.com/docs/codex/cli) · [Gemini CLI installation](https://geminicli.com/docs/get-started/installation/)
+Use **+ Claude Code**, **+ Codex** to start an agent in the selected environment. Prompt input waits for the agent's terminal to accept the next message. If WinCMux cannot find the CLI, it shows the official install command, required tools, and a version check. **Install in shell** opens a terminal in that SSH server or Docker container and runs the installer and version check. You can still copy the command for manual installation, then use **Retry** to start the agent. Installation needs internet access. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Codex CLI installation](https://learn.chatgpt.com/docs/codex/cli)
 
 Use **대화 이력** above the terminals to find and resume Claude or Codex conversations stored in the selected Docker container or SSH server. Search, date filters, sorting, favorites, hiding, compact view, and pagination are available. The environment needs Python 3 for discovery; original transcript files are never changed.
 
