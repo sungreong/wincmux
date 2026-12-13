@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "WinCMux Tauri",
+  "productName": "WinCMux",
   "identifier": "ai.manaflow.wincmux.tauri",
-  "version": "0.2.169",
+  "version": "0.2.233",
   "build": {
     "beforeDevCommand": "node scripts/build-runtime.mjs --debug",
     "beforeBuildCommand": "node scripts/build-runtime.mjs",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "WinCMux Tauri",
+        "title": "WinCMux",
         "width": 1600,
         "height": 980,
         "visible": false

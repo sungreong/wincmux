@@ -18,7 +18,7 @@ async function run() {
     docker(['exec', '-i', container, 'sh', '-c', 'cat > /tmp/wincmux-skill-project/.claude/skills/format/SKILL.md'], '---\nname: format\ndescription: Format source files\n---\n');
     docker(['exec', '-i', container, 'sh', '-c', 'cat > /tmp/wincmux-skill-project/.agents/skills/lint/SKILL.md'], '---\nname: lint\ndescription: Check lint rules\n---\n');
     const port = await portNumber();
-    child = spawn(path.join(root, 'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'), ['--benchmark-hidden'], {
+    child = spawn(process.env.WINCMUX_VIEWER_TEST_EXE || path.join(root, 'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'), ['--benchmark-hidden'], {
       windowsHide:true, stdio:'ignore', env:{ ...process.env,
         WINCMUX_TAURI_DATA_DIR:path.join(temp,'data'),
         WINCMUX_TAURI_PIPE:'\\\\.\\pipe\\wincmux-skills-' + randomUUID(),

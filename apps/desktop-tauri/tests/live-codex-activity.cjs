@@ -11,7 +11,7 @@ async function main() {
   if (!cwd || !fs.existsSync(path.join(cwd, ".codex/hooks.json"))) {
     throw Error("Pass a workspace with registered and approved Codex hooks.");
   }
-  const exe = path.resolve(__dirname, "../src-tauri/target/release/wincmux-tauri.exe");
+  const exe = process.env.WINCMUX_ACTIVITY_TEST_EXE || path.resolve(__dirname, "../src-tauri/target/release/wincmux-tauri.exe");
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "wincmux-live-codex-"));
   const port = await portNumber();
   const child = spawn(exe, ["--benchmark-hidden"], { windowsHide: true, stdio: "ignore", env: {
@@ -77,8 +77,12 @@ async function main() {
       console.log("Closed terminal history", shot);
     }
     if (process.argv.includes("--open-desktop")) {
-      await page.eval("Array.from(document.querySelectorAll('#activityList [data-app-id]')).find(b=>b.title.includes("+JSON.stringify(result.conversation_id)+")).click()");
-      await until(()=>page.eval("document.querySelector('#activityList .activity-recovery')?.textContent.includes('열기를 요청')"),"Windows accepted the thread link");
+      await page.eval("document.querySelector('#teamMode').click()");
+      const action="document.querySelector('.team-identity [data-team-key$=app]')";
+      await until(()=>page.eval(action+" && !"+action+".disabled"),"Codex team app action");
+      await page.eval(action+".click()");
+      const notice=await until(()=>page.eval("document.querySelector('#teamView [role=status]')?.textContent"),"Windows thread link result");
+      assert.match(notice,/열기를 요청|open request sent/i);
     }
     console.log(JSON.stringify({hookCount:result.hook.count,conversationId:result.conversation_id,result:result.work_excerpt}));
   } finally {

@@ -19,7 +19,7 @@ From this checkout:
 codex mcp add wincmux -- node C:\app\WinCmux\bridge\mcp\server.cjs
 ```
 
-After installing the updated WinCMux build, the bundled script can instead be used at `%LOCALAPPDATA%\WinCMux Tauri\mcp\server.cjs`. Restart the MCP client after adding the server. WinCMux must be running for core tools; the screenshot tool additionally needs a visible, restored WinCMux window. Set `WINCMUX_TAURI_PIPE` for an isolated test core and `WINCMUX_CAPTURE_EXE` to select a capture helper explicitly.
+New Windows installations include the script at `%LOCALAPPDATA%\WinCMux\mcp\server.cjs`. Upgrades use the existing installation folder, which may be `%LOCALAPPDATA%\WinCMux Tauri`. Copy the exact command from the MCP settings in WinCMux. Restart the MCP client after adding the server. WinCMux must be running for core tools. The screenshot tool also needs a visible, restored WinCMux window. Set `WINCMUX_TAURI_PIPE` for an isolated test core and `WINCMUX_CAPTURE_EXE` to select a capture helper explicitly.
 
 ## Tools
 

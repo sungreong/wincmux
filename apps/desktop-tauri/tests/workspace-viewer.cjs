@@ -5,8 +5,372 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
+const { pathToFileURL } = require('node:url');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { until, portNumber, connect } = require('./benchmark.cjs');
+
+async function verifyTerminalPaths(cdp, project) {
+  const nested = path.join(project, 'path-link', 'nested');
+  fs.mkdirSync(nested, { recursive: true });
+  for (let i = 0; i < 505; i++) fs.writeFileSync(path.join(nested, 'a-' + i + '.md'), '');
+  const file = path.join(nested, 'z 한글.md');
+  fs.writeFileSync(file, '# Linked from terminal');
+  const tableFixture = path.join(path.dirname(project), 'table-output.txt');
+  const tableLiteral = "'" + tableFixture.replaceAll("'", "''") + "'";
+  const shellScript = [
+    '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+    "[Console]::WriteLine('WINCMUX_LINK_READY')",
+    `while (![IO.File]::Exists(${tableLiteral})) { Start-Sleep -Milliseconds 100 }`,
+    `[Console]::Write(([string][char]27) + '[2J' + ([string][char]27) + '[H' + [IO.File]::ReadAllText(${tableLiteral}))`,
+    'Start-Sleep 180'
+  ].join('; ');
+  await cdp.eval('if (!document.getElementById("workspaceViewer").hidden) document.getElementById("workspaceViewerBtn").click()');
+  await cdp.eval('startSessionForPane(state.selectedPaneId,' + JSON.stringify({
+    cmd: 'powershell.exe',
+    args: ['-NoLogo', '-NoProfile', '-Command', shellScript],
+    cwd: project
+  }) + ')');
+  const terminal = 'state.paneViews.get(state.selectedPaneId).term';
+  await until(() => cdp.eval(`(() => {
+    const term = ${terminal};
+    return Array.from({ length: term.rows }, (_, row) => term.buffer.active.getLine(term.buffer.active.viewportY + row)?.translateToString(true))
+      .some(line => line?.includes("WINCMUX_LINK_READY"));
+  })()`), 'local terminal ready');
+
+  async function click(line, ctrl = true, row = 0, hangingPrefix = "") {
+    await until(() => cdp.eval('(() => { const view = state.paneViews.get(state.selectedPaneId); return !view.resizeInFlight && !view.restoringSnapshot; })()'), 'terminal resize complete');
+    const point = await cdp.eval(`(async () => {
+      const term = ${terminal};
+      const line = ${JSON.stringify(line)};
+      const prefix = ${JSON.stringify(hangingPrefix)};
+      const pad = prefix ? Math.max(0, term.cols - 2 - prefix.length - line.indexOf("\\r\\n")) : 0;
+      await new Promise(resolve => term.write("\\x1b[2J\\x1b[H" + prefix + " ".repeat(pad) + line + "\\x1b[K", resolve));
+      const screen = term.element.querySelector(".xterm-screen").getBoundingClientRect();
+      const cell = term._core._renderService.dimensions.css.cell;
+      return { x: screen.left + 5.5 * cell.width, y: screen.top + (${row} + 0.5) * cell.height };
+    })()`);
+    await clickPoint(point, ctrl);
+  }
+
+  async function clickPoint(point, ctrl, screenshotName) {
+    const options = { ...point, modifiers: ctrl ? 2 : 0 };
+    await cdp.request('Input.dispatchMouseEvent', { type: 'mouseMoved', ...options, y: point.y + 35 });
+    await cdp.request('Input.dispatchMouseEvent', { type: 'mouseMoved', ...options });
+    if (screenshotName && process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
+      const screenshot = await cdp.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, screenshotName), Buffer.from(screenshot.data, 'base64'));
+    }
+    await cdp.request('Input.dispatchMouseEvent', { type: 'mousePressed', ...options, button: 'left', clickCount: 1 });
+    await cdp.request('Input.dispatchMouseEvent', { type: 'mouseReleased', ...options, button: 'left', clickCount: 1 });
+  }
+
+  const quoted = '"' + file + '"';
+  await click(quoted, false);
+  assert.equal(await cdp.eval('document.getElementById("workspaceViewer").hidden'), true);
+  await cdp.eval('window.openedViewerWebLinks = []; window.wincmuxTerminalLinks.open = async url => window.openedViewerWebLinks.push(url)');
+  await click('https://example.com/report.html?q=C:/project/file', false);
+  await until(() => cdp.eval('window.openedViewerWebLinks.length === 1'), 'HTTP still uses the browser');
+  await click(quoted);
+  await until(() => cdp.eval('document.querySelector("#viewerTree .workspace-viewer-row.selected")?.title === "path-link/nested/z 한글.md"'), 'Windows file outside the 500-entry listing selected');
+  await until(() => cdp.eval('document.getElementById("viewerPreview").textContent.includes("Linked from terminal")'), 'local preview');
+  assert.equal(await cdp.eval('document.activeElement.title'), 'path-link/nested/z 한글.md');
+  const toast = (severity, pattern) => cdp.eval(`(() => {
+    const toast = document.querySelector('.ui-toast[data-severity="${severity}"]:popover-open');
+    return !!toast && ${pattern}.test(toast.textContent);
+  })()`);
+  await cdp.eval('document.getElementById("viewerSearchOptionsToggle").click();document.getElementById("viewerSearchExtensions").click()');
+  await cdp.eval('document.querySelector(".viewer-extension-dialog input[value=html]").click();document.querySelector(".viewer-extension-apply").click()');
+  await until(() => toast('info', '/\\.html/'), 'applying a file extension shows a toast');
+  assert.equal(await cdp.eval(`(() => {
+    const toast = document.querySelector(".ui-toast");
+    const bounds = toast.getBoundingClientRect();
+    return bounds.top > 0 && bounds.top < 100 && bounds.right <= innerWidth && !toast.contains(document.activeElement);
+  })()`), true, 'toast appears at the top without taking focus');
+  await click(quoted);
+  await until(() => toast('warning', '/파일 필터|file filters/'), 'filtered terminal path shows a warning toast');
+  if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
+    const screenshot = await cdp.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, 'file-filter-warning.png'), Buffer.from(screenshot.data, 'base64'));
+  }
+  await cdp.eval('document.querySelector(".ui-toast button").click()');
+  assert.equal(await cdp.eval('Boolean(document.querySelector(".ui-toast:popover-open"))'), false);
+  await cdp.eval('Array.from(document.querySelectorAll("#viewerSearchForm .viewer-filter-summary button")).find(button => button.textContent.startsWith(".html")).click()');
+  await until(() => toast('info', '/모든 파일 유형|all file types/'), 'removing the extension chip shows the reset toast');
+  await click(quoted);
+  await until(() => cdp.eval('document.getElementById("viewerPreview").textContent.includes("Linked from terminal")'), 'path opens after clearing the filter');
+  await cdp.eval('document.getElementById("viewerRules").click();document.querySelector(".viewer-rule-dialog [data-apply]").click()');
+  await until(() => toast('info', '/폴더 제외·숨김 설정|Folder filters applied/'), 'applying folder filters uses the same toast');
+  await cdp.eval('document.querySelector(".ui-toast button").click();document.getElementById("viewerSearchExtensions").click();document.querySelector(".viewer-extension-dialog input[value=md]").click();document.querySelector(".viewer-extension-dialog .viewer-extension-actions button:nth-of-type(2)").click()');
+  assert.equal(await cdp.eval('Boolean(document.querySelector(".ui-toast:popover-open"))'), false, 'canceling a filter change does not announce an application');
+  await click(nested.replace(/\\/g, '/'));
+  await until(() => cdp.eval('document.activeElement.title === "path-link/nested"'), 'Windows forward-slash folder selected');
+  await click(path.join(project, 'nonexistent.md'));
+  await until(() => cdp.eval('document.getElementById("statusBar").textContent.includes("없거나 접근")'), 'missing local file is reported');
+  await until(() => toast('error', '/없거나 접근|cannot be accessed/'), 'missing path shows an error toast');
+  await click(path.join(project, '..', 'outside.md'));
+  await until(() => cdp.eval('document.getElementById("statusBar").textContent.includes("작업공간 밖")'), 'outside workspace path is reported');
+  assert.equal(await cdp.eval('document.querySelector("#viewerTree .workspace-viewer-row.selected")?.title'), 'path-link/nested');
+
+  const columns = Math.max(90, nested.length + 12);
+  const filename = 'z-' + 'GeneralChat'.repeat(7) + '.jsx';
+  const longPath = path.join(nested, filename);
+  fs.writeFileSync(longPath, '// wrapped terminal link');
+  const wrapPoint = columns - 4;
+  const currentSelection = () => cdp.eval('document.querySelector("#viewerTree .workspace-viewer-row.selected")?.title');
+  const expected = 'path-link/nested/' + filename;
+  const resize = () => cdp.eval(`(() => { const term = ${terminal}; term.resize(${columns}, term.rows); })()`);
+  const wrapped = '- ' + longPath.slice(0, wrapPoint) + '\r\n  ' + longPath.slice(wrapPoint);
+  await resize();
+  await click(wrapped, true, 1);
+  await until(async () => await currentSelection() === expected, 'explicitly wrapped terminal path opened from its continuation');
+  await cdp.eval('document.querySelector(\'#viewerTree button[title="path-link/nested"]\').click()');
+  await until(async () => await currentSelection() === 'path-link/nested', 'select the parent before the soft wrap check');
+  await resize();
+  await click('- ' + longPath, true, 1);
+  await until(async () => await currentSelection() === expected, 'soft-wrapped terminal path opened from its continuation');
+  if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
+    const screenshot = await cdp.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, 'wrapped-terminal-path.png'), Buffer.from(screenshot.data, 'base64'));
+  }
+  const components = path.join(project, 'frontend', 'src', 'components');
+  const contexts = path.join(project, 'frontend', 'src', 'contexts');
+  const other = path.join(project, 'other');
+  for (const folder of [components, contexts, other]) fs.mkdirSync(folder, { recursive: true });
+  for (const folder of [components, other]) fs.writeFileSync(path.join(folder, 'SafeMarkdown.jsx'), '// relative terminal link');
+  const projectPath = 'frontend/src/components/SafeMarkdown.jsx';
+  const first = 'frontend/src/comp';
+  await click(first + '\r\n  onents/SafeMarkdown.jsx', true, 1, '- project root: ');
+  await until(async () => await currentSelection() === projectPath, 'wrapped project-relative path selected');
+
+  await click('./SafeMarkdown.jsx');
+  await until(() => cdp.eval('document.querySelectorAll(".terminal-path-dialog .viewer-hidden-list button").length === 2'), 'unknown base lists both candidates')
+    .catch(async error => {
+      const result = await cdp.eval(`(() => {
+        const term = ${terminal};
+        return { status: document.getElementById('statusBar').textContent, dialog: document.querySelector('.terminal-path-dialog')?.textContent,
+          hover: term.element.title, row: term.buffer.active.getLine(term.buffer.active.viewportY)?.translateToString(true) };
+      })()`);
+      throw Error(error.message + ' ' + JSON.stringify(result));
+    });
+  if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
+    const screenshot = await cdp.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, 'terminal-relative-candidates.png'), Buffer.from(screenshot.data, 'base64'));
+  }
+  await cdp.eval('document.querySelector(\'.terminal-path-dialog button[title="other/SafeMarkdown.jsx"]\').click()');
+  await until(async () => await currentSelection() === 'other/SafeMarkdown.jsx', 'chosen candidate selected in the file tree');
+  await click('../components/SafeMarkdown.jsx');
+  await until(() => cdp.eval('document.querySelectorAll(".terminal-path-dialog .viewer-hidden-list button").length === 1'), 'parent-relative search matches the full suffix');
+  await cdp.eval('document.querySelector(".terminal-path-dialog .viewer-hidden-list button").click()');
+  await until(async () => await currentSelection() === projectPath, 'parent-relative candidate selected');
+  await click('other/SafeMarkdown.jsx');
+  await until(async () => await currentSelection() === 'other/SafeMarkdown.jsx', 'select another file before checking history');
+  const cwd = folder => '\x1b]7;' + pathToFileURL(folder).href + '\x07';
+  await click(cwd(contexts) + '../components/SafeMarkdown.jsx\r\n' + cwd(other) + 'changed directory');
+  await until(async () => await currentSelection() === projectPath, 'older relative output resolves with its recorded base');
+  assert.equal(await cdp.eval('Boolean(document.querySelector(".terminal-path-dialog[open]"))'), false);
+  await click(cwd(project) + './SafeMarkdown.jsx');
+  await until(() => cdp.eval('document.querySelectorAll(".terminal-path-dialog .viewer-hidden-list button").length === 2'), 'missing file at the recorded base shows matching candidates');
+  await cdp.eval('document.querySelector(".terminal-path-dialog").close()');
+
+  const sourceFolder = path.join(project, 'UI Tests');
+  fs.mkdirSync(sourceFolder);
+  const source = path.join(sourceFolder, 'report final.js');
+  fs.writeFileSync(source, '// first\n// second\n// third\n');
+  const focusedLine = () => cdp.eval('document.querySelector("#viewerPreview .workspace-viewer-code-line.target .workspace-viewer-line-number")?.textContent');
+  await click(source + ':3:2');
+  await until(async () => await currentSelection() === 'UI Tests/report final.js' && await focusedLine() === '3', 'unquoted Windows path with spaces and line/column');
+  await click(pathToFileURL(source).href + '#L2');
+  await until(async () => await focusedLine() === '2', 'percent-encoded file URI opens its requested line');
+
+  const tableFile = path.join(components, 'AnotherTablePath.jsx');
+  fs.writeFileSync(tableFile, '// wrapped right column');
+  const width = 22;
+  const chunks = value => Array.from({ length: Math.ceil(value.length / width) }, (_, i) => value.slice(i * width, (i + 1) * width));
+  const left = chunks(projectPath);
+  const right = chunks(tableFile);
+  const pad = text => text + ' '.repeat(Math.max(0, width - text.replace(/[가-힣]/gu, '00').length));
+  const table = right.map((value, i) => '┃ ' + pad(left[i] ?? (i === left.length ? '(신규)' : '')) + ' │ ' + value)
+    .concat('└' + '─'.repeat(width + 2) + '┴' + '─'.repeat(width + 2) + '┘').join('\r\n');
+  const showTerminal = () => cdp.eval('new Promise(resolve => { document.getElementById("viewerClose").click(); requestAnimationFrame(() => requestAnimationFrame(resolve)); })');
+  const tablePoint = column => until(() => cdp.eval(`(() => {
+    const view = state.paneViews.get(state.selectedPaneId);
+    if (view.resizeInFlight || view.restoringSnapshot) return null;
+    const term = view.term;
+    const buffer = term.buffer.active;
+    const rows = Array.from({length:term.rows}, (_, i) => buffer.getLine(buffer.viewportY + i)?.translateToString(true));
+    const line = rows.findIndex(text => text?.startsWith("┃ frontend/"));
+    if (line < 0 || !rows[line + 1]?.startsWith("┃ ") || !rows.some(text => text?.startsWith("└"))) return null;
+    const screen = term.element.querySelector(".xterm-screen").getBoundingClientRect();
+    const cell = term._core._renderService.dimensions.css.cell;
+    return {x:screen.left + (${column} + 0.5) * cell.width,y:screen.top + (line + 1.5) * cell.height};
+  })()`), 'table visible in the PowerShell output');
+  await showTerminal();
+  fs.writeFileSync(tableFixture, table);
+  await clickPoint(await tablePoint(width + 7), true, "terminal-table-path.png");
+  await until(async () => await currentSelection() === 'frontend/src/components/AnotherTablePath.jsx', 'right column continuation opens the absolute path');
+  await showTerminal();
+  await clickPoint(await tablePoint(5), true);
+  await until(async () => await currentSelection() === projectPath, 'left column continuation opens its own relative path');
+  console.log('Local Windows terminal paths and browser links passed in WebView2.');
+}
+
+async function verifyWebPreview(cdp, project, port, child) {
+  const modules = process.env.WINCMUX_VITE_FIXTURE_MODULES;
+  assert.ok(modules && fs.existsSync(path.join(modules, 'vite')), 'provide installed Vite node_modules');
+  const occupied = require('node:net').createServer();
+  await new Promise(resolve => occupied.listen(0, '127.0.0.1', resolve));
+  const blockedPort = occupied.address().port;
+  const previews = [];
+  const targets = async () => (await (await fetch('http://127.0.0.1:' + port + '/json/list')).json())
+    .filter(item => item.type === 'page' && item.url.startsWith('http://127.0.0.1:'));
+  try {
+    for (const name of ['vite-one', 'vite-two']) {
+      const directory = path.join(project, name);
+      fs.mkdirSync(directory);
+      fs.symlinkSync(modules, path.join(directory, 'node_modules'), 'junction');
+      fs.writeFileSync(path.join(directory, 'package.json'), '{"type":"module","devDependencies":{"vite":"*"}}');
+      fs.writeFileSync(path.join(directory, 'vite.config.js'), `export default {cacheDir:'.fixture-cache',server:{port:${blockedPort},hmr:{port:${blockedPort}},ws:{port:${blockedPort}}}}`);
+      fs.writeFileSync(path.join(directory, 'index.html'), '<title>' + name + '</title><p id="proof"></p><script type="module" src="/app.js"></script>');
+      fs.writeFileSync(path.join(directory, 'app.js'), `document.querySelector('#proof').textContent = '${name} JavaScript';`);
+    }
+    const open = name => cdp.eval(`window.__TAURI__.core.invoke("open_vite_preview",${JSON.stringify({ root: project, relativePath: name + '/index.html' })})`, 30000);
+    await cdp.eval('window.wincmuxWorkspaceViewer.open()');
+    await cdp.eval(`window.wincmuxWorkspaceViewer.revealPath(${JSON.stringify(path.join(project, 'vite-one/index.html'))}, state.selectedWorkspaceId)`);
+    await until(() => cdp.eval('Boolean([...document.querySelectorAll("#viewerPreview button")].find(button => /웹 미리보기 열기|Open web preview/.test(button.textContent)))'), 'Vite entry exposes the web preview button');
+    assert.equal(await cdp.eval('document.querySelector(".vite-preview-link").hidden'), true, 'the address is hidden before starting');
+    assert.equal((await targets()).length, 0, 'selecting the file alone does not launch the preview');
+    async function captureCard(name) {
+      const directory = process.env.WINCMUX_VIEWER_SCREENSHOT_DIR;
+      if (!directory) return;
+      const shot = await cdp.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      fs.writeFileSync(path.join(directory, name), Buffer.from(shot.data, 'base64'));
+    }
+    await captureCard('vite-preview-before-start.png');
+    await cdp.eval('document.querySelector("#viewerPreview button").click()');
+    const first = await until(async () => (await targets()).find(item => item.title === 'vite-one'), 'first preview');
+    const firstPage = await connect(port, child, item => item.id === first.id);
+    previews.push(firstPage);
+    const firstPort = Number(new URL(first.url).port);
+    function nativePreview(action) {
+      const encoded = Buffer.from(`
+Add-Type @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class PreviewWindow {
+    private delegate bool WindowCallback(IntPtr window, IntPtr unused);
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(WindowCallback callback, IntPtr unused);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr window, StringBuilder title, int length);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
+    public static IntPtr Find(int processId, string title) {
+        var match = IntPtr.Zero;
+        EnumWindows((window, _) => {
+            int owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != processId) return true;
+            var text = new StringBuilder(256);
+            GetWindowText(window, text, text.Capacity);
+            if (text.ToString() != title) return true;
+            match = window;
+            return false;
+        }, IntPtr.Zero);
+        return match;
+    }
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr window);
+}
+'@
+$handle=[PreviewWindow]::Find(${child.pid},'WinCMux · vite-one · ${firstPort}')
+if ($handle -eq [IntPtr]::Zero) { throw 'Could not identify the test preview window' }
+${action}
+`, 'utf16le').toString('base64');
+      execFileSync('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded], {windowsHide:true});
+    }
+    await until(() => firstPage.eval('document.getElementById("proof").textContent === "vite-one JavaScript"'), 'preview runs JavaScript');
+    assert.equal(await firstPage.eval('window.__TAURI__?.core?.invoke("rpc",{method:"workspace.list",params:{}}).then(()=>false,()=>true) ?? true'), true);
+    await until(() => cdp.eval(`document.querySelector(".vite-preview-link:not([hidden])")?.href === ${JSON.stringify(first.url)}`), 'the pane displays the actual preview address');
+    await captureCard('vite-preview-with-address.png');
+    nativePreview('[void][PreviewWindow]::ShowWindow($handle,6); if (![PreviewWindow]::IsIconic($handle)) { throw "Preview did not minimize" }');
+    await cdp.eval('document.querySelector(".vite-preview-link").click()');
+    await until(() => cdp.eval('!document.querySelector(".vite-preview-card button").disabled'), 'address link focuses the open preview');
+    nativePreview('if ([PreviewWindow]::IsIconic($handle)) { throw "Address did not restore the minimized preview" }');
+    assert.equal((await targets()).filter(item => item.title === 'vite-one').length, 1, 'same project reuses its window');
+    await cdp.eval(`window.wincmuxWorkspaceViewer.revealPath(${JSON.stringify(path.join(project, 'note.txt'))}, state.selectedWorkspaceId)`);
+    await cdp.eval(`window.wincmuxWorkspaceViewer.revealPath(${JSON.stringify(path.join(project, 'vite-one/index.html'))}, state.selectedWorkspaceId)`);
+    await until(() => cdp.eval(`document.querySelector(".vite-preview-link:not([hidden])")?.href === ${JSON.stringify(first.url)}`), 'reselecting the entry restores the active address');
+    await open('vite-two');
+    const second = await until(async () => (await targets()).find(item => item.title === 'vite-two'), 'second preview');
+    const secondPage = await connect(port, child, item => item.id === second.id);
+    previews.push(secondPage);
+    await until(() => secondPage.eval('document.getElementById("proof").textContent === "vite-two JavaScript"'), 'second preview runs JavaScript');
+    const ports = [first, second].map(item => Number(new URL(item.url).port));
+    assert.equal(new Set([...ports, blockedPort]).size, 3, 'each preview avoids the busy port and uses its own listener');
+    fs.writeFileSync(path.join(project, 'vite-one/app.js'), 'document.querySelector("#proof").textContent = "Live change";');
+    await until(() => firstPage.eval('document.querySelector("#proof")?.textContent === "Live change"').catch(() => false), 'Vite updates the preview after a file changes');
+    if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
+      const screenshot = await firstPage.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, 'vite-web-preview.png'), Buffer.from(screenshot.data, 'base64'));
+    }
+    nativePreview('if (![PreviewWindow]::PostMessage($handle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)) { throw "Could not close the test window" }');
+    await until(() => cdp.eval('document.querySelector(".vite-preview-link")?.hidden && !document.querySelector(".vite-preview-card button").hidden'), 'closing the preview restores the open button');
+    await until(() => fetch(first.url, {signal:AbortSignal.timeout(1000)}).then(()=>false,()=>true), 'closing the preview releases its port');
+    assert.equal(await secondPage.eval('document.getElementById("proof").textContent'), 'vite-two JavaScript');
+    console.log('Web preview showed the active address, reused the open window, reloaded changes, and released only its port when closed.');
+  } finally {
+    previews.forEach(page => page.close());
+    occupied.close();
+  }
+}
+
+async function verifyProfileRenewal(cdp) {
+  await cdp.eval(`(() => {
+    const key = (...parts) => "wincmux.accounts.v1." + JSON.stringify(parts);
+    window.renewalTest = { ctx: {scope:"renewal-fixture", workspace:"first"}, calls:0, usage:{state:"ok"}, offset:0 };
+    const fixture = window.renewalTest;
+    const realNow = Date.now;
+    Date.now = () => realNow() + fixture.offset;
+    fixture.record = key("renewal", "renewal-fixture", "claude", "demo");
+    fixture.trigger = document.createElement("button");
+    fixture.trigger.textContent = "Tool profiles";
+    document.body.append(fixture.trigger);
+    localStorage.setItem(key("renewal-fixture", "claude"), JSON.stringify([
+      {id:"demo",name:"Work",expected:"profile@example.test",identityChecked:true}
+    ]));
+    window.wincmuxAccounts.watchRenewal(() => fixture.ctx, (_ctx, tool, id, usage) => {
+      fixture.calls++;
+      return usage ? fixture.usage : {authenticated:true,email:"profile@example.test"};
+    }, fixture.trigger);
+  })()`);
+  const read = code => cdp.eval(`(() => {const f=renewalTest;return (${code})})()`);
+  const trigger = code => cdp.eval(`(() => {const f=renewalTest;${code};window.dispatchEvent(new Event("wincmux-profile-context"))})()`);
+  await until(() => read('f.calls === 2 && localStorage.getItem(f.record)'), 'first profile check with manager closed');
+  await trigger('f.ctx.workspace="second"');
+  await sleep(100);
+  assert.equal(await read('f.calls'), 2, 'a project switch in the same account scope does not recheck');
+  await trigger('f.offset+=1800001; f.usage={state:"limited",retry_after:600}');
+  await until(() => read('f.calls === 4 && JSON.parse(localStorage.getItem(f.record)).next - Date.now() > 550000'), 'rate limit respects Retry-After');
+  assert.equal(await read('f.trigger.querySelector(".account-renewal-badge").hidden'), true);
+  await trigger('f.offset+=600001; f.usage={state:"expired"}');
+  await until(() => read('!f.trigger.querySelector(".account-renewal-badge").hidden && document.querySelector(".ui-toast[data-severity=warning]:popover-open")?.textContent.includes("Work")'), 'confirmed expiry opens warning and updates badge');
+  if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
+    const screenshot = await cdp.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, 'profile-renewal-warning.png'), Buffer.from(screenshot.data, 'base64'));
+  }
+  await cdp.eval('document.querySelector(".ui-toast button").click()');
+  await trigger('f.offset+=1800001');
+  await until(() => read('f.calls === 8'), 'expiry rechecked on schedule');
+  assert.equal(await read('Boolean(document.querySelector(".ui-toast:popover-open"))'), false, 'known expiry does not repeat its toast');
+  await trigger('f.offset+=1800001; f.usage={state:"ok"}');
+  await until(() => read('f.trigger.querySelector(".account-renewal-badge").hidden'), 'healthy profile clears badge');
+  console.log('Profile polling deduplicated project switches, honored rate limiting, and notified only on confirmed expiry.');
+}
 
 async function run() {
   const repo = path.resolve(__dirname, '../../..');
@@ -98,6 +462,15 @@ async function run() {
     console.log('viewer test: bootstrap');
     const ws = await cdp.eval(`rpc('workspace.create',${JSON.stringify({ name: 'Viewer test', path: project, backend: 'custom' })})`);
     await cdp.eval(`loadWorkspaces().then(()=>switchWorkspace(${JSON.stringify(ws.workspace.id)}))`);
+    if (process.argv.includes('--web-preview')) {
+      await verifyProfileRenewal(cdp);
+      await verifyWebPreview(cdp, project, port, child);
+      return;
+    }
+    if (process.argv.includes('--terminal-paths')) {
+      await verifyTerminalPaths(cdp, project);
+      return;
+    }
     await cdp.eval(`(()=>{window.__originalStart=paneHandlers.startSessionForPane;window.__launchCalls=[];paneHandlers.startSessionForPane=async (...args)=>{window.__launchCalls.push(args);return 'test-session'};window.__hookChoice=startShellCommandForPane(state.selectedPaneId,'claude',{force:false})})()`);
     await until(() => cdp.eval('document.getElementById("workspaceHookDialog").open'), 'Claude hook choice');
     await capture('installed-claude-hook-choice.png');
@@ -139,7 +512,7 @@ async function run() {
     assert.equal(await cdp.eval('document.getElementById("viewerTree").getBoundingClientRect().right < document.querySelector(".workspace-viewer-preview").getBoundingClientRect().left'), true);
     await until(() => cdp.eval(`!!document.querySelector('#viewerTree button[title="note.txt"]')`), 'file tree');
     assert.equal(await cdp.eval('document.getElementById("viewerListTitle").textContent'), '파일 목록');
-    assert(await cdp.eval(`(() => {
+    const narrowRows=await cdp.eval(`(() => {
       const sidebar=document.querySelector('.workspace-viewer-sidebar');
       const main=document.getElementById('viewerMain');
       main.style.setProperty('--viewer-nav-width','140px');
@@ -148,10 +521,11 @@ async function run() {
         const folder=document.getElementById('viewerFolderBar');
         const search=document.getElementById('viewerSearchForm').getBoundingClientRect();
         const tree=document.getElementById('viewerTree').getBoundingClientRect();
-        return folder.getBoundingClientRect().bottom <= search.top && search.bottom <= tree.top && tree.height > 30
-          && [...folder.querySelectorAll('button')].every(button=>button.getBoundingClientRect().right <= bounds.right);
+        return {bottom:folder.getBoundingClientRect().bottom,searchTop:search.top,searchBottom:search.bottom,treeTop:tree.top,treeHeight:tree.height,
+          overflow:[...folder.querySelectorAll('button,summary')].filter(button=>button.checkVisibility() && button.getBoundingClientRect().right>bounds.right+1).map(button=>button.id || button.tagName)};
       } finally { main.style.removeProperty('--viewer-nav-width'); }
-    })()`), 'folder commands, search, and tree stay in separate rows at narrow widths');
+    })()`);
+    assert(narrowRows.bottom <= narrowRows.searchTop+1 && narrowRows.searchBottom <= narrowRows.treeTop+1 && narrowRows.treeHeight>30 && !narrowRows.overflow.length,JSON.stringify(narrowRows));
     console.log('viewer test: file tree');
     const filterLayout = await cdp.eval(`(() => {
       const main=document.getElementById('viewerMain');
@@ -515,9 +889,10 @@ async function run() {
     await cdp.eval(`runWorkspaceTransition(${JSON.stringify(ws.workspace.id)},{reason:'test',forceLayout:true,autoSession:false})`);
     await cdp.eval('openWsInfoPanel(selectedWorkspace(), document.getElementById("workspaceViewerBtn"))');
     const sessionsBeforeTerminal = await cdp.eval('Object.keys(state.paneSessions).length');
+    const originalPane = await cdp.eval('state.selectedPaneId');
     const panesBeforeTerminal = await cdp.eval('leafPanes().length');
     await clickQuick('+ Terminal');
-    await until(() => cdp.eval(`leafPanes().length > ${panesBeforeTerminal} && !state.paneSessions[state.selectedPaneId] && state.paneViews.get(state.selectedPaneId)?.overlayEl.dataset.mode === 'empty'`), 'Terminal quick action opens chooser');
+    await until(() => cdp.eval(`leafPanes().length === ${panesBeforeTerminal} && state.selectedPaneId === ${JSON.stringify(originalPane)} && !state.paneSessions[state.selectedPaneId] && state.paneViews.get(state.selectedPaneId)?.overlayEl.dataset.mode === 'empty'`), 'Terminal quick action reuses empty pane and opens chooser');
     assert.equal(await cdp.eval('Object.keys(state.paneSessions).length'), sessionsBeforeTerminal);
     await cdp.eval('document.querySelector(".group-add").click()');
     await cdp.eval(`(()=>{const form=document.querySelector('.group-create-inline');form.querySelector('input').value='Custom';form.requestSubmit()})()`);
@@ -526,14 +901,16 @@ async function run() {
     await until(() => cdp.eval('groupForPane(state.selectedPaneId)?.name === "Custom" && !state.paneSessions[state.selectedPaneId] && !!document.querySelector(".pane-leaf")'), 'terminal created in group');
     const customPane = await cdp.eval('state.selectedPaneId');
     assert.equal(await cdp.eval(`groupIdForNewPaneSession(${JSON.stringify(customPane)},'claude',[]) === state.selectedGroupId`), true);
+    const beforeSplit = await cdp.eval('leafPanes().length');
     await cdp.eval(`onSplit(${JSON.stringify(customPane)},'horizontal')`);
-    await until(() => cdp.eval('leafPanes().length >= 3 && groupForPane(state.selectedPaneId)?.name === "Custom" && !state.paneSessions[state.selectedPaneId]'), 'split stays in group').catch(async error => { throw Error(`${error.message}; ${JSON.stringify(await cdp.eval('({leaves:leafPanes().length,selected:state.selectedPaneId,group:groupForPane(state.selectedPaneId)?.name,sessions:Object.keys(state.paneSessions),status:statusBar.title})'))}`); });
+    await until(() => cdp.eval(`leafPanes().length === ${beforeSplit}+1 && groupForPane(state.selectedPaneId)?.name === "Custom" && !state.paneSessions[state.selectedPaneId]`), 'split stays in group').catch(async error => { throw Error(`${error.message}; ${JSON.stringify(await cdp.eval('({leaves:leafPanes().length,selected:state.selectedPaneId,group:groupForPane(state.selectedPaneId)?.name,sessions:Object.keys(state.paneSessions),status:statusBar.title})'))}`); });
     assert.equal(await cdp.eval('document.querySelectorAll(".pane-leaf").length'), 2);
     assert.equal(await cdp.eval(`(async()=>{const paneId=state.selectedPaneId;state.dormantPaneSessions[paneId]={workspace_id:state.selectedWorkspaceId,pane_id:paneId,session_id:'old-claude',spawn_cmd:'claude',spawn_args:'[]',spawn_cwd:selectedWorkspace().path};await startSessionForPane(paneId,{force:true});const view=state.paneViews.get(paneId);return !state.paneSessions[paneId] && view.overlayEl.dataset.mode==='empty' && !!view.overlayLaunchEl.querySelector('.launch-profile-card[data-profile-id="powershell"]')})()`), true, 'new terminal does not restore saved Claude');
     if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
       const screenshot = await cdp.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
       fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, 'git-viewer.png'), Buffer.from(screenshot.data, 'base64'));
     }
+    await verifyTerminalPaths(cdp, project);
     console.log('Workspace viewer smoke test passed.');
   } finally {
     if (cdp) {

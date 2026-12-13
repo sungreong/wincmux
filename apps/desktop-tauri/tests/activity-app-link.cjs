@@ -14,9 +14,14 @@ async function run() {
   const logs = path.join(temp, ".claude/projects/test");
   const cwd = path.join(temp, "workspace");
   for (const folder of [logs, cwd]) fs.mkdirSync(folder, {recursive:true});
-  fs.writeFileSync(path.join(logs, id + ".jsonl"), JSON.stringify({type:"user",sessionId:id,cwd,message:{content:"test"}}));
+  const live=process.argv.includes("--live-claude");
+  if(live) {
+    const marker="WINCMUX-"+id.slice(0,8);
+    const reply=require("node:child_process").execFileSync("claude.exe",["-p","--session-id",id,"Reply only "+marker+". Do not use tools."],{cwd,encoding:"utf8",timeout:90000,windowsHide:true});
+    assert.ok(reply.includes(marker),"real Claude conversation created");
+  } else fs.writeFileSync(path.join(logs, id + ".jsonl"), JSON.stringify({type:"user",sessionId:id,cwd,message:{content:"test"}}));
   const child = spawn(executable, ["--benchmark-hidden"], {windowsHide:true, stdio:"ignore", env:{
-    ...process.env, CLAUDE_CONFIG_DIR:path.join(temp,".claude"),
+    ...process.env, ...(live ? {} : {CLAUDE_CONFIG_DIR:path.join(temp,".claude")}),
     WINCMUX_TEST_CORE_EXE:path.join(path.dirname(executable),"wincmux-core.exe"),
     WINCMUX_TEST_CONVERSATION_ID:id, WINCMUX_TAURI_DATA_DIR:path.join(temp,"data"),
     WINCMUX_TAURI_PIPE:"\\\\.\\pipe\\wincmux-link-"+id, WEBVIEW2_USER_DATA_FOLDER:path.join(temp,"webview"),
@@ -55,6 +60,16 @@ async function run() {
     await until(()=>page.eval("!!document.querySelector('#activityList [data-app-id]')"),"app action");
     const button=await page.eval("document.querySelector('#activityList [data-app-id]').title");
     assert.ok(button.includes(id),"hook conversation in the button");
+    if(live) {
+      await page.eval("document.querySelector('#teamMode').click()");
+      const app="document.querySelector('.team-identity button[data-team-key$=app]')";
+      await until(()=>page.eval(app+" && !"+app+".disabled"),"team conversation button");
+      await page.eval(app+".click()");
+      const response=await until(()=>page.eval("document.querySelector('#teamView [role=status]')?.textContent"),"Claude native handoff",65000);
+      assert.match(response,/열기를 요청|open request sent/i);
+      console.log("Native Claude team handoff accepted, marker WINCMUX-"+id.slice(0,8));
+      return;
+    }
     await page.eval("document.querySelector('#activityList [data-app-id]').click()");
     await until(()=>page.eval("document.querySelector('.activity-recovery[role=status]').textContent.includes('연결 실패') || document.querySelector('.activity-recovery[role=status]').textContent.includes('앱을 열 수 없습니다')"),"desktop failure shown next to activity controls",55000);
     const failure = await page.eval(feedback+".textContent");

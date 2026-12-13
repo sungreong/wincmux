@@ -27,6 +27,10 @@ pub struct Desktop {
 }
 
 impl Desktop {
+    pub(crate) fn skill_library_root(&self) -> PathBuf {
+        self.root.join("skill-library")
+    }
+
     pub fn new(root: PathBuf) -> Arc<Self> {
         Arc::new(Self {
             root,
@@ -64,6 +68,7 @@ impl Desktop {
                     json!({"hasImage":true,"dataUrl":data,"width":image.width(),"height":image.height(),"size":bytes.len(),"tooLarge":too_large}),
                 )
             }
+            "git-clone" => crate::git_clone::clone_into(&p),
             "pick-folder" => {
                 let Some(path) = app.dialog().file().blocking_pick_folder() else {
                     return Ok(Value::Null);
@@ -149,8 +154,8 @@ impl Desktop {
                         let size = fs::copy(source, &destination)?;
                         Ok(json!({"path":destination,"size":size}))
                     }
-                    "viewer-list" | "viewer-search" | "viewer-preview" | "viewer-copy"
-                    | "viewer-git-status" | "viewer-git-diff" => {
+                    "viewer-list" | "viewer-locate-path" | "viewer-search" | "viewer-preview"
+                    | "viewer-copy" | "viewer-git-status" | "viewer-git-diff" => {
                         workspace_viewer::action(action, &path, &p)
                     }
                     "open-in-explorer" => assets::reveal(&path),

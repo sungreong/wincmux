@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+mod custom_usage;
 mod desktop;
+mod git_clone;
 mod local_docker;
+mod mcp_skills;
 mod remote;
 mod remote_agent;
 mod remote_conversations;
@@ -14,6 +17,8 @@ mod ssh_terminal;
 mod ssh_viewer;
 mod ssh_window;
 mod toast;
+mod web_preview;
+mod workspace_skills;
 mod workspace_viewer;
 use desktop::Desktop;
 use remote::Remote;
@@ -129,6 +134,26 @@ fn validated_terminal_url(value: &str) -> Result<String, String> {
 #[tauri::command]
 fn open_terminal_url(url: String) -> Result<(), String> {
     launch_uri(&validated_terminal_url(&url)?)
+}
+
+fn isolate_preview_ipc(
+    dispatch: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    move |invoke| {
+        if invoke
+            .message
+            .webview_ref()
+            .label()
+            .starts_with(web_preview::WINDOW_PREFIX)
+        {
+            invoke
+                .resolver
+                .reject("IPC is unavailable in web previews.");
+            true
+        } else {
+            dispatch(invoke)
+        }
+    }
 }
 
 fn launch_uri(url: &str) -> Result<(), String> {
@@ -315,6 +340,9 @@ async fn desktop_action(
     action: String,
     params: Value,
 ) -> Result<Value, String> {
+    if action == "custom-agent-usage" {
+        return custom_usage::local(params).await;
+    }
     if action == "update-active-context" {
         remote.context(params).await?;
         return Ok(json!({"ok":true}));
@@ -345,15 +373,19 @@ fn notification_argument(args: &[String]) -> Option<String> {
     uuid::Uuid::parse_str(uri).ok().map(|id| id.to_string())
 }
 
-fn main() {
-    let hidden_test = [
+fn hidden_benchmark() -> bool {
+    [
         "WINCMUX_TAURI_DATA_DIR",
         "WINCMUX_TAURI_PIPE",
         "WEBVIEW2_USER_DATA_FOLDER",
     ]
     .into_iter()
     .all(|key| std::env::var_os(key).is_some())
-        && std::env::args_os().any(|arg| arg == "--benchmark-hidden");
+        && std::env::args_os().any(|arg| arg == "--benchmark-hidden")
+}
+
+fn main() {
+    let hidden_test = hidden_benchmark();
     let mut builder = tauri::Builder::default();
     if !hidden_test && !cfg!(debug_assertions) {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -398,7 +430,7 @@ fn main() {
             let remote = match tauri::async_runtime::block_on(Remote::new(
                 handle,
                 data_dir,
-                pipe,
+                pipe.clone(),
                 hidden_test,
             )) {
                 Ok(remote) => remote,
@@ -417,6 +449,11 @@ fn main() {
             }
             app.manage(remote);
             app.manage(desktop);
+            if let Err(error) = tauri::async_runtime::block_on(async {
+                mcp_skills::serve(app.handle().clone(), &pipe)
+            }) {
+                eprintln!("WinCMux skill MCP server could not start: {error}");
+            }
             if !hidden_test {
                 if let Some(window) = app.get_webview_window("main") {
                     window.show()?;
@@ -433,7 +470,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(isolate_preview_ipc(tauri::generate_handler![
             rpc,
             subscribe,
             unsubscribe,
@@ -442,13 +479,17 @@ fn main() {
             open_activity_conversation,
             take_activation,
             open_terminal_url,
+            web_preview::open_vite_preview,
+            web_preview::vite_preview_status,
+            workspace_skills::workspace_skill_action,
+            workspace_skills::workspace_skill_center,
             ssh_window::open_ssh_workspace,
             ssh_window::open_docker_workspace,
             ssh_window::ssh_workspace,
             ssh_terminal::ssh_pty
-        ])
+        ]))
         .build(tauri::generate_context!())
-        .expect("WinCMux Tauri startup failed");
+        .expect("WinCMux startup failed");
     app.run(|_, _| {});
 }
 

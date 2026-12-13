@@ -51,4 +51,6 @@
   --weight-medium: 500;
   --weight-strong: 600;
   --control-height: 28px;
+  --form-control-height: 32px;
+  --form-control-radius: 6px;
 }

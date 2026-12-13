@@ -101,6 +101,36 @@ impl WorkspaceWindows {
             _ => Err("SSH 또는 Docker 작업공간 창에서만 사용할 수 있습니다.".into()),
         }
     }
+
+    pub(super) async fn skill_target(
+        &self,
+        workspace_id: &str,
+    ) -> Result<(WorkspaceHost, Project), String> {
+        let state = if workspace_id.starts_with("remote:ssh:") {
+            &self.ssh
+        } else if workspace_id.starts_with("remote:docker:") {
+            &self.docker
+        } else {
+            return Err("Choose an open SSH or Docker workspace.".into());
+        };
+        let (host, project) = state.project(None).await?;
+        if state.notice_project(&host, &project).await?["id"] != workspace_id {
+            return Err("The selected remote workspace is not active.".into());
+        }
+        Ok((host, project))
+    }
+
+    pub(super) async fn skill_workspaces(&self) -> Vec<Value> {
+        let mut items = Vec::new();
+        for state in [&self.ssh, &self.docker] {
+            if let Ok((host, project)) = state.project(None).await {
+                if let Ok(identity) = state.notice_project(&host, &project).await {
+                    items.push(identity);
+                }
+            }
+        }
+        items
+    }
 }
 
 impl SshWindow {
@@ -362,7 +392,11 @@ async fn open_workspace(app: AppHandle, local: bool) -> Result<(), String> {
         )
     };
     let _launch = state.opening.lock().await;
+    let hidden = crate::hidden_benchmark();
     if let Some(window) = app.get_webview_window(label) {
+        if hidden {
+            return Ok(());
+        }
         window
             .show()
             .and_then(|_| window.set_focus())
@@ -377,18 +411,30 @@ async fn open_workspace(app: AppHandle, local: bool) -> Result<(), String> {
     };
     let window = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
         .title(title)
+        .visible(!hidden)
+        .focused(!hidden)
+        .background_color(tauri::window::Color(17, 21, 28, 255))
         .inner_size(1180.0, 740.0)
         .min_inner_size(780.0, 530.0)
         .build()
         .map_err(|err| err.to_string())?;
+    let roster_core = app.state::<Arc<Remote>>().inner().clone();
     window.on_window_event(move |event| {
         if let WindowEvent::Destroyed = event {
             let connections = connections.clone();
+            let core = roster_core.clone();
             tauri::async_runtime::spawn(async move {
                 let mut conn = connections.lock().await;
                 if conn.window == instance {
                     *conn = Connections::default();
                 }
+                drop(conn);
+                let _ = core
+                    .rpc(
+                        "team.remote.publish",
+                        json!({"owner":instance.to_string(),"workspaces":[]}),
+                    )
+                    .await;
             });
         }
     });
@@ -408,6 +454,17 @@ pub async fn ssh_workspace(
     let backend = if local { "docker" } else { "ssh" };
     let prefix = format!("remote:{backend}:");
     match action.as_str() {
+        "workspace-skill-action" => {
+            let (host, project) = state.project(None).await?;
+            let identity = state.notice_project(&host, &project).await?;
+            if params["workspace"] != identity["id"] {
+                return Err("The workspace changed. Reopen workspace skills.".into());
+            }
+            let library = window
+                .state::<Arc<crate::desktop::Desktop>>()
+                .skill_library_root();
+            return crate::workspace_skills::remote_action(host, project, library, params).await;
+        }
         "download" => {
             return crate::ssh_viewer::download(state, &params, window.app_handle()).await
         }
@@ -419,7 +476,42 @@ pub async fn ssh_workspace(
                 .take()
                 .unwrap_or(Value::Null))
         }
-        "activity.history" => {
+        "alert-project" => {
+            let id = params["notification_id"]
+                .as_str()
+                .ok_or("Select a notification.")?;
+            let response = remote
+                .rpc("notify.get", json!({"notification_id":id}))
+                .await?;
+            let workspace = response["notification"]["workspace_id"]
+                .as_str()
+                .and_then(|workspace| workspace.strip_prefix(&prefix))
+                .ok_or("The notification workspace is unavailable.")?;
+            let identity = URL_SAFE_NO_PAD
+                .decode(workspace)
+                .map_err(|_| "The notification workspace is unavailable.")?;
+            let (_, container, path): (String, Option<String>, String) =
+                serde_json::from_slice(&identity)
+                    .map_err(|_| "The notification workspace is unavailable.")?;
+            let project = Project { container, path };
+            let host = state
+                .connections
+                .lock()
+                .await
+                .host()
+                .map_err(|_| "Connect to the original notification environment first.")?;
+            let current = state.notice_project(&host, &project).await?;
+            if current["id"] != response["notification"]["workspace_id"] {
+                return Err("Connect to the original notification environment first.".into());
+            }
+            return Ok(json!(project));
+        }
+        "team.remote.publish" => {
+            let owner = state.connections.lock().await.window;
+            params["owner"] = json!(owner.to_string());
+            return remote.rpc(&action, params).await;
+        }
+        "activity.history" | "notify.history" | "notify.read_batch" => {
             params["remote_backend"] = json!(backend);
             return remote.rpc(&action, params).await;
         }
@@ -431,7 +523,7 @@ pub async fn ssh_workspace(
             };
             return remote.rpc(method, json!({"remote_backend":backend})).await;
         }
-        "alert-read" => {
+        "alert-get" | "alert-read" | "alert-link" => {
             let id = params["notification_id"]
                 .as_str()
                 .ok_or("알림을 선택하세요.")?;
@@ -443,6 +535,27 @@ pub async fn ssh_workspace(
                 .is_some_and(|id| id.starts_with(&prefix))
             {
                 return Err("이 작업공간 유형의 알림을 선택하세요.".into());
+            }
+            if action == "alert-get" {
+                return Ok(result);
+            }
+            if action == "alert-link" {
+                let session = params["session_id"]
+                    .as_str()
+                    .ok_or("Select the resumed terminal.")?;
+                let (host, project) = state.project(Some(session)).await?;
+                let context = state.notice_project(&host, &project).await?;
+                if context["id"] != result["notification"]["workspace_id"] {
+                    return Err("The notification workspace is unavailable.".into());
+                }
+                return remote
+                    .rpc(
+                        "notify.resume_link",
+                        json!({
+                            "notification_id":id,"workspace_id":context["id"],"session_id":session
+                        }),
+                    )
+                    .await;
             }
             return remote.rpc("notify.mark_read", params).await;
         }
@@ -467,6 +580,28 @@ pub async fn ssh_workspace(
             return remote.rpc(&action, params).await;
         }
         "set-target" => return set_target(state, &remote, params).await,
+        "custom-agent-usage" => {
+            let (host, project) = state.project(None).await?;
+            if params["path"].as_str() != Some(project.path.as_str())
+                || params["container"].as_str() != project.container.as_deref()
+            {
+                return Err("작업환경이 변경되었습니다.".into());
+            }
+            let argv = crate::custom_usage::arguments(&params)?;
+            let line = argv
+                .into_iter()
+                .map(crate::ssh_terminal::quote)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let output = timeout(
+                Duration::from_secs(20),
+                host.exec(&project.path, project.container.as_deref(), &line, 65536),
+            )
+            .await
+            .map_err(|_| "사용량 조회 시간이 초과되었습니다.")??;
+            return serde_json::from_slice(&output)
+                .map_err(|_| "사용량 명령이 JSON을 반환하지 않았습니다.".into());
+        }
         "account-status" => {
             let (host, project) = state.project(params["source_terminal_id"].as_str()).await?;
             let cmd = match params["tool"].as_str() {
@@ -532,10 +667,9 @@ pub async fn ssh_workspace(
             }
             "browse" | "agent-skills" | "hooks-status" | "hooks-ensure" | "terminal-input"
             | "terminal-resize" | "terminal-close" | "files" | "preview" | "search"
-            | "git-status" | "git-diff" | "agent-submit" | "agent-command" | "agent-insert"
-            | "agent-cancel" | "agent-toggle" | "agent-send-now" => {
-                super::ssh_terminal::action(state, &action, &params).await
-            }
+            | "search-names" | "locate-path" | "git-status" | "git-diff" | "agent-submit"
+            | "agent-command" | "agent-insert" | "agent-cancel" | "agent-toggle"
+            | "agent-send-now" => super::ssh_terminal::action(state, &action, &params).await,
             _ => Err("로컬 Docker에서 지원하지 않는 작업입니다.".into()),
         };
     }

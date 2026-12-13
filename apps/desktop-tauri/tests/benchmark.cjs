@@ -383,22 +383,28 @@ async function benchmark(executable, screenshots) {
       }
     })()`);
     assert.deepEqual(copied, { shortcut: true, layoutCopy: true, layoutPaste: true, context: true, native: true, rawHasNewlines: true, cancelled: true, plain: true, separate: true, selectionButton: true, screenButton: true, dragHint: true });
-    for (const tracking of [false,true]) {
+    for (const {tracking, history} of [{tracking:false}, {tracking:true}, {tracking:false, history:true}, {tracking:true, history:true}]) {
       const point = await cdp.eval(`(async()=>{
         const term=state.paneViews.get(state.selectedPaneId).term;
         window.__dragWrite=window.wincmux.clipboardWrite;
         window.__dragCopied=null;
         window.wincmux.clipboardWrite=async text=>{window.__dragCopied=text};
         await new Promise(resolve=>term.write((${tracking}?'\\x1b[?1000h':'')+'\\r\\nDRAG_COPY test',resolve));
-        term.scrollToBottom();
+        const markerRow=term.buffer.active.baseY+term.buffer.active.cursorY;
+        if (${!!history}) {
+          await new Promise(resolve=>term.write('\\r\\nlater output'.repeat(300),resolve));
+          term.scrollToLine(markerRow-2);
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        } else term.scrollToBottom();
         const rect=term.element.querySelector('.xterm-screen').getBoundingClientRect();
-        return {x:rect.left+1,end:rect.left+9*rect.width/term.cols,y:rect.top+(term.buffer.active.cursorY+0.5)*rect.height/term.rows};
+        return {x:rect.left+1,end:rect.left+9*rect.width/term.cols,y:rect.top+(markerRow-term.buffer.active.viewportY+0.5)*rect.height/term.rows};
       })()`);
+      if (history) [point.x, point.end] = [point.end, point.x - 4];
       try {
         await cdp.request('Input.dispatchMouseEvent',{type:'mousePressed',x:point.x,y:point.y,button:'left',clickCount:1});
         await cdp.request('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.end,y:point.y,buttons:1});
         await cdp.request('Input.dispatchMouseEvent',{type:'mouseReleased',x:point.end,y:point.y,button:'left',clickCount:1});
-        const at=await until(()=>cdp.eval(`(()=>{const btn=document.querySelector('.terminal-selection-copy:popover-open');if(!btn)return null;const r=btn.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`),'drag offers copy; tracking='+tracking,2500);
+        const at=await until(()=>cdp.eval(`(()=>{const btn=document.querySelector('.terminal-selection-copy:popover-open');if(!btn)return null;const r=btn.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`),'drag offers copy; tracking='+tracking+' history='+!!history,2500);
         assert.equal(await cdp.eval('window.__dragCopied'),null);
         await cdp.eval(`(async()=>{const t=state.paneViews.get(state.selectedPaneId).term;t.clearSelection();await new Promise(r=>t.writeln('fresh output',r));})()`);
         await cdp.request('Input.dispatchMouseEvent',{type:'mousePressed',...at,button:'left',clickCount:1});
@@ -424,7 +430,9 @@ async function benchmark(executable, screenshots) {
           const term=new Terminal({cols:40,rows:8,allowProposedApi:true});
           term.open(surface);
           window.wincmuxTerminalCopy.bindDragCopy(term,text=>{window.copiedText=text});
-          await new Promise(r=>term.write('REMOTE test',r));
+          await new Promise(r=>term.write('처음\\r\\nREMOTE test\\r\\n'+'later output\\r\\n'.repeat(300)+'\\x1b[?1000h',r));
+          term.scrollToTop();
+          await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
           window.refreshCopyFixture=async()=>{
             surface.remove();
             document.body.append(surface);
@@ -432,12 +440,12 @@ async function benchmark(executable, screenshots) {
             await new Promise(r=>term.writeln('new remote output',r));
           };
           const box=surface.querySelector('.xterm-screen').getBoundingClientRect();
-          return {x:box.left+1,end:box.left+6*box.width/40,y:box.top+box.height/16};
+          return {x:box.left+6*box.width/40,end:box.left-2,y:box.top+3*box.height/16,endY:box.top+box.height/16};
         })()`);
         const mouse=(type,x,y,extra)=>cdp.request('Input.dispatchMouseEvent',{type,x,y,...extra});
         await mouse('mousePressed',p.x,p.y,{button:'left',clickCount:1});
-        await mouse('mouseMoved',p.end,p.y,{buttons:1});
-        await mouse('mouseReleased',p.end,p.y,{button:'left',clickCount:1});
+        await mouse('mouseMoved',p.end,p.endY,{buttons:1});
+        await mouse('mouseReleased',p.end,p.endY,{button:'left',clickCount:1});
         await until(()=>cdp.eval("!!document.querySelector('.terminal-selection-copy:popover-open')"),mode+' copy popup');
         await cdp.eval('window.refreshCopyFixture()');
         await sleep(1000);
@@ -445,7 +453,7 @@ async function benchmark(executable, screenshots) {
         assert.ok(at,mode+' popup survives refresh');
         await mouse('mousePressed',at.x,at.y,{button:'left',clickCount:1});
         await mouse('mouseReleased',at.x,at.y,{button:'left',clickCount:1});
-        assert.equal(await cdp.eval('window.copiedText'),'REMOTE');
+        assert.equal((await cdp.eval('window.copiedText')).replace(/\r\n/g,'\n'),'처음\nREMOTE');
       }
       return { target:'tauri', copy:copied, remoteCopy:['ssh','docker'] };
     }

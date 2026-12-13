@@ -134,7 +134,27 @@ impl Screen {
         let (cursor_row, cursor_col) = screen.cursor_position();
         let (_, cols) = screen.size();
         let rows: Vec<String> = screen.rows(0, cols.get()).collect();
-        let at = cursor_row as usize;
+        let cursor = cursor_row as usize;
+        let rule = |row: &String| {
+            let text = row.trim();
+            text.chars().count() >= 8 && text.chars().all(|ch| ch == '─')
+        };
+        let claude_frame = if agent == PromptAgent::Claude && !rows.get(cursor).is_some_and(rule) {
+            rows[..cursor]
+                .iter()
+                .rposition(rule)
+                .zip(rows[cursor + 1..].iter().position(rule))
+                .map(|(top, bottom)| (top + 1, cursor + bottom))
+                .filter(|(start, _)| rows[*start].trim_start().starts_with(['❯', '›', '>']))
+        } else {
+            None
+        };
+        let mut at = claude_frame.map_or(cursor, |(start, _)| start);
+        if claude_frame.is_none() {
+            while at > 0 && screen.row_wrapped((at - 1) as u16) {
+                at -= 1;
+            }
+        }
         let Some(line) = rows.get(at) else {
             return PromptState::default();
         };
@@ -147,26 +167,23 @@ impl Screen {
             Some(rest) => {
                 let mut last = at;
                 let mut text = rest.to_owned();
-                while last + 1 < rows.len() && screen.row_wrapped(last as u16) {
+                let frame_end = claude_frame.map_or(at, |(_, end)| end);
+                while last + 1 < rows.len() && (last < frame_end || screen.row_wrapped(last as u16))
+                {
                     last += 1;
                     text.push_str(&rows[last]);
                 }
-                let rule = |row: Option<&String>| {
-                    row.is_some_and(|row| {
-                        let text = row.trim();
-                        text.chars().count() >= 8 && text.chars().all(|ch| ch == '─')
-                    })
-                };
                 let claude_chrome = at > 0
-                    && rule(rows.get(at - 1))
-                    && rule(rows.get(last + 1))
+                    && rows.get(at - 1).is_some_and(rule)
+                    && rows.get(last + 1).is_some_and(rule)
                     && (agent == PromptAgent::Claude
                         || rows
                             .iter()
                             .take(at)
                             .any(|row| row.contains("Claude Code v")));
-                let placeholder_at_cursor = cursor_col as usize
-                    <= line.chars().take_while(|ch| ch.is_whitespace()).count() + 2;
+                let placeholder_at_cursor = at == cursor
+                    && cursor_col as usize
+                        <= line.chars().take_while(|ch| ch.is_whitespace()).count() + 2;
                 let text = text.trim();
                 let placeholder =
                     text.starts_with("Try \"") && text.ends_with('"') && placeholder_at_cursor;
@@ -185,7 +202,7 @@ impl Screen {
                 let dim_suggestion = (claude_chrome || codex_chrome)
                     && placeholder_at_cursor
                     && screen
-                        .cell(cursor_row, prompt_text_col as u16)
+                        .cell(at as u16, prompt_text_col as u16)
                         .is_some_and(|cell| cell.dim());
                 let gemini_composer =
                     placeholder_at_cursor && text == "Type your message or @path/to/file";

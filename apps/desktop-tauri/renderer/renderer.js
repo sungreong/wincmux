@@ -464,6 +464,7 @@ function handleStreamEvent(event) {
     return;
   }
   if (event.method === "notify.read_changed") {
+    if (Array.isArray(params.ids)) { void loadUnread().catch(err=>setStatus(String(err),true)); return; }
     if (params.notification_id) void dismissNativeNotifications({ ids: [params.notification_id] });
     state.notifications = state.notifications.filter(row => {
       if (params.notification_id) return row.id !== params.notification_id;
@@ -566,23 +567,19 @@ async function dismissNativeNotifications(payload) {
   await window.wincmux.dismissNotifications(payload).catch(() => {});
 }
 
-async function openNotificationById(notificationId, notificationHint = null) {
-  if (!notificationId) {
-    return;
-  }
-  const row = state.notifications.find((item) => item.id === notificationId);
-  if (!row) {
-    await loadUnread();
-  }
-  const resolved = state.notifications.find((item) => item.id === notificationId) ?? notificationHint;
-  if (!resolved) {
-    return;
-  }
+const openingNotifications = new Set();
+async function openNotificationById(notificationId) {
+  if (!notificationId || openingNotifications.has(notificationId)) return;
+  openingNotifications.add(notificationId);
+  try { await openStoredNotification(notificationId); }
+  finally { openingNotifications.delete(notificationId); }
+}
+
+async function openStoredNotification(notificationId) {
+  const { notification: resolved } = await rpc("notify.get", { notification_id: notificationId });
+  if (!resolved?.id) return;
   if (/^remote:(ssh|docker):/.test(resolved.workspace_id ?? "")) {
     await window.__TAURI__.core.invoke("desktop_action", { action:"open-remote-alert", params:{ notification_id:notificationId } });
-    await rpc("notify.mark_read", { notification_id: notificationId });
-    await dismissNativeNotifications({ ids: [notificationId] });
-    await loadUnread();
     return;
   }
 
@@ -596,22 +593,58 @@ async function openNotificationById(notificationId, notificationHint = null) {
       await switchWorkspace(workspaceId);
     }
   }
+  if (workspaceId !== state.selectedWorkspaceId) throw Error(window.wincmuxI18n.t("The notification workspace is unavailable."));
 
-  let targetPaneId = target.paneId;
-  if ((!targetPaneId || !leafPanes().some((pane) => pane.pane_id === targetPaneId)) && target.sessionId) {
-    targetPaneId = paneApi.paneForSession(target.sessionId);
-  }
-  if (!targetPaneId && target.sessionId && workspaceId) {
-    const hidden = (state.hiddenPanesByWorkspace[workspaceId] ?? []).find((item) => item.session_id === target.sessionId);
+  const sessionId = state.runningSessionIds.has(resolved.resumed_session_id) ? resolved.resumed_session_id : target.sessionId;
+  let targetPaneId = sessionId ? paneApi.paneForSession(sessionId) : target.paneId;
+  if (!targetPaneId && sessionId && workspaceId) {
+    const hidden = (state.hiddenPanesByWorkspace[workspaceId] ?? []).find((item) => item.session_id === sessionId);
     if (hidden) {
       await onRestoreHiddenPane(hidden.id, "horizontal");
-      targetPaneId = paneApi.paneForSession(target.sessionId);
+      targetPaneId = paneApi.paneForSession(sessionId);
     }
   }
+  if (!targetPaneId && sessionId && state.runningSessionIds.has(sessionId)) {
+    targetPaneId = await prepareTerminalInGroup(groupIdForSession(sessionId));
+    if (!targetPaneId || state.selectedWorkspaceId !== workspaceId) return;
+    await rpc("pane.session.bind", { workspace_id: workspaceId, pane_id: targetPaneId, session_id: sessionId });
+    state.paneSessions[targetPaneId] = sessionId;
+    paneApi.refreshPaneBindings();
+  }
   if (targetPaneId && leafPanes().some((pane) => pane.pane_id === targetPaneId)) {
+    if (state.selectedGroupId) {
+      setWorkspaceSelectedGroup(groupForPane(targetPaneId)?.id);
+      renderGroupBar();
+      paneApi.renderPaneSurface(true);
+    }
     await paneApi.selectPane(targetPaneId, { persist: true, focusTerm: true });
-  } else if (workspaceId) {
-    setStatus("Notification workspace opened; pane is no longer attached");
+  } else if (target.sessionId) {
+    const dormant = Object.values(state.dormantPaneSessions).find(row =>
+      row.workspace_id === workspaceId && row.session_id === target.sessionId);
+    const groupId = state.sessionGroupBindings[target.sessionId];
+    if (paneGroupById(groupId) && state.selectedGroupId !== groupId) {
+      setWorkspaceSelectedGroup(groupId);
+      renderGroupBar();
+      paneApi.renderPaneSurface(true);
+      paneApi.refreshPaneBindings();
+    }
+    const { target: saved } = await rpc("notify.resume_target", { notification_id: notificationId });
+    const accountProfiles = saved && !saved.legacy ? { [saved.provider]: saved.profile_id } : undefined;
+    let resumed;
+    if (saved && !saved.legacy) {
+      try {
+        resumed = await window.wincmuxConversations.resume(saved, {
+          workspaceId, paneId: dormant?.pane_id, restoreSessionId: target.sessionId, accountProfiles, includeChildren: true
+        });
+        if (!resumed) return;
+      } catch (error) {
+        window.wincmuxToast.show(error, "warning");
+        await window.wincmuxConversations.open(dormant?.pane_id, { provider: saved.provider, accountProfiles });
+      }
+    } else {
+      await window.wincmuxConversations.open(dormant?.pane_id, { provider: saved?.provider, conversationId: saved?.id });
+    }
+    if (resumed) await rpc("notify.resume_link", { notification_id: notificationId, workspace_id: workspaceId, session_id: resumed });
   }
   await rpc("notify.mark_read", { notification_id: notificationId });
   await dismissNativeNotifications({ ids: [notificationId] });
@@ -1189,7 +1222,17 @@ async function runWorkspaceTransition(workspaceId, options = {}) {
 }
 async function switchWorkspace(workspaceId) {
   await runWorkspaceTransition(workspaceId, { reason: "switch", forceLayout: true, autoSession: true });
+  window.dispatchEvent(new Event("wincmux-profile-context"));
 }
+
+window.wincmuxWorkspaceSkills.bind(document.getElementById("workspaceSkillsBtn"), () => {
+  const workspace = selectedWorkspace();
+  if (!workspace) return null;
+  return {
+    key: workspace.id, title: workspace.name,
+    request: params => window.__TAURI__.core.invoke("workspace_skill_action", { path: workspace.path, params })
+  };
+});
 
 function isNotificationForPane(row, workspaceId, paneId, sessionId) {
   const target = normalizeNotificationTarget(row);
@@ -1306,9 +1349,8 @@ async function onCreateWorkspace() {
       backend: "codex",
     });
     rememberWorkspacePath(pathValue);
-    state.selectedWorkspaceId = created?.workspace?.id ?? null;
-    if (state.selectedWorkspaceId) {
-      const workspaceId = state.selectedWorkspaceId;
+    const workspaceId = created?.workspace?.id;
+    if (workspaceId) {
       const providers = ['claude', 'codex'];
       const missing = await Promise.all(providers.map(async provider => {
         try { return !(await rpc('workspace.hooks.status', { workspace_id: workspaceId, provider })).registered; }
@@ -1321,8 +1363,8 @@ async function onCreateWorkspace() {
       }
     }
     await loadWorkspaces();
-    if (state.selectedWorkspaceId) {
-      await switchWorkspace(state.selectedWorkspaceId);
+    if (workspaceId) {
+      await switchWorkspace(workspaceId);
     }
     wsNameInput.value = "";
     lastAutoWorkspaceName = "";
@@ -1557,27 +1599,45 @@ async function splitPaneInternal(paneId, direction, options = {}) {
   }
   return { first, second };
 }
-async function createTerminalInGroup(groupId) {
+async function prepareTerminalInGroup(groupId, preferredPaneId = state.selectedPaneId, restoreSessionId = null) {
   const ws = selectedWorkspace();
-  if (!ws || !paneGroupById(groupId)) throw new Error("Select a pane group first.");
+  if (!ws || (groupId && !paneGroupById(groupId))) throw new Error("Select a pane group first.");
+  if (!leafPanes().length) await loadPanes(ws.id);
+  if (state.selectedWorkspaceId !== ws.id) return null;
   const panes = leafPanes();
-  const reusable = panes.find(({ pane_id }) => !localTerminalSession(pane_id)
-    && state.paneViews.get(pane_id)?.overlayEl?.dataset.mode !== "starting"
-    && (panes.length === 1 || groupForPane(pane_id)?.id === groupId));
-  const source = panes.find((pane) => groupForPane(pane.pane_id)?.id === groupId)?.pane_id
-    ?? (panes.some((pane) => pane.pane_id === state.selectedPaneId) ? state.selectedPaneId : null)
+  const groupPanes = groupId ? panes.filter(({ pane_id }) => groupForPane(pane_id)?.id === groupId) : panes;
+  const available = ({ pane_id }) => {
+    const view = state.paneViews.get(pane_id);
+    const dormant = dormantPaneSession(pane_id);
+    return !state.paneSessions[pane_id] && (!dormant || dormant.session_id === restoreSessionId)
+      && !view?.sessionId && view?.overlayEl?.dataset.mode !== "starting";
+  };
+  const preferred = groupPanes.find(({ pane_id }) => pane_id === preferredPaneId);
+  const reusable = (preferred && available(preferred) ? preferred : groupPanes.find(available))
+    ?? (panes.length === 1 && available(panes[0]) ? panes[0] : null);
+  const source = preferred?.pane_id ?? groupPanes[0]?.pane_id
+    ?? (panes.some(({ pane_id }) => pane_id === state.selectedPaneId) ? state.selectedPaneId : null)
     ?? panes[0]?.pane_id;
   if (!source) throw new Error("No terminal pane is available.");
   const paneId = reusable?.pane_id
     ?? (await splitPaneInternal(source, "horizontal", { autoStartIfMissing: false }))?.second;
+  if (state.selectedWorkspaceId !== ws.id) return null;
   if (!paneId) throw new Error("Could not create terminal pane.");
-  setPaneGroupHint(paneId, groupId);
-  setWorkspaceSelectedGroup(groupId);
-  state.selectedPaneId = paneId;
+  if (groupId) {
+    setPaneGroupHint(paneId, groupId);
+    setWorkspaceSelectedGroup(groupId);
+  }
   renderGroupBar();
   paneApi.renderPaneSurface(true);
   paneApi.refreshPaneBindings();
   await paneApi.selectPane(paneId, { persist: true, focusTerm: true });
+  return paneId;
+}
+async function createTerminalInGroup(groupId) {
+  const ws = selectedWorkspace();
+  if (!groupId) throw new Error("Select a pane group first.");
+  const paneId = await prepareTerminalInGroup(groupId);
+  if (!paneId || state.selectedWorkspaceId !== ws?.id) return null;
   await startSessionForPane(paneId, { workspaceId: ws.id, focusTerm: true });
   setStatus(`Terminal added to ${paneGroupById(groupId)?.name ?? "group"}`);
   return paneId;
@@ -2010,7 +2070,7 @@ async function onNotificationClick(event) {
     }
     return;
   }
-  if (!item || state.notificationActionBusy) {
+  if (!item || !target.closest(".notif-open") || state.notificationActionBusy) {
     return;
   }
   const notificationId = item.dataset.notificationId;
@@ -2029,6 +2089,7 @@ async function onNotificationClick(event) {
     await syncActiveContext();
   } catch (err) {
     setStatus(String(err?.message ?? err), true);
+    window.wincmuxToast.show(err, "warning");
   } finally {
     state.notificationActionBusy = false;
   }
@@ -2076,6 +2137,7 @@ window.refreshLocalActivity = window.wincmuxActivity.mount({
       if (!agent) return null;
       const row = localActivityRow(agent, null, workspace);
       return { state: row.state, provider: agent.work_provider || agent.agent_process_provider || agent.hook?.provider,
+        conversationId: row.conversationId, conversationProvider: row.conversationProvider,
         message: row.message, setupProvider: row.setupProvider, source: row.source, completedAt: row.completedAt, changedAt: row.changedAt,
         ended: agent.hook?.last_event === "SessionEnd" };
     }
@@ -2083,7 +2145,7 @@ window.refreshLocalActivity = window.wincmuxActivity.mount({
   historyLoad: params => rpc("activity.history",params),
   historyWorkspace: () => state.selectedWorkspaceId,
   hookStatus: row => rpc("workspace.hooks.status", {workspace_id: row.workspaceId, provider: row.setupProvider}).then(value => value.registered),
-  notices: [document.querySelector(".notif-actions"), $("notificationList")],
+  notices: [document.querySelector(".notif-actions"), $("noticeViews")],
   currentTarget: () => {
     const id = state.paneSessions[state.selectedPaneId];
     return id ? { id, workspaceId: state.selectedWorkspaceId } : null;
@@ -3564,6 +3626,39 @@ function bindEvents() {
   workspaceSimpleBtn?.addEventListener("click", () => setWorkspaceListMode("simple"));
   workspaceCompactBtn?.addEventListener("click", () => setWorkspaceListMode("compact"));
   workspaceDetailBtn?.addEventListener("click", () => setWorkspaceListMode("detail"));
+  const addMode=$("workspaceAddMode"), cloneForm=$("workspaceCloneForm");
+  const setAddMode=()=>{
+    $("workspaceFolderFields").hidden=addMode.value==="clone";
+    cloneForm.hidden=addMode.value!=="clone";
+  };
+  addMode.onchange=setAddMode;
+  $("clonePickParent").onclick=async()=>{
+    const folder=await window.wincmux.pickFolder();
+    if(folder) $("cloneParent").value=folder;
+  };
+  cloneForm.onsubmit=async event=>{
+    event.preventDefault();
+    if(addMode.disabled || workspaceCreatePending) return;
+    const controls=[addMode,...cloneForm.elements];
+    for(const item of controls) item.disabled=true;
+    $("cloneStatus").textContent="복제 중…";
+    try {
+      const repo=await window.__TAURI__.core.invoke("desktop_action",{action:"git-clone",params:{parent:$("cloneParent").value.trim(),url:$("cloneUrl").value.trim()}});
+      wsNameInput.value=repo.name;
+      wsPathInput.value=repo.path;
+      $("cloneUrl").value="";
+      $("cloneStatus").textContent="";
+      addMode.value="folder";
+      setAddMode();
+      await onCreateWorkspace();
+    } catch(cause) {
+      const message=String(cause?.message || cause);
+      $("cloneStatus").textContent=message;
+      setStatus(message,true);
+    } finally {
+      for(const item of controls) item.disabled=false;
+    }
+  };
   $("createWorkspaceBtn").addEventListener("click", () =>
     onCreateWorkspace().catch((err) => setStatus(String(err), true)),
   );

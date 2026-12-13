@@ -74,6 +74,7 @@ struct GitSchedule {
 #[derive(Default)]
 struct Runtime {
     clients: HashMap<String, Value>,
+    remote_rosters: HashMap<String, (Instant, Value)>,
     idle_since: Option<Instant>,
     prepare_until: Option<Instant>,
     stopping: bool,
@@ -82,6 +83,7 @@ struct Runtime {
 }
 
 pub struct Core {
+    account_catalog: Mutex<Option<crate::account_profiles::AccountCatalog>>,
     reminder_delivery_seen: Mutex<HashSet<String>>,
     runtime: Mutex<Runtime>,
     instance: String,
@@ -98,6 +100,7 @@ pub struct Core {
 impl Core {
     pub fn new(path: &Path) -> Result<Arc<Self>> {
         let core = Arc::new(Self {
+            account_catalog: Mutex::default(),
             reminder_delivery_seen: Mutex::default(),
             runtime: Mutex::default(),
             instance: id(),
@@ -220,6 +223,37 @@ impl Core {
     pub fn rpc(self: &Arc<Self>, method: &str, p: Value) -> Result<Value> {
         let ok = json!({"ok":true});
         match method {
+            "team.remote.publish" => {
+                let owner = p["owner"].as_str().ok_or("missing remote owner")?;
+                let spaces = p["workspaces"]
+                    .as_array()
+                    .ok_or("missing remote inventory")?;
+                let mut runtime = self.runtime.lock().unwrap();
+                runtime
+                    .remote_rosters
+                    .retain(|_, (updated, _)| updated.elapsed().as_secs() < 90);
+                if spaces.is_empty() {
+                    runtime.remote_rosters.remove(owner);
+                } else {
+                    runtime
+                        .remote_rosters
+                        .insert(owner.to_owned(), (Instant::now(), p["workspaces"].clone()));
+                }
+                Ok(ok)
+            }
+            "team.remote.list" => {
+                let mut runtime = self.runtime.lock().unwrap();
+                runtime
+                    .remote_rosters
+                    .retain(|_, (updated, _)| updated.elapsed().as_secs() < 90);
+                let spaces: Vec<_> = runtime
+                    .remote_rosters
+                    .values()
+                    .filter_map(|(_, value)| value.as_array())
+                    .flatten()
+                    .collect();
+                Ok(json!({"workspaces": spaces}))
+            }
             "runtime.info" => Ok(self.runtime_info()),
             "mcp.settings.get" => {
                 let (enabled, configured): (bool, String) = self.db.lock().unwrap().query_row(
@@ -687,6 +721,21 @@ impl Core {
                 self.deliver_followup(&row, now, true)?;
                 Ok(followups::by_id(&self.db.lock().unwrap(), id)?)
             }
+            "account.catalog.sync" => {
+                *self.account_catalog.lock().unwrap() = Some(serde_json::from_value(p)?);
+                Ok(json!({"ok": true}))
+            }
+            "account.catalog.list" => {
+                let workspace = text(&p, "workspace_id")?;
+                let provider = text(&p, "provider")?;
+                if !matches!(provider, "claude" | "codex") {
+                    return Err("Unknown profile provider".into());
+                }
+                Ok(self.account_catalog.lock().unwrap().as_ref().map_or_else(
+                    || json!({"profiles_loaded": false, "default_id": null, "profiles": []}),
+                    |catalog| catalog.list(workspace, provider),
+                ))
+            }
             "account.status" => {
                 let tool = text(&p, "tool")?;
                 if !matches!(tool, "claude" | "codex") {
@@ -867,7 +916,7 @@ impl Core {
                 Ok(ok)
             }
             "notify.push" => self.notify(p),
-            "notify.mark_read" | "notify.clear" => {
+            "notify.read_batch" | "notify.mark_read" | "notify.clear" => {
                 let result = store::dispatch(&self.db.lock().unwrap(), method, &p)?;
                 self.emit("notify.read_changed", p);
                 Ok(result)
@@ -1286,6 +1335,10 @@ impl Core {
     }
 
     fn close_session(&self, sid: &str) -> Result<()> {
+        self.close_session_with_binding(sid, false)
+    }
+
+    fn close_session_with_binding(&self, sid: &str, keep_binding: bool) -> Result<()> {
         let session = {
             let mut sessions = self.sessions.lock().unwrap();
             sessions.recent.retain(|(key, _, _)| key != sid);
@@ -1304,10 +1357,12 @@ impl Core {
                 ),
                 [sid],
             )?;
-            tx.execute(
-                "DELETE FROM pane_session_bindings WHERE session_id=?",
-                [sid],
-            )?;
+            if !keep_binding {
+                tx.execute(
+                    "DELETE FROM pane_session_bindings WHERE session_id=?",
+                    [sid],
+                )?;
+            }
             tx.commit()?;
         }
         followups::fail_session(
@@ -1839,8 +1894,23 @@ impl Core {
     }
 
     fn announce(&self, sid: &str, workspace: &str, notice: Notice) -> Result<Value> {
+        let target = self
+            .sessions
+            .lock()
+            .unwrap()
+            .running
+            .get(sid)
+            .and_then(|live| {
+                let detector = live.detector.snapshot();
+                let provider = &detector["work_provider"];
+                store::resume_context(
+                    provider,
+                    &detector["conversation_id"],
+                    &live.account_profiles[provider.as_str().unwrap_or_default()],
+                )
+            });
         self.notify(json!({"workspace_id":workspace,"session_id":sid,"title":notice.title,"body":notice.body,
-            "task_report":notice.task_report,"kind":notice.kind,"source_kind":notice.source,"source":format!("core-{}",notice.source),
+            "task_report":notice.task_report,"resume_context":target,"kind":notice.kind,"source_kind":notice.source,"source":format!("core-{}",notice.source),
             "level":if notice.kind == "task_done" {"success"} else if notice.kind == "agent_error" {"error"} else {"info"},
             "dedup_key":format!("{sid}|{}|{}",notice.kind,notice.key)}))
     }
@@ -1863,7 +1933,7 @@ impl Core {
             .cloned()
             .collect();
         for sid in ids {
-            let _ = self.close_session(&sid);
+            let _ = self.close_session_with_binding(&sid, true);
         }
     }
 }

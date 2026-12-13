@@ -4,7 +4,8 @@ async function pipeClient(pipe){const socket=net.createConnection(pipe).setEncod
 function usage(pid){return JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`$p=Get-Process -Id ${pid}; [pscustomobject]@{privateMiB=[math]::Round($p.PrivateMemorySize64/1MB,2);handles=$p.HandleCount;cpu=$p.CPU}|ConvertTo-Json -Compress`],{encoding:'utf8',windowsHide:true}));}
 function webviewIds(pid){return JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`$rows=@(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'");$ids=@(${pid});do{$next=@($rows|Where-Object{$_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids}|ForEach-Object ProcessId);$ids+=$next}while($next.Count -gt 0);ConvertTo-Json -Compress -InputObject @($ids|Where-Object{$_ -ne ${pid}})`],{encoding:'utf8',windowsHide:true}));}
 async function run(){
- const root=path.resolve(__dirname,'../../..');const exe=path.join(root,'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe');const temp=fs.mkdtempSync(path.join(os.tmpdir(),'wincmux-lifecycle-'));const pipe='\\\\.\\pipe\\wincmux-lifecycle-'+randomUUID();
+ const root=path.resolve(__dirname,'../../..');const exe=process.env.WINCMUX_VIEWER_TEST_EXE || path.join(root,'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe');const temp=fs.mkdtempSync(path.join(os.tmpdir(),'wincmux-lifecycle-'));const pipe='\\\\.\\pipe\\wincmux-lifecycle-'+randomUUID();
+ const artifacts=process.env.WINCMUX_VIEWER_SCREENSHOT_DIR || path.join(root,'artifacts/background-core');
  let child,cdp,client,info;
  const launch=async(activation=null)=>{const port=await portNumber();child=spawn(exe,['--benchmark-hidden',...(activation?['--open-notification',`wincmux://notification/${activation}`]:[])],{windowsHide:true,stdio:'ignore',env:{...process.env,WINCMUX_TAURI_DATA_DIR:path.join(temp,'data'),WINCMUX_TAURI_PIPE:pipe,WEBVIEW2_USER_DATA_FOLDER:path.join(temp,'webview'),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1 --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows`}});cdp=await connect(port,child);await until(()=>cdp.eval("typeof state!=='undefined' && state.bootstrapReady === true && state.selectedWorkspaceId && state.paneViews.size>0"),'renderer');await sleep(700);};
  const closeUI=async(force=false)=>{const webviews=webviewIds(child.pid);if(force)child.kill();else await cdp.eval('window.__TAURI__.window.getCurrentWindow().close()').catch(()=>{});cdp.close();cdp=null;await until(()=>(child.exitCode!==null||child.signalCode!==null),'UI exits');await until(async()=>(await client.rpc('runtime.info')).client_count===0,'UI detached');await until(()=>webviews.every(pid=>{try{process.kill(pid,0);return false;}catch{return true;}}),'WebView2 processes exited');await sleep(500);};
@@ -40,8 +41,8 @@ async function run(){
   await launch();assert.equal((await client.rpc('runtime.info')).instance_id,info.instance_id);
   await until(()=>cdp.eval(`state.paneViews.size===5 && state.paneViews.get(${JSON.stringify(first)})?.term.buffer.active.type==='alternate'`),'restored screen');
   const image = await cdp.request("Page.captureScreenshot", {format:"png",fromSurface:true});
-  fs.mkdirSync(path.join(root,'artifacts/background-core'),{recursive:true});
-  fs.writeFileSync(path.join(root,'artifacts/background-core/restored-screen.png'),Buffer.from(image.data,'base64'));
+  fs.mkdirSync(artifacts,{recursive:true});
+  fs.writeFileSync(path.join(artifacts,'restored-screen.png'),Buffer.from(image.data,'base64'));
   assert.equal((await client.rpc('hidden.list',{workspace_id:ws})).items[0].session_id,hidden[0].session_id);
   assert.equal((await client.rpc('agent.list')).items.find(s=>s.session_id===sid).state,'done');
   const current=(await client.rpc('session.list',{workspace_id:ws})).sessions;for(const s of sessions)assert.equal(current.find(r=>r.id===s.id).pid,s.pid);
@@ -66,7 +67,7 @@ async function run(){
   assert.equal((await client.rpc('runtime.info')).terminal_count,0);
   await until(async()=>(await client.rpc('notify.get',{notification_id:endedNotice.id})).notification.read_at,'activation of an ended result after fresh core');
   const report={sameCore:true,sameProcesses:true,activationAfterCoreExit:true,noAutomaticRerun:true,normalClose:true,uiCrash:true,webviewReleased:true,hiddenRestored:true,notificationRestoresHidden:true,unreadPreserved:true,wrappedOutput:true,alternateAndNormalScreens:true,bracketedPaste:true,openMemory,background,reconnectedMemory};
-  fs.mkdirSync(path.join(root,'artifacts/background-core'),{recursive:true});fs.writeFileSync(path.join(root,'artifacts/background-core/lifecycle'+(process.env.WINCMUX_RUN_INDEX?'-'+process.env.WINCMUX_RUN_INDEX:'')+'.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
+  fs.writeFileSync(path.join(artifacts,'lifecycle'+(process.env.WINCMUX_RUN_INDEX?'-'+process.env.WINCMUX_RUN_INDEX:'')+'.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
  }catch(error){if(cdp)console.error(await cdp.eval("JSON.stringify({expected:globalThis.expectedWorkspace,transition:workspaceTransition,views:[...state.paneViews.keys()],ws:state.selectedWorkspaceId,pane:state.selectedPaneId,panes:state.panes,status:document.getElementById('statusBar').textContent})").catch(()=>"diagnostics unavailable"));throw error;}finally{if(client){await client.rpc('runtime.shutdown_all',{confirmed:true}).catch(()=>{});client.close();}if(cdp)cdp.close();if(child&&child.exitCode===null)child.kill();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

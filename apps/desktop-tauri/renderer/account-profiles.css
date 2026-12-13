@@ -21,8 +21,16 @@
 .account-row strong { flex:1 1 92px; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .account-trigger { padding:2px 6px; max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .account-launch-pair { display:flex; align-items:stretch; min-width:0; }
-.account-launch-pair > :first-child { flex:1; min-width:0; }
-.account-launch-pair > .account-trigger { flex:0 0 32px; }
+.account-launch-pair > button:first-child { flex:1; min-width:0; border-radius:6px 0 0 6px; }
+.account-launch-pair > button.account-trigger {
+  flex:0 0 32px;
+  border-radius:0 6px 6px 0;
+  border-left:0;
+  border-color:var(--border,#354254);
+  background:var(--surface-control,#202631);
+}
+.account-launch-pair > button.account-trigger:hover { background:var(--surface-selected,#29374b); }
+.account-launch-pair > button:focus-visible { position:relative; z-index:1; }
 @media(max-width:900px){ .panel-center > .toolbar {flex-wrap:wrap;overflow:visible;} }
 @media(max-width:600px){
   .top:has(#workspaceContext:not([hidden])) {flex-wrap:wrap; gap:4px; padding:5px 8px;}
@@ -47,7 +55,7 @@
 .account-usage-heading strong {margin-inline-end:auto;}
 .account-usage-row {overflow-wrap:anywhere;}
 .account-usage-row > small {grid-column:1/-1;}
-.account-dialog:has(.quota-provider) {width:min(690px,calc(100vw - 24px));background:#151b24;padding:clamp(12px,3vw,22px);border-radius:12px;}
+.account-dialog:has(.quota-provider) {width:min(1080px,calc(100vw - 24px));background:#151b24;padding:clamp(12px,2vw,20px);border-radius:12px;}
 .account-dialog:has(.quota-provider) header strong {font-size:1.15rem;}
 .account-dialog:has(.quota-provider) nav {flex-wrap:wrap;margin:5px 0 7px;}
 .account-dialog .quota-refresh {margin-inline-start:auto;}
@@ -66,3 +74,47 @@
 .quota-window progress::-webkit-progress-value {background:var(--meter);border-radius:4px;}
 @media(max-width:540px){.account-dialog .quota-window {grid-template-columns:3em 3em 1fr;}.quota-window small {grid-column:1/-1;}.quota-provider .account-usage-row {grid-template-columns:minmax(0,1fr);}.account-dialog .quota-refresh {margin-inline-start:0;}}
 .account-dialog .quota-refresh {justify-self:end;}
+.account-dialog .profile-add {justify-self:end;}
+.account-dialog .quota-provider {padding-inline:16px;--meter:#8dbaf0;}
+.account-dialog .quota-provider.claude {--meter:#e4a483;}
+.quota-provider .account-usage-row {display:grid;padding:14px 0;gap:8px 12px;border-bottom:0;}
+.quota-provider .account-usage-row:first-child {border-top:0;}
+.profile-identity {min-width:0;border-inline-start:3px solid var(--meter);padding-inline-start:10px;}
+.profile-identity strong {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:.78rem;color:#b9c5d3;}
+.account-dialog .profile-email {margin:3px 0 0;color:#f0f4fa;font-size:.94rem;font-weight:600;overflow-wrap:anywhere;}
+.profile-options {position:relative;font-size:.8rem;}
+.profile-options summary {cursor:pointer;padding:6px 8px;min-height:32px;box-sizing:border-box;color:#beccdd;}
+.profile-menu-actions {position:absolute;inset-inline-end:0;top:100%;z-index:3;min-width:100px;display:grid;gap:3px;padding:4px;background:#19212c;border:1px solid #425166;border-radius:6px;box-shadow:0 4px 12px #0006;}
+.profile-options:not([open]) > .profile-menu-actions {display:none;}
+.account-usage-row:last-child .profile-menu-actions {top:auto;bottom:100%;}
+.account-usage-row .profile-actions {align-items:center;}
+.account-usage-row[data-quota-state=ok] > div:last-child {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:6px 16px;}
+.account-usage-row[data-quota-state=ok] > div:last-child > small {grid-column:1/-1;color:#a5b3c4;}
+.account-dialog .quota-window {grid-template-columns:1fr auto;gap:3px 8px;margin:0;}
+.quota-window progress,.quota-window small {grid-column:1/-1;}
+.quota-window small {color:#a5b3c4;}
+.account-dialog .account-usage-row[data-quota-state=expired] > div:last-child {color:#f1bf91;}
+.account-usage-row button[data-renew=true] {border-color:#a37c5f;color:#ffd2ac;}
+@media(min-width:740px) {
+  .account-dialog > section:has(> .quota-provider) {grid-template-columns:1fr auto;}
+  .account-dialog > section:has(> .quota-provider) > :not(nav,.quota-refresh,.profile-add) {grid-column:1/-1;}
+  .account-dialog > section > :is(.quota-refresh,.profile-add) {align-self:center;}
+  .quota-provider .account-usage-row {grid-template-columns:minmax(145px,26%) minmax(160px,1fr) minmax(150px,27%);gap:12px;padding:8px 0;}
+  .account-usage-row .profile-identity {grid-column:1;grid-row:1;}
+  .account-usage-row .profile-actions {grid-column:3;grid-row:1;justify-content:end;}
+  .account-usage-row > .profile-usage:last-child {min-width:0;grid-column:2;grid-row:1;}
+  .account-usage-row[data-quota-state=ok] > .profile-usage:last-child {grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px;}
+  .account-usage-row[data-quota-state=ok] .profile-usage > .quota-checked {font-size:.68rem;}
+  .profile-usage .quota-window small {font-size:.7rem;}
+  .account-dialog .profile-email {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+}
+.account-renewal-badge {
+  padding-inline: 5px;
+  margin-inline-start: 4px;
+  border: 1px solid var(--warning);
+  border-radius: 1em;
+  color: var(--warning);
+  font-size: 11px;
+  line-height: 16px;
+}
+.account-renewal-badge[hidden] { display: none; }

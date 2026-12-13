@@ -28,7 +28,11 @@
   close.type = "button";
   close.textContent = "닫기";
   close.addEventListener("click", () => dialog.close());
-  footer.append(close);
+  const workspace = document.createElement("button");
+  workspace.type = "button";
+  workspace.textContent = "Workspace skills";
+  workspace.addEventListener("click", () => document.getElementById("workspaceSkillsBtn")?.click());
+  footer.append(workspace, close);
   dialog.append(header, label, commands.panel, footer);
   document.body.append(dialog);
   opener.addEventListener("click", () => {

@@ -13,6 +13,29 @@ const MEDIA_PREVIEW: usize = 8 * 1024 * 1024;
 const MAX_CONFIGURED_PREVIEW: usize = 64 * 1024 * 1024;
 const PAGE: usize = 150;
 
+fn locate_path_script(relative: &str) -> String {
+    let path = if relative.is_empty() {
+        ".".to_owned()
+    } else {
+        quote(&format!("./{relative}"))
+    };
+    format!(
+        "base=$(pwd -P) || exit 1
+         path={path}
+         resolved=$(readlink -f -- \"$path\" 2>/dev/null) || {{ printf unavailable; exit 0; }}
+         case \"$resolved\" in
+             \"$base\"|\"${{base%/}}\"/*) ;;
+             *) printf outside; exit 0 ;;
+         esac
+         if [ -L \"$path\" ] || {{ [ \"$path\" != . ] && [ \"$resolved\" != \"${{base%/}}${{path#.}}\" ]; }}; then printf unsupported
+         elif [ -d \"$resolved\" ] && [ -x \"$resolved\" ]; then printf directory
+         elif [ -f \"$resolved\" ] && [ -r \"$resolved\" ]; then printf file
+         elif [ -e \"$resolved\" ] && ! [ -d \"$resolved\" ] && ! [ -f \"$resolved\" ]; then printf unsupported
+         else printf unavailable
+         fi"
+    )
+}
+
 async fn file_exec(
     state: &SshWindow,
     host: &WorkspaceHost,
@@ -47,6 +70,18 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
         || item.starts_with('/')
     {
         return Err("원격 폴더 안의 경로를 선택하세요.".into());
+    }
+    if action == "locate-path" {
+        let bytes = file_exec(state, &host, root, container, &locate_path_script(item), 32).await?;
+        let kind = match bytes.as_slice() {
+            b"file" => "file",
+            b"directory" => "directory",
+            b"outside" => "outside",
+            b"unavailable" => "unavailable",
+            b"unsupported" => "unsupported",
+            _ => return Err("경로 유형을 확인할 수 없습니다.".into()),
+        };
+        return Ok(json!({ "kind": kind }));
     }
     let page = params["page"].as_u64().unwrap_or(0).min(500) as usize;
     let first = page * PAGE + 1;

@@ -1,6 +1,8 @@
 import json
 import os
 import sys
+import time
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -51,6 +53,12 @@ if __name__ == "__main__":
             result["state"] = "ok"
     except HTTPError as exc:
         result["state"] = {401: "expired", 403: "forbidden", 429: "limited"}.get(exc.code, "unavailable")
+        delay = exc.headers.get("Retry-After")
+        if exc.code == 429 and delay:
+            try:
+                result["retry_after"] = int(delay) if delay.isdigit() else parsedate_to_datetime(delay).timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError):
+                pass
     except (ValueError, OSError, TypeError, AttributeError):
         pass
     print(json.dumps(result))

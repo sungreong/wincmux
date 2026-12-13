@@ -452,7 +452,7 @@ function groupForSession(sessionId) {
 }
 
 function groupForPane(paneId) {
-  const sessionId = paneId ? state.paneSessions[paneId] : null;
+  const sessionId = paneId ? localTerminalSession(paneId) : null;
   const hintedGroupId = paneId ? state.paneGroupHints[paneId] : null;
   return groupForSession(sessionId) ?? paneGroupById(hintedGroupId) ?? defaultPaneGroup();
 }
@@ -1955,7 +1955,19 @@ function renderWorkspaces() {
   }
 }
 
+const localNoticeActionLabel = row => notificationActionLabel(row, state.runningSessionIds.has(row.session_id)
+  || state.runningSessionIds.has(row.resumed_session_id)
+  || (row.workspace_id !== state.selectedWorkspaceId && row.session_running === 1));
+const refreshNoticeTimeline = notificationTimeline(notificationList,rpc,()=>state.notifications,
+  ids=>dismissNativeNotifications({ids}),row=>openNotificationById(row.id),localNoticeActionLabel);
+const localNotificationGroup = notificationGroupList();
 function renderNotifications() {
+  void refreshNoticeTimeline();
+  const expanded = new Set([...notificationList.querySelectorAll("details[open]")].map(node => node.parentElement.dataset.notificationId));
+  const readButton = document.getElementById("markLatestReadBtn");
+  const workspace = selectedWorkspace();
+  readButton.textContent = workspace ? workspace.name + " · " + window.wincmuxI18n.t("Read all") : window.wincmuxI18n.t("Read workspace");
+  readButton.disabled = !workspace || !state.notifications.some(row => row.workspace_id === workspace.id);
   notificationList.innerHTML = "";
   if (state.notifications.length === 0) {
     const empty = document.createElement("li");
@@ -1970,14 +1982,8 @@ function renderNotifications() {
   const grouped = groupedNotificationsByWorkspace();
 
   for (const [workspaceId, entries] of grouped) {
-    const header = document.createElement("li");
-    header.className = "notif-group";
-    header.dataset.workspaceId = workspaceId;
-
-    const label = document.createElement("div");
-    label.className = "notif-group-title";
-    label.textContent = `${entries[0]?.row.workspace_name || workspaceNameById(workspaceId)} (${entries.length})`;
-
+    const {section,header,list} = localNotificationGroup(workspaceId,
+      entries[0].row.workspace_name || workspaceNameById(workspaceId),entries.map(entry=>entry.row),true);
     const markBtn = document.createElement("button");
     markBtn.className = "notif-group-mark";
     markBtn.type = "button";
@@ -1985,8 +1991,8 @@ function renderNotifications() {
     markBtn.textContent = "Read all";
     markBtn.title = "Mark this workspace notifications as read";
 
-    header.append(label, markBtn);
-    notificationList.appendChild(header);
+    header.append(markBtn);
+    notificationList.appendChild(section);
 
     for (const { row: n, target } of entries) {
       const li = document.createElement("li");
@@ -1997,7 +2003,8 @@ function renderNotifications() {
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className = "notif-open";
-      openBtn.title = target.sessionId ? `Open terminal · ${target.sessionId}` : "Open workspace";
+      const label = localNoticeActionLabel(n);
+      openBtn.title = window.wincmuxI18n.t(label);
 
       const titleEl = document.createElement("span");
       titleEl.className = "notif-title";
@@ -2015,9 +2022,15 @@ function renderNotifications() {
         : n.body;
       bodyEl.hidden = !bodyEl.textContent;
 
-      openBtn.append(titleEl, metaEl, bodyEl);
-      li.appendChild(openBtn);
-      notificationList.appendChild(li);
+      const details = document.createElement("details");
+      details.open = expanded.has(n.id);
+      const summary = document.createElement("summary");
+      summary.append(titleEl, metaEl);
+      details.append(summary, bodyEl);
+      openBtn.textContent = window.wincmuxI18n.t(label);
+      details.append(openBtn);
+      li.append(details);
+      list.appendChild(li);
     }
   }
 

@@ -26,7 +26,8 @@ async function run() {
   const port=await portNumber();
   const audit=process.argv.includes('--audit-local');
   const auditProject=process.argv[process.argv.indexOf('--audit-local')+1];
-  const child=spawn(path.join(root,'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'),['--benchmark-hidden'],{windowsHide:true,stdio:['ignore','ignore','pipe'],env:{
+  const executable=process.env.WINCMUX_VIEWER_TEST_EXE || path.join(root,'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe');
+  const child=spawn(executable,['--benchmark-hidden'],{windowsHide:true,stdio:['ignore','ignore','pipe'],env:{
     ...process.env,...(audit?{}:{CLAUDE_CONFIG_DIR:claudeRoot,CODEX_HOME:codexRoot,PATH:bin+path.delimiter+process.env.PATH}),
     WINCMUX_TAURI_DATA_DIR:path.join(temp,'data'),WINCMUX_TAURI_PIPE:'\\\\.\\pipe\\wincmux-conversation-ui-'+randomUUID(),WEBVIEW2_USER_DATA_FOLDER:path.join(temp,'webview'),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1 --disable-renderer-backgrounding --disable-background-timer-throttling`
@@ -80,24 +81,42 @@ async function run() {
     assert.equal(await firstRow(),sortable.toSorted((a,b)=>a.size_bytes-b.size_bytes || b.updated_at-a.updated_at)[0].id,'smallest transcript first');
     await chooseSort('newest');
     assert.equal(await firstRow(),sortable.toSorted((a,b)=>b.updated_at-a.updated_at)[0].id,'newest conversation first');
-    const artifacts=path.join(root,'artifacts','conversations');fs.mkdirSync(artifacts,{recursive:true});
+    const artifacts=process.env.WINCMUX_VIEWER_SCREENSHOT_DIR || path.join(root,'artifacts','conversations');fs.mkdirSync(artifacts,{recursive:true});
     const shot=await cdp.request('Page.captureScreenshot',{format:'png',fromSurface:true});fs.writeFileSync(path.join(artifacts,'history.png'),Buffer.from(shot.data,'base64'));
     const pane=await cdp.eval('state.selectedPaneId');
+    const leafCount=await cdp.eval('leafPanes().length');
+    const originalGroup=await cdp.eval('state.selectedGroupId');
     await cdp.eval(`(()=>{const b=document.querySelector('.conversation-row[data-id="${ids.claude}"] .conversation-resume');b.click();b.click();})()`);
+    async function continueWithoutHooks() {
+      await until(()=>cdp.eval("document.querySelector('#workspaceHookDialog').open"),"fixture hook choice");
+      await cdp.eval("document.querySelector('#workspaceHookWithout').click()");
+    }
+    await continueWithoutHooks();
     await until(()=>cdp.eval('document.getElementById("conversationDialog").open===false'),'resume command launch');
+    assert.equal(await cdp.eval('state.selectedPaneId'),pane,'reuse the existing empty terminal');
+    assert.equal(await cdp.eval('leafPanes().length'),leafCount);
+    assert.equal(await cdp.eval('state.selectedGroupId'),originalGroup,'leave the current group filter selected');
     const running=async()=> (await cdp.eval(`rpc('session.list',{workspace_id:${JSON.stringify(ws)}})`)).sessions.filter(s=>s.status==='running');
     await until(async()=> (await running()).length===1,'one resume on double click');
     const sid=(await running())[0].id;
     await until(async()=> (await cdp.eval(`rpc('session.tail',{session_id:${JSON.stringify(sid)}})`)).output.includes('FAKE_CLAUDE:--resume '+ids.claude),'exact Claude resume UUID');
     await until(async()=> (await cdp.eval(`rpc('session.tail',{session_id:${JSON.stringify(sid)}})`)).output.includes('WORKDIR:'+project),'saved working directory output');
+    await cdp.eval('document.querySelector(".group-add").click()');
+    await cdp.eval(`(()=>{const form=document.querySelector('.group-create-inline');form.querySelector('input').value='Resume fixture';form.requestSubmit()})()`);
+    await until(()=>cdp.eval('paneGroupById(state.selectedGroupId)?.name === "Resume fixture" && !!document.querySelector(".pane-empty-create") && !document.querySelector(".pane-leaf")'),'group with no terminal');
+    const group=await cdp.eval('state.selectedGroupId');
     await cdp.eval('document.getElementById("conversationBtn").click()');
     await until(()=>cdp.eval(`Boolean(document.querySelector('.conversation-row[data-id="${ids.codex}"] button'))`),'reopen history');
     await cdp.eval(`document.querySelector('.conversation-row[data-id="${ids.codex}"] .conversation-resume').click()`);
+    await continueWithoutHooks();
     await until(async()=> (await running()).length===2,'Codex resume in new pane');
+    await until(()=>cdp.eval(`state.selectedGroupId === ${JSON.stringify(group)} && groupForPane(state.selectedPaneId)?.id === state.selectedGroupId && document.querySelectorAll(".pane-leaf").length===1`),'new terminal opens in the selected group');
     const second=(await running()).find(s=>s.id!==sid);
     await until(async()=> (await cdp.eval(`rpc('session.tail',{session_id:${JSON.stringify(second.id)}})`)).output.includes('FAKE_CODEX:resume '+ids.codex),'exact Codex resume UUID');
     assert.ok((await running()).some(s=>s.id===sid),'original session preserved');
     assert.notEqual(await cdp.eval('state.selectedPaneId'),pane);
+    const resumedShot=await cdp.request('Page.captureScreenshot',{format:'png',fromSurface:true});
+    fs.writeFileSync(path.join(artifacts,'resumed-in-empty-group.png'),Buffer.from(resumedShot.data,'base64'));
     await cdp.eval('document.getElementById("conversationBtn").click()');
     await until(()=>cdp.eval('document.querySelectorAll(".conversation-row").length===3'),'history controls');
     await cdp.eval(`document.querySelector('.conversation-row[data-id="${ids.codex}"] [data-action="favorite"]').click()`);

@@ -81,6 +81,11 @@ mod windows_pipe {
         }
     }
 
+    pub fn open_user_pipe(pipe: &str, first: bool) -> io::Result<NamedPipeServer> {
+        let acl = HSTRING::from(format!("D:P(A;;GA;;;{})(A;;GA;;;SY)", current_user_sid()?));
+        open(pipe, &acl, first)
+    }
+
     pub fn serve(core: Arc<Core>, pipe: String) -> io::Result<()> {
         let acl = HSTRING::from(format!("D:P(A;;GA;;;{})(A;;GA;;;SY)", current_user_sid()?));
         let server = open(&pipe, &acl, true)?;
@@ -200,4 +205,4 @@ mod windows_pipe {
 }
 
 #[cfg(windows)]
-pub use windows_pipe::{current_user_sid, serve};
+pub use windows_pipe::{current_user_sid, open_user_pipe, serve};

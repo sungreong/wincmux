@@ -1,11 +1,15 @@
 "use strict";
-window.wincmuxRemoteAlerts = ({ request, localDocker, focusTarget, reportError }) => {
+window.wincmuxRemoteAlerts = ({ request, localDocker, focusTarget, reportError, isLive }) => {
   const el = id => document.getElementById(id);
   const { core, event } = window.__TAURI__;
   const prefix = `remote:${localDocker ? "docker" : "ssh"}:`;
   const dialog = el("workspaceAlertDialog");
   const toggle = el("workspaceAlerts");
   const listeners = new Set();
+  const opening = new Set();
+  const actionLabel = row => notificationActionLabel(row, isLive(row));
+  const refreshTimeline = notificationTimeline(el("workspaceAlertList"),request,()=>items,dismiss,openNotice,actionLabel);
+  const remoteGroup = notificationGroupList();
   let items = [];
   let generation = 0;
   let timer;
@@ -15,19 +19,25 @@ window.wincmuxRemoteAlerts = ({ request, localDocker, focusTarget, reportError }
   }
 
   async function openNotice(row) {
+    if (opening.has(row.id)) return;
+    opening.add(row.id);
     dialog.close();
     try {
-      await focusTarget(row);
+      const { notification } = await request("alert-get", { notification_id: row.id });
+      await focusTarget(notification);
       await request("alert-read", { notification_id: row.id });
       dismiss([row.id]);
     } catch (error) {
       reportError(error);
+      window.wincmuxToast.show(error, "warning");
     } finally {
+      opening.delete(row.id);
       schedule();
     }
   }
 
   function render() {
+    void refreshTimeline();
     const list = el("workspaceAlertList");
     list.replaceChildren();
     el("clearWorkspaceAlerts").disabled = !items.length;
@@ -36,23 +46,38 @@ window.wincmuxRemoteAlerts = ({ request, localDocker, focusTarget, reportError }
       empty.textContent = "읽지 않은 알림이 없습니다.";
       list.append(empty);
     }
+    const groups = new Map();
     for (const item of items) {
+      const id = item.workspace_id;
+      if (!groups.has(id)) groups.set(id,[]);
+      groups.get(id).push(item);
+    }
+    for (const [id,rows] of groups) {
+      const group = remoteGroup(id,rows[0].workspace_name || id,rows,false);
+      list.append(group.section);
+      for (const item of rows) group.list.append(notice(item));
+    }
+  }
+
+  function notice(item) {
       const card = document.createElement("button");
       card.type = "button";
       card.className = "workspace-alert-row";
       const title = document.createElement("strong");
-      title.textContent = { task_done:"작업 완료", assistant_prompt:"입력 필요" }[item.kind] ?? item.title;
+      title.textContent = { task_done:"작업 완료", assistant_prompt:"입력 필요", agent_error:"작업 오류" }[item.kind] ?? item.title;
       const meta = document.createElement("small");
-      meta.textContent = [item.workspace_name, new Date(item.created_at).toLocaleString()].filter(Boolean).join(" · ");
+      meta.textContent = new Date(item.created_at).toLocaleString();
       card.append(title, meta);
       if (item.body && item.source_kind !== "osc7501") {
         const body = document.createElement("span");
         body.textContent = item.body;
         card.append(body);
       }
+      const action = document.createElement("span");
+      action.textContent = window.wincmuxI18n.t(actionLabel(item));
+      card.append(action);
       card.addEventListener("click", () => void openNotice(item));
-      list.append(card);
-    }
+      return card;
   }
 
   async function refresh() {

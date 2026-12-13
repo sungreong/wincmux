@@ -1,5 +1,26 @@
 "use strict";
 window.wincmuxTranslations = Object.freeze({
+  "Choose a matching file": "일치하는 파일 선택",
+  "Searching for matching paths…": "일치하는 경로를 찾는 중…",
+  "The base folder for this terminal path is unknown.": "터미널 경로의 기준 폴더를 알 수 없습니다.",
+  "Only part of the workspace could be searched.": "작업공간 일부만 검색했습니다.",
+  "No matching files were found.": "일치하는 파일이 없습니다.",
+  "Ctrl+click to show in file tree": "Ctrl+클릭으로 파일 트리에서 찾기",
+  "The terminal path is outside this workspace.": "터미널 경로가 이 작업공간 밖에 있습니다.",
+  "The terminal path does not exist or cannot be accessed.": "터미널 경로가 없거나 접근할 수 없습니다.",
+  "The file tree does not support this type of path.": "파일 트리에서 지원하지 않는 경로 유형입니다.",
+  "The terminal path could not be checked.": "터미널 경로를 확인할 수 없습니다.",
+  "The terminal path is hidden by the current file filters.": "현재 파일 필터에서 숨긴 경로입니다.",
+  "The terminal path could not be shown in the file tree.": "파일 트리에서 터미널 경로를 표시하지 못했습니다.",
+  "Filter and sort": "필터·정렬",
+  "Matches": "조건 일치",
+  "Reset filters": "필터 초기화",
+  "Contents": "내용",
+  "Exclude": "제외",
+  "Expand preview": "미리보기 넓게",
+  "Show file list": "파일 목록 보기",
+  "Add to queue": "대기열에 추가",
+  "Schedule send": "예약 전송",
   "Team view": "팀 보기",
   "Workspace window was closed.": "선택한 워크스페이스 창이 닫혔습니다.",
   "Session ended": "세션 종료",
@@ -24,16 +45,32 @@ window.wincmuxTranslations = Object.freeze({
   "Loading task history…": "완료 이력 불러오는 중…",
   "No completed tasks yet.": "아직 완료된 작업이 없습니다.",
   "Load older tasks": "이전 작업 더 보기",
+  "Tool": "도구",
   "Agent": "에이전트",
+  "Sort ascending": "오름차순 정렬",
+  "Sort descending": "내림차순 정렬",
   "Sort order": "정렬 기준",
   "Filters and sort": "필터·정렬",
   "Task status": "작업 상태",
   "All statuses": "모든 상태",
+  "Member or workspace": "팀원 또는 워크스페이스",
+  "Waiting for hook signal": "훅 신호 대기",
+  "Workspace details": "워크스페이스 상세",
   "Unread results": "안 읽은 완료 결과",
   "Read results": "읽은 완료 결과",
   "All tools": "모든 도구",
   "Other terminals": "기타 터미널",
   "Status priority": "상태 우선",
+  "Fit image": "화면 맞춤",
+  "Original size": "원본 크기",
+  "Zoom in": "확대",
+  "Zoom out": "축소",
+  "Image background": "이미지 배경",
+  "Transparency grid": "투명 격자",
+  "White background": "흰 배경",
+  "Dark background": "어두운 배경",
+  "Loading image\u2026": "이미지 여는 중…",
+  "This image could not be decoded.": "이미지를 해석할 수 없습니다. 파일이 손상되었거나 지원하지 않는 형식입니다.",
   "All tasks": "전체 작업",
   "Workspace cards": "워크스페이스 카드",
   "All accounts": "전체 계정",
@@ -42,6 +79,12 @@ window.wincmuxTranslations = Object.freeze({
   "Register multiple accounts": "여러 계정 등록",
   "Check usage": "사용량 조회",
   "Manage account": "계정 관리",
+  "Nickname": "별명",
+  "Edit nickname": "별명 변경",
+  "Use signed-in account": "현재 로그인 계정 사용",
+  "Sign in again": "다시 로그인",
+  "Account email unavailable": "계정 이메일 확인 불가",
+  "Authorization expired · sign in again": "인증 만료 · 다시 로그인하세요",
   "Account email mismatch": "계정 이메일 불일치",
   "This account has no permission to view usage": "이 계정에는 사용량 조회 권한이 없습니다",
   "Usage is unavailable": "사용량 정보를 가져올 수 없습니다",
@@ -58,6 +101,24 @@ window.wincmuxTranslations = Object.freeze({
   "Oldest activity": "오래된 활동순",
   "Combined list": "통합 목록",
   "Group by": "그룹 기준",
+  "Other notices": "기타",
+  "By workspace": "워크스페이스별",
+  "Notification timeline": "전체 이력",
+  "No notification history": "알림 이력이 없습니다.",
+  "Load more": "더 보기",
+  "Retry": "다시 시도",
+  "Notification views": "알림 보기",
+  "Notification age": "알림 경과 시간",
+  "All ages": "모든 기간",
+  "Less than an hour": "1시간 미만",
+  "1 hour to 1 day": "1시간 이상 · 하루 미만",
+  "1 day to 1 week": "하루 이상 · 일주일 미만",
+  "1 week or older": "일주일 이상",
+  "Mark period read": "이 구간 모두 읽음",
+  "Add existing folder": "기존 폴더 추가",
+  "Clone Git URL": "Git URL로 복제",
+  "Clone and open": "복제하고 열기",
+  "Cloning…": "복제 중…",
   "Unread": "안 읽음",
   "Read": "읽음",
   "Open in Codex": "Codex에서 열기",
@@ -467,6 +528,7 @@ window.wincmuxTranslations = Object.freeze({
   "Schedule": "예약",
   "Read workspace": "워크스페이스 읽음",
   "Read all": "모두 읽음",
+  "{workspace} · Read all": "{workspace} · 모두 읽음",
   "This folder is already registered": "이미 등록된 폴더입니다",
   "A workspace with the same path or folder name exists. Check the existing entry.": "같은 경로 또는 폴더 이름의 워크스페이스가 있습니다. 기존 항목을 확인하세요.",
   "New path": "새 경로",
@@ -803,6 +865,16 @@ window.wincmuxTranslations = Object.freeze({
   ,"Choose a tool to launch": "실행할 도구 선택"
   ,"Manage list": "목록 관리"
   ,"Default": "기본"
+  ,"Workspace add mode": "워크스페이스 추가 방식"
+  ,"Agent resources": "에이전트 자료"
+  ,"Preview settings": "미리보기 설정"
+  ,"Open another folder": "다른 폴더 열기"
+  ,"Open folders": "열린 폴더"
+  ,"Terminal groups": "터미널 그룹"
+  ,"Show only this folder": "이 폴더만 보기"
+  ,"Show full tree": "전체 트리 보기"
+  ,"Show installation command": "실행할 설치 명령 보기"
+  ,"Gemini (planned)": "Gemini (개발 예정)"
   ,"↶ Load previous conversation · Claude / Codex": "↶ 이전 대화 불러오기 · Claude / Codex"
   ,"Submit terminal input": "터미널 제출"
   ,"＋ Schedule": "＋ 예약"
@@ -813,6 +885,15 @@ window.wincmuxTranslations = Object.freeze({
   ,"Pane {name} · Start a terminal first": "Pane {name} · 터미널을 먼저 실행하세요"
   ,"Check status · Check WinCMux and MCP availability.": "상태 확인 · WinCMux와 MCP 사용 상태를 확인합니다."
   ,"List workspaces · Get workspace names and IDs.": "워크스페이스 목록 · 워크스페이스 이름과 ID를 조회합니다."
+  ,"List skills · List workspace or library skills.": "스킬 목록 · 워크스페이스나 보관함에 등록된 스킬을 조회합니다."
+  ,"Preview skills · Find skills and versions from GitHub, npm, or the WinCMux library.": "스킬 원본 조회 · GitHub·npm·WinCMux 보관함 원본의 스킬과 버전을 찾습니다."
+  ,"Check skill updates · Inspect the new version and changed files.": "스킬 갱신 확인 · 설치된 스킬의 새 버전과 변경될 파일을 확인합니다."
+  ,"Apply a skill · Install or update skills for Claude Code or Codex.": "스킬 등록 및 갱신 · Claude Code, Codex 또는 두 에이전트에 스킬을 등록하고 설치본을 갱신합니다."
+  ,"Install all skills · Install all skills found at a GitHub or npm source.": "스킬 일괄 등록 · 조회한 GitHub나 npm 원본의 스킬을 모두 등록합니다."
+  ,"Remove a skill · Move one installed copy into recovery.": "스킬 제거 · 선택한 에이전트의 설치 사본을 복구 폴더로 옮깁니다."
+  ,"Share an installed skill · Save a workspace skill to the shared library.": "설치된 스킬 공유 · 설치된 스킬을 공용 보관함에 저장해 다른 작업공간에서 사용할 수 있게 합니다."
+  ,"List skill groups · List shared groups and their member skills.": "스킬 그룹 조회 · 공용 스킬 그룹과 소속 스킬 목록을 조회합니다."
+  ,"Install a skill group · Install a shared group for the selected workspace and agents.": "스킬 그룹 설치 · 공용 스킬 그룹을 선택한 작업공간과 에이전트에 설치합니다."
   ,"Add workspace · Register a folder or create one under the MCP development folder.": "워크스페이스 추가 · 지정한 폴더나 MCP 기본 개발 폴더 아래 새 폴더를 워크스페이스로 등록합니다."
   ,"List groups · Get groups and terminal assignments.": "그룹 목록 · 그룹과 터미널 배정을 조회합니다."
   ,"Create group · Create a pane group in a workspace.": "그룹 만들기 · 워크스페이스에 pane 그룹을 만듭니다."
@@ -823,6 +904,7 @@ window.wincmuxTranslations = Object.freeze({
   ,"Select pane · Select a pane in a workspace.": "pane 선택 · 워크스페이스에서 pane을 선택합니다."
   ,"Move terminal to group · Assign an existing terminal to a group.": "터미널 그룹 이동 · 기존 터미널을 지정한 그룹에 배정합니다."
   ,"Read terminal screen · Read the current screen and recent output.": "터미널 화면 읽기 · 터미널의 현재 화면과 최근 출력을 읽습니다."
+  ,"List agent profiles · Check the local workspace default profile and Claude Code or Codex login status.": "에이전트 프로필 조회 · 로컬 워크스페이스의 기본 프로필과 Claude Code 또는 Codex 로그인 상태를 조회합니다."
   ,"Start terminal · Start a shell or agent in a visible pane of the named workspace.": "터미널 시작 · 이름이나 경로로 지정한 워크스페이스의 보이는 pane에서 셸 또는 에이전트를 시작합니다."
   ,"Open terminal in group · Use an empty pane or split one to open a terminal in a group.": "그룹에서 터미널 열기 · 빈 pane을 사용하거나 분할해 지정 그룹에서 새 터미널을 엽니다."
   ,"Terminal input · Type text and optionally press Enter.": "터미널 입력 · 글을 입력하고 선택적으로 Enter를 누릅니다."
@@ -1043,6 +1125,7 @@ window.wincmuxTranslations = Object.freeze({
   ,"{source}: {reason} · Hook not received: screen/OSC estimate": "{source}: {reason} · 훅 수신 전: 화면/OSC 추정"
   ,"{source}: {reason} · Hook received {count} times ({provider}, latest {event})": "{source}: {reason} · 훅 실제 수신 {count}회 ({provider}, 최근 {event})"
   ,"{source}: {reason} · Hook received {count} times ({provider}, latest {event}, session ended)": "{source}: {reason} · 훅 실제 수신 {count}회 ({provider}, 최근 {event}, 세션 종료)"
+  ,"{name} launch: {command} · Default": "{name} 실행: {command} · 기본"
   ,"{name} launch: {command}": "{name} 실행: {command}"
   ,"Shell command": "셸 명령"
   ,"Shell command input (Ctrl+Enter to run)": "셸 명령 입력 (Ctrl+Enter로 실행)"
@@ -1053,4 +1136,292 @@ window.wincmuxTranslations = Object.freeze({
   ,"Hide": "숨기기"
   ,"Favorite": "즐겨찾기"
   ,"Archived": "보관됨"
+  ,"Warning": "경고"
+  ,"Error": "오류"
+  ,"Close notification": "알림 닫기"
+  ,"Showing only {extensions} files.": "{extensions} 파일만 표시합니다."
+  ,"Extension filter cleared. Showing all file types.": "확장자 필터를 해제했습니다. 모든 파일 유형을 표시합니다."
+  ,"Folder filters applied.": "폴더 제외·숨김 설정을 적용했습니다."
+  ,"Could not open the link. {message}": "링크를 열지 못했습니다. {message}"
+  ,"{count} profiles need sign-in": "다시 로그인이 필요한 프로필 {count}개"
+  ,"{tool} profile {profile} needs sign-in again.": "{tool} 프로필 {profile}에 다시 로그인해야 합니다."
+  ,"Open web preview": "웹 미리보기 열기"
+  ,"Web preview": "웹 미리보기"
+  ,"Not started": "미실행"
+  ,"Select Open web preview to start the server and open a separate WinCMux window.": "‘웹 미리보기 열기’를 누르면 서버가 시작되고 별도 WinCMux 창이 열립니다."
+  ,"Select the address below to return to the open preview window.": "아래 주소를 누르면 열린 미리보기 창으로 돌아갑니다."
+  ,"Focus the web preview window": "웹 미리보기 창으로 이동"
+  ,"The preview window is closing.": "미리보기 창을 닫는 중입니다."
+  ,"Resume conversation": "대화 재개"
+  ,"Open conversation history": "대화 이력 열기"
+  ,"The notification workspace is unavailable.": "알림의 원래 작업공간을 찾을 수 없습니다."
+  ,"Connect to the original notification environment first.": "알림의 원래 SSH 서버 또는 Docker 환경에 먼저 연결하세요."
+  ,"Restore available": "종료된 터미널"
+  ,"Restore": "복원"
+  ,"Dormant - {command}": "종료됨 · {command}"
+  ,"Workspace skills": "워크스페이스 스킬"
+  ,"Skill source": "스킬 출처"
+  ,"Claude Code and Codex": "Claude Code와 Codex 공통"
+  ,"Add to both agents": "두 에이전트에 등록"
+  ,"Paste a GitHub repository URL, an npm package, or an npx skills add command. Choose a skill after selecting Find skills.": "GitHub 저장소 주소, npm 패키지 또는 npx skills add 명령을 붙여넣으세요. 스킬 찾기를 누른 뒤 등록할 스킬을 고를 수 있습니다."
+  ,"Skill source examples": "스킬 출처 입력 예시"
+  ,"GitHub repository": "GitHub 저장소"
+  ,"All Vercel skills": "Vercel 스킬 전체"
+  ,"Anthropic skills folder": "Anthropic 스킬 폴더"
+  ,"Vercel Web Design Guidelines": "Vercel 웹 디자인 스킬"
+  ,"Arcjet npm package": "Arcjet npm 패키지"
+  ,"Installation examples": "설치 명령 예시"
+  ,"Installation help": "설치 도움말"
+  ,"Target workspace": "대상 워크스페이스"
+  ,"Add to": "추가 대상"
+  ,"Shared library only": "공용 보관함만"
+  ,"This workspace only": "현재 워크스페이스만"
+  ,"Workspace and shared library": "워크스페이스와 공용 보관함"
+  ,"Save all found skills": "찾은 스킬 모두 보관"
+  ,"Skills saved to the library": "보관한 스킬"
+  ,"Add skills to group": "그룹에 스킬 추가"
+  ,"Available shared skills": "추가할 수 있는 공용 스킬"
+  ,"Add to group": "그룹에 추가"
+  ,"Remove from group": "그룹에서 빼기"
+  ,"Unsaved group changes": "저장되지 않은 그룹 변경 사항"
+  ,"No skills in this group.": "그룹에 포함된 스킬이 없습니다."
+  ,"No more skills to add.": "추가할 스킬이 없습니다."
+  ,"Skill groups": "스킬 그룹"
+  ,"Skill group": "스킬 그룹"
+  ,"Group name": "그룹 이름"
+  ,"Find shared skills": "공용 스킬 검색"
+  ,"Group skills": "그룹에 포함된 스킬"
+  ,"Missing from the library": "보관함에 없음"
+  ,"Save group": "그룹 저장"
+  ,"Save source as group": "출처를 그룹으로 저장"
+  ,"Save as skill group": "스킬 그룹으로 저장"
+  ,"New group": "새 그룹"
+  ,"Edit group": "그룹 편집"
+  ,"Group description": "그룹 설명"
+  ,"Group updated": "그룹 수정일"
+  ,"Complete workspaces": "설치 완료 작업공간"
+  ,"Show selected only": "선택만 보기"
+  ,"No shared skills yet.": "공용 보관함에 스킬이 없습니다."
+  ,"View skill source": "스킬 출처 보기"
+  ,"Open source in browser": "브라우저에서 원본 열기"
+  ,"View SKILL.md": "SKILL.md 보기"
+  ,"SKILL.md is unavailable.": "SKILL.md를 찾을 수 없습니다."
+  ,"Enter a group description up to 500 characters.": "그룹 설명을 500자 이내로 입력하세요."
+  ,"Remove group": "그룹 삭제"
+  ,"Shared and installed skills will stay available.": "공용 보관함과 워크스페이스에 설치된 스킬은 유지됩니다."
+  ,"Install group": "그룹 설치"
+  ,"Skill group saved.": "스킬 그룹을 저장했습니다."
+  ,"Skill group removed.": "스킬 그룹을 삭제했습니다."
+  ,"Skipped skills": "저장하지 못한 스킬"
+  ,"Skill could not be installed.": "스킬을 설치하지 못했습니다."
+  ,"Skill groups could not be loaded.": "스킬 그룹을 불러올 수 없습니다."
+  ,"The skill group no longer exists.": "스킬 그룹이 삭제되었습니다."
+  ,"The skill group changed. Refresh it and try again.": "스킬 그룹이 변경되었습니다. 다시 열고 시도하세요."
+  ,"Enter a group name up to 64 characters.": "그룹 이름을 64자 이내로 입력하세요."
+  ,"A skill group with this name already exists.": "같은 이름의 스킬 그룹이 있습니다."
+  ,"No skills could be saved to the shared group.": "그룹에 저장할 수 있는 스킬이 없습니다."
+  ,"The skill exceeds the 100.66 MB safety limit.": "스킬이 안전 한도인 100.66 MB를 초과합니다."
+  ,"Incomplete skill archive or expanded size exceeds 100.66 MB.": "압축 파일이 불완전하거나 압축 해제 후 100.66 MB를 초과합니다."
+  ,"Confirm the download size before importing large skills.": "가져오기 전에 대용량 스킬의 크기를 확인해 주세요."
+  ,"Review large skills": "대용량 스킬 가져오기"
+  ,"Confirmation is required for a skill over 4.19 MB or a file over 0.52 MB.": "스킬 하나가 4.19 MB를 넘거나 파일 하나가 0.52 MB를 넘으면 저장 전에 확인합니다."
+  ,"Total": "합계"
+  ,"Skill size": "스킬 용량"
+  ,"Largest file": "가장 큰 파일"
+  ,"Import all files": "모든 파일 가져오기"
+  ,"The selected skill contains too many files or is too large.": "스킬의 파일 수 또는 경로 길이가 허용 범위를 초과합니다."
+  ,"The skill group limit has been reached.": "스킬 그룹 저장 한도에 도달했습니다."
+  ,"The skill group contains too many skills.": "스킬 그룹에 포함된 스킬이 너무 많습니다."
+  ,"GitHub URL, npm package, or npx skills add command.": "GitHub 주소, npm 패키지 또는 npx skills add 명령을 입력하세요."
+  ,"Register your own skill": "내 스킬 등록 방법"
+  ,"In the shared library, select Add skill and Write a skill. Save it, then register it for Claude Code, Codex, or both.": "공용 보관함에서 스킬 추가를 누르고 직접 작성하세요. 저장한 스킬을 Claude Code, Codex 또는 두 에이전트에 등록할 수 있습니다."
+  ,"For a published skill, put SKILL.md in its own folder, then paste your repository URL or that folder URL. Include a name and description at the top of SKILL.md.": "GitHub에 올린 스킬이라면 스킬 폴더에 SKILL.md를 두고, 저장소 또는 해당 폴더의 주소를 붙여넣으세요. SKILL.md 상단에 name과 description을 적어 주세요."
+  ,"Use a repository URL for the whole collection. Use a GitHub folder URL to limit the collection to a group.": "저장소 주소는 전체 모음을 찾습니다. GitHub 폴더 주소를 쓰면 해당 그룹으로 범위를 좁힙니다."
+  ,"In a pasted npx command, --skill '*' selects all skills and --skill NAME selects one. Use -a codex or -a claude-code to select the agent.": "npx 명령에서 --skill '*'는 전체, --skill 이름은 하나를 선택합니다. -a codex 또는 -a claude-code로 에이전트를 지정할 수 있습니다."
+  ,"After finding skills, install one result or all skills in the source results. WinCMux installs in the selected workspace. To install globally from a terminal, add -g to the npx command.": "스킬을 찾은 뒤 하나씩 등록하거나 찾은 스킬 전체를 등록할 수 있습니다. WinCMux는 선택한 워크스페이스에 등록합니다. 터미널에서 전역으로 설치하려면 npx 명령에 -g를 붙이세요."
+  ,"Global skill installation is available from the terminal. Remove -g to install in this workspace.": "전역 스킬 설치는 터미널에서 할 수 있습니다. 이 워크스페이스에 설치하려면 -g 또는 --global을 빼세요."
+  ,"Install all found skills": "찾은 스킬 모두 등록"
+  ,"The command specifies the agent. Edit or remove -a to change the target.": "명령에 지정된 에이전트입니다. 대상을 바꾸려면 -a 옵션을 수정하거나 지우세요."
+  ,"The selected agent does not match -a in the command. Edit the command or use its agent.": "선택한 에이전트가 명령의 -a 옵션과 다릅니다. 명령을 수정하거나 명령에 지정된 에이전트를 선택하세요."
+  ,"Skills registered": "등록된 스킬"
+  ,"npm package": "npm 패키지"
+  ,"npx command": "npx 명령"
+  ,"GitHub authentication": "GitHub 인증"
+  ,"Public repositories work without sign-in. For a private repository, connect GitHub on this Windows PC.": "공개 저장소는 로그인 없이 조회할 수 있습니다. 비공개 저장소를 열려면 이 Windows PC에서 GitHub를 연결하세요."
+  ,"Use GitHub CLI sign-in": "GitHub CLI 로그인 사용"
+  ,"Create a GitHub token": "GitHub 토큰 만들기"
+  ,"Disconnect GitHub": "GitHub 연결 해제"
+  ,"For browser sign-in through GitHub CLI, run this on Windows, then select Use GitHub CLI sign-in.": "브라우저로 로그인하려면 Windows 터미널에서 아래 명령을 실행한 뒤 GitHub CLI 로그인 사용을 누르세요."
+  ,"For a fine-grained token, select the repository and grant Contents read access. WinCMux stores the token in Windows Credential Manager.": "세부 권한 토큰을 만들 때 대상 저장소를 선택하고 Contents 읽기 권한을 주세요. WinCMux는 토큰을 Windows 자격 증명 관리자에 저장합니다."
+  ,"GitHub access token": "GitHub 액세스 토큰"
+  ,"Verify and save token": "토큰 확인 및 저장"
+  ,"GitHub credential saved": "GitHub 인증 정보 저장됨"
+  ,"GitHub is not connected": "GitHub 연결 안 됨"
+  ,"GitHub authentication verified.": "GitHub 인증을 확인했습니다."
+  ,"GitHub credential removed.": "WinCMux에 저장된 GitHub 인증 정보를 삭제했습니다."
+  ,"Install GitHub CLI or enter a GitHub access token.": "GitHub CLI를 설치하거나 GitHub 액세스 토큰을 입력하세요."
+  ,"Sign in with GitHub CLI first.": "GitHub CLI에서 먼저 로그인하세요."
+  ,"Enter a GitHub access token.": "GitHub 액세스 토큰을 입력하세요."
+  ,"Enter a valid GitHub access token.": "올바른 GitHub 액세스 토큰을 입력하세요."
+  ,"Could not reach GitHub to verify the token.": "토큰을 확인하기 위해 GitHub에 연결하지 못했습니다."
+  ,"GitHub did not confirm the account.": "GitHub에서 계정 정보를 확인하지 못했습니다."
+  ,"GitHub did not return a verifiable commit.": "GitHub 아카이브에서 확인할 수 있는 커밋 ID를 찾지 못했습니다."
+  ,"GitHub could not find the repository or reference. Check the address or connect GitHub for a private repository.": "GitHub 저장소나 브랜치·태그·커밋을 찾지 못했습니다. 주소를 확인하고 비공개 저장소라면 GitHub를 연결하세요."
+  ,"GitHub is refusing archive requests. Try again later or connect GitHub.": "GitHub에서 아카이브 요청을 받지 않고 있습니다. 잠시 뒤 다시 시도하거나 GitHub를 연결하세요."
+  ,"GitHub rejected the token. Check whether it expired or was revoked.": "GitHub에서 토큰을 거부했습니다. 만료되었거나 취소된 토큰인지 확인하세요."
+  ,"The authenticated GitHub request limit was reached. Try again later.": "인증된 GitHub 요청 한도에 도달했습니다. 잠시 뒤 다시 시도하세요."
+  ,"GitHub denied access or could not find the repository or reference. Check Contents read access.": "GitHub에서 접근을 거부했거나 저장소 또는 참조를 찾지 못했습니다. Contents 읽기 권한을 확인하세요."
+  ,"GitHub archive download failed. Try again later.": "GitHub 아카이브를 내려받지 못했습니다. 잠시 뒤 다시 시도하세요."
+  ,"GitHub archive download failed or exceeded the size limit.": "GitHub 아카이브를 내려받지 못했거나 크기 제한을 초과했습니다."
+  ,"Could not reach GitHub to download the repository.": "저장소를 내려받기 위해 GitHub에 연결하지 못했습니다."
+  ,"GitHub could not complete this request. Try again later.": "GitHub 요청을 처리하지 못했습니다. 잠시 뒤 다시 시도하세요."
+  ,"GitHub returned an unexpected archive address.": "GitHub에서 지원하지 않는 아카이브 주소를 반환했습니다."
+  ,"Install for": "등록할 에이전트"
+  ,"Find skills": "스킬 찾기"
+  ,"Using npx from the terminal": "터미널에서 npx 사용하기"
+  ,"WinCMux imports skills without npx. For terminal use, install Node.js LTS and reopen the terminal.": "WinCMux 스킬 등록에는 npx가 필요 없습니다. 터미널에서 쓰려면 Node.js LTS를 설치하고 터미널을 다시 여세요."
+  ,"Node.js downloads": "Node.js 다운로드"
+  ,"Skills from this source": "이 출처에서 찾은 스킬"
+  ,"Installed workspace skills": "워크스페이스에 등록된 스킬"
+  ,"Installed skills": "설치된 스킬"
+  ,"Skill library": "공용 스킬 보관함"
+  ,"Open shared skill library": "공용 스킬 보관함 열기"
+  ,"Available in the shared skill library.": "다른 워크스페이스에서도 공용 보관함에서 적용할 수 있습니다."
+  ,"A different skill with this name already exists in the shared library.": "공용 보관함에 같은 이름의 다른 스킬이 있습니다."
+  ,"Installed without sharing": "설치 완료 · 공용 보관함 저장 실패"
+  ,"Also save installed skills to the shared library": "설치한 스킬을 공용 보관함에도 저장"
+  ,"Workspace for sharing or installing": "가져오거나 적용할 워크스페이스"
+  ,"Find skills in this workspace": "이 워크스페이스의 스킬 찾기"
+  ,"Choose installed skills": "가져올 설치 스킬 선택"
+  ,"Choose one source per skill name. Selections stay checked across pages.": "스킬 이름마다 원본 하나를 고를 수 있습니다. 페이지를 바꿔도 선택은 유지됩니다."
+  ,"Select this page": "이 페이지 선택"
+  ,"Clear selection": "선택 해제"
+  ,"Skills selected": "선택한 스킬"
+  ,"Save selected skills": "선택한 스킬 보관"
+  ,"Shared copies to review": "비교가 필요한 스킬"
+  ,"Installed skill": "설치된 스킬"
+  ,"Update shared copy": "공용 보관본 업데이트"
+  ,"Review changes before updating the shared copy.": "변경 파일을 확인한 뒤 공용 보관본을 업데이트하세요."
+  ,"The skill changed. Check the shared library comparison again.": "스킬이 변경되었습니다. 공용 보관함과 다시 비교하세요."
+  ,"Import skills": "스킬 가져오기"
+  ,"Working with workspace skills…": "워크스페이스 스킬을 확인하는 중…"
+  ,"No workspace skills installed.": "등록된 워크스페이스 스킬이 없습니다."
+  ,"Installed": "등록일"
+  ,"Local files": "로컬 파일"
+  ,"Check for update": "업데이트 확인"
+  ,"Search skills from this source": "원본의 스킬 검색"
+  ,"Search the skill library": "보관함 스킬 검색"
+  ,"Search installed skills": "설치된 스킬 검색"
+  ,"No matching skills.": "검색 조건에 맞는 스킬이 없습니다."
+  ,"No skills found.": "스킬을 찾을 수 없습니다."
+  ,"Visible skills": "표시 중인 스킬"
+  ,"Go to page": "페이지 바로 이동"
+  ,"Filter by agent": "에이전트별 필터"
+  ,"No skills installed for this agent.": "이 에이전트에 등록된 스킬이 없습니다."
+  ,"Source": "출처"
+  ,"Version": "버전"
+  ,"Source or creation date": "원본·생성일"
+  ,"Skill details": "스킬 상세"
+  ,"First installed": "최초 등록일"
+  ,"Last updated": "최근 갱신일"
+  ,"Date unavailable": "기록된 날짜 없음"
+  ,"Actions": "작업"
+  ,"Manage connections": "연결 관리"
+  ,"For private repositories, connect GitHub in Manage connections before finding skills.": "비공개 저장소는 스킬을 찾기 전에 연결 관리에서 GitHub를 연결하세요."
+  ,"Loading SKILL.md…": "SKILL.md를 불러오는 중…"
+  ,"SKILL.md is empty.": "SKILL.md가 비어 있습니다."
+  ,"The installed SKILL.md could not be found.": "설치된 SKILL.md를 찾을 수 없습니다."
+  ,"SKILL.md exceeds the 0.52 MB preview limit.": "SKILL.md가 미리보기 한도인 0.52 MB를 초과합니다."
+  ,"SKILL.md is not valid UTF-8.": "SKILL.md를 UTF-8로 읽을 수 없습니다."
+  ,"Update history": "업데이트 이력"
+  ,"Files changed in this update": "이번 업데이트에서 바뀌는 파일"
+  ,"No file contents changed in this update.": "이번 업데이트에서 바뀌는 파일 내용이 없습니다."
+  ,"File added": "추가"
+  ,"File modified": "수정"
+  ,"File removed": "삭제"
+  ,"Update checks follow the original source. A fixed version or commit stays pinned.": "등록한 원본에서 업데이트를 확인합니다. 버전이나 커밋을 지정하면 해당 버전이나 커밋을 유지합니다."
+  ,"Delete from library": "보관함에서 삭제"
+  ,"Remove from workspace": "워크스페이스에서 제거"
+  ,"Move this skill out of the WinCMux library? Existing workspace copies will stay installed.": "WinCMux 보관함의 스킬을 복구 폴더로 옮길까요? 워크스페이스에 설치한 사본은 계속 사용할 수 있습니다."
+  ,"Move this workspace skill to the recovery folder?": "이 워크스페이스의 스킬을 복구 폴더로 옮길까요?"
+  ,"Skill moved to the recovery folder.": "스킬을 복구 폴더로 옮겼습니다."
+  ,"Move to recovery folder": "복구 폴더로 이동"
+  ,"The skill changed. Reopen workspace skills.": "스킬이 변경되었습니다. 워크스페이스 스킬 목록을 다시 열어 주세요."
+  ,"This skill has no external source.": "이 스킬에는 외부 원본이 없습니다."
+  ,"Library skill updated.": "보관함 스킬을 업데이트했습니다."
+  ,"This skill is up to date.": "최신 버전입니다."
+  ,"This skill was not found in the new version.": "새 버전에서 같은 스킬을 찾을 수 없습니다."
+  ,"Apply update": "업데이트 적용"
+  ,"Workspace skill updated.": "워크스페이스 스킬을 업데이트했습니다."
+  ,"Update available": "업데이트 가능"
+  ,"Import skill": "스킬 등록"
+  ,"Workspace skill imported.": "워크스페이스에 스킬을 등록했습니다."
+  ,"The workspace changed. Reopen workspace skills.": "워크스페이스가 변경되었습니다. 스킬 관리 화면을 다시 여세요."
+  ,"Enter a GitHub address, an npm package, or an npx skills add command.": "GitHub 주소, npm 패키지 또는 npx skills add 명령을 입력하세요."
+  ,"Unsupported skill source.": "지원하지 않는 스킬 출처입니다."
+  ,"The source changed. Check the skill list again.": "출처가 변경되었습니다. 스킬 목록을 다시 조회하세요."
+  ,"No matching SKILL.md files found.": "조건에 맞는 SKILL.md 파일이 없습니다."
+  ,"The skill has local changes.": "스킬에 로컬 수정 사항이 있습니다."
+  ,"A skill with this name already exists.": "같은 이름의 스킬이 이미 있습니다."
+  ,"The installed skill has no valid source record.": "기존 스킬에 관리용 출처 기록이 없습니다."
+  ,"WinCMux skill library": "WinCMux 스킬 보관함"
+  ,"Write a skill": "스킬 직접 작성"
+  ,"Add to shared library": "공용 보관함에 스킬 추가"
+  ,"Source workspace": "가져올 워크스페이스"
+  ,"Reload skills": "목록 새로고침"
+  ,"Install in workspace": "워크스페이스에 설치"
+  ,"Install selected skills": "선택한 스킬 설치"
+  ,"Add skill": "스킬 추가"
+  ,"Skill description": "스킬 설명"
+  ,"Import from GitHub or npm": "GitHub·npm에서 가져오기"
+  ,"Search skill groups": "스킬 그룹 검색"
+  ,"Skill count": "스킬 수"
+  ,"Last group change": "그룹 최근 변경"
+  ,"Group created": "그룹 생성"
+  ,"Installed workspaces": "설치된 워크스페이스"
+  ,"Workspaces with a complete agent": "한 에이전트 이상 설치 완료"
+  ,"View installation status": "설치 현황 보기"
+  ,"Install missing skills": "누락된 스킬 설치"
+  ,"Retry skill installation": "스킬 설치 다시 시도"
+  ,"Installing…": "설치 중…"
+  ,"Missing skill installation": "누락 스킬 설치 결과"
+  ,"Installation complete": "설치 완료"
+  ,"Partially installed": "부분 설치"
+  ,"Not installed": "미설치"
+  ,"All group skills are already installed.": "그룹의 모든 스킬이 이미 설치되어 있습니다."
+  ,"Save the group before installing it.": "그룹을 저장한 뒤 설치하세요."
+  ,"Back to groups": "그룹 목록"
+  ,"Group details": "그룹 상세"
+  ,"Group members": "그룹 구성"
+  ,"Installation status": "설치 현황"
+  ,"Search group members": "그룹 멤버 검색"
+  ,"Search by number, name or description": "번호·이름·설명 검색"
+  ,"No.": "번호"
+  ,"Open a workspace folder": "작업 폴더 열기"
+  ,"Install in current workspace": "현재 워크스페이스에 설치"
+  ,"Install": "설치"
+  ,"Open a container folder": "컨테이너 폴더 열기"
+  ,"Working…": "작업 중…"
+  ,"Loading folders…": "폴더 목록을 불러오는 중…"
+  ,"No skill groups yet.": "스킬 그룹이 없습니다."
+  ,"No matching skill groups.": "검색 조건에 맞는 그룹이 없습니다."
+  ,"Checking workspace installations…": "워크스페이스 설치 상태 확인 중…"
+  ,"A workspace counts when one agent has every skill in the group.": "한 에이전트에 그룹 스킬이 모두 설치된 워크스페이스를 집계합니다."
+  ,"Workspaces unavailable": "확인하지 못한 워크스페이스"
+  ,"No installed copies in checked workspaces.": "확인한 워크스페이스에 설치된 그룹 스킬이 없습니다."
+  ,"No workspaces could be checked.": "설치 상태를 확인할 수 있는 워크스페이스가 없습니다."
+  ,"Skill name": "스킬 이름"
+  ,"Skill instructions": "에이전트 지침"
+  ,"Save to library": "보관함에 저장"
+  ,"New skill": "새 스킬"
+  ,"Edit library skill": "보관함 스킬 편집"
+  ,"Skill saved to the WinCMux library.": "WinCMux 보관함에 스킬을 저장했습니다."
+  ,"The WinCMux skill library is empty.": "WinCMux 보관함에 저장된 스킬이 없습니다."
+  ,"Add to Claude Code": "Claude Code에 등록"
+  ,"Add to Codex": "Codex에 등록"
+  ,"A skill with this name already exists in the library.": "보관함에 같은 이름의 스킬이 이미 있습니다."
+  ,"Enter a short description and skill instructions.": "짧은 설명과 에이전트 지침을 입력하세요."
+  ,"Starting web preview…": "웹 미리보기를 시작하는 중…"
+  ,"Vite did not start. Check the project dependencies and Vite configuration.": "Vite를 시작하지 못했습니다. 프로젝트 의존성과 Vite 설정을 확인하세요."
+  ,"The Vite preview did not start within 25 seconds.": "25초 안에 Vite 미리보기를 시작하지 못했습니다."
 });

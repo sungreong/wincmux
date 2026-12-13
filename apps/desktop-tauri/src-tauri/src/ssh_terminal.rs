@@ -409,7 +409,15 @@ pub async fn ssh_pty(
     let cols = size(&params, "cols", 80);
     let rows = size(&params, "rows", 24);
     if let Some(probe) = launch.probe(path, matches!(&host, WorkspaceHost::Ssh(_))) {
-        let response = host.exec(path, container, &probe, 16 * 1024).await?;
+        let response = host.exec(path, container, &probe, 16 * 1024).await.map_err(|error| {
+            if error.contains("exec: \"sh\": executable file not found")
+                || error.contains("sh: not found")
+            {
+                format!("대상 환경에 설치 진단에 필요한 sh가 없습니다. 이미지 또는 호스트에 /bin/sh를 먼저 추가하고 다시 실행하세요.\n{error}")
+            } else {
+                error
+            }
+        })?;
         let output = String::from_utf8_lossy(&response);
         let result = output
             .lines()
@@ -440,7 +448,12 @@ pub async fn ssh_pty(
     let id = Uuid::new_v4().to_string();
     if let Some(agent) = &mut agent {
         if let Ok(context) = state.notice_project(&host, &project).await {
-            agent.bind_alerts(Arc::clone(remote.inner()), context, id.clone());
+            agent.bind_alerts(
+                Arc::clone(remote.inner()),
+                context,
+                id.clone(),
+                params["account_profiles"].clone(),
+            );
         }
     }
     let (sender, mut receiver) = mpsc::channel(128);

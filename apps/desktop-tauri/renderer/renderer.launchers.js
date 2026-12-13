@@ -77,7 +77,9 @@
     settings.addEventListener("click", ev => { ev.stopPropagation(); openSettings(); });
     heading.append(label, settings);
     const grid = document.createElement("div");
-    grid.className = "launch-profile-grid";
+    grid.className = "launch-tool-strip";
+    grid.setAttribute("role","group");
+    grid.setAttribute("aria-label",label.textContent);
     if (!config.items.length) {
       const empty = document.createElement("p");
       empty.className = "launch-empty";
@@ -92,23 +94,21 @@
       card.dataset.icon = profile.icon;
       card.disabled = busyPanes.has(view.paneId);
       card.title = `${profile.name} 실행: ${profile.command}`;
+      card.setAttribute("aria-label",card.title);
       const icon = document.createElement("span");
       icon.className = "launch-profile-icon";
       icon.innerHTML = iconMarkup(profile.icon);
-      const text = document.createElement("span");
-      text.className = "launch-profile-text";
       const name = document.createElement("span");
       name.className = "launch-profile-name";
       name.textContent = profile.name;
-      const command = document.createElement("span");
-      command.className = "launch-profile-command";
-      command.textContent = profile.command;
-      text.append(name, command);
-      card.append(icon, text);
+      card.append(icon, name);
       if (profile.id === config.defaultId) {
         const badge = document.createElement("span");
         badge.className = "launch-default-badge";
-        badge.textContent = "기본";
+        badge.textContent = "★";
+        badge.setAttribute("aria-hidden","true");
+        card.title += " · 기본";
+        card.setAttribute("aria-label",card.title);
         card.append(badge);
       }
       card.addEventListener("click", ev => {

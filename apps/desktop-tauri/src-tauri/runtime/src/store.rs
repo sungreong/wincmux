@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+const SCHEMA_VERSION: u32 = 19;
 
 #[derive(Deserialize)]
 struct Schema {
@@ -30,11 +31,11 @@ pub fn open(path: &Path) -> Result<Connection> {
     db.execute_batch(&schema.base)?;
     let current: u32 =
         db.query_row("SELECT MAX(version) FROM schema_versions", [], |r| r.get(0))?;
-    if current > 18 {
+    if current > SCHEMA_VERSION {
         return Err(format!("unsupported database schema version: {current}").into());
     }
-    if current < 18 && existed && path.to_string_lossy() != ":memory:" {
-        let backup = path.with_extension(format!("pre-v18-{}.bak", id()));
+    if current < SCHEMA_VERSION && existed && path.to_string_lossy() != ":memory:" {
+        let backup = path.with_extension(format!("pre-v{SCHEMA_VERSION}-{}.bak", id()));
         db.backup(rusqlite::DatabaseName::Main, &backup, None)?;
     }
     for (version, statements) in schema.migrations {
@@ -139,7 +140,8 @@ pub fn prune_history(db: &Connection, workspace: &str) -> Result<()> {
              ORDER BY (status='running') DESC,started_at DESC,id DESC
            ) AS position
            FROM sessions WHERE workspace_id=? AND spawn_cmd IS NOT NULL
-         ) SELECT id FROM ranked WHERE status!='running' AND position>1",
+         ) SELECT id FROM ranked WHERE status!='running' AND position>1
+           AND NOT EXISTS(SELECT 1 FROM pane_session_bindings b WHERE b.session_id=ranked.id)",
         [workspace],
     )?;
     for row in duplicates {
@@ -448,9 +450,54 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
             json!({"ok":true,"deleted":db.execute("DELETE FROM ai_sessions WHERE id=?",[text(p,"ai_session_id")?])?}),
         ),
         "notify.get" => Ok(json!({"notification":notification(db,text(p,"notification_id")?)?})),
+        "notify.resume_target" => {
+            let notice = notification(db, text(p, "notification_id")?)?;
+            Ok(json!({"target":notice_resume_target(db, &notice)?}))
+        }
+        "notify.resume_link" => {
+            let id = text(p, "notification_id")?;
+            let workspace = text(p, "workspace_id")?;
+            let session = Uuid::parse_str(text(p, "session_id")?)?.to_string();
+            let count = db.execute(
+                "UPDATE notifications SET resumed_session_id=?1 WHERE id=?2 AND workspace_id=?3 AND resume_context IS NOT NULL
+                    AND (?3 LIKE 'remote:%' OR EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND workspace_id=?3 AND status='running'))",
+                params![session,id,workspace],
+            )?;
+            if count != 1 {
+                return Err("Could not link the resumed terminal to this notification.".into());
+            }
+            Ok(ok)
+        }
+        "notify.history" => {
+            let mut items = rows(db, "SELECT n.id,n.workspace_id,w.name AS workspace_name,w.path AS workspace_path,n.created_at,n.read_at,n.kind,n.title,n.body,n.session_id,n.pane_id,n.resume_context,n.resumed_session_id,
+                EXISTS(SELECT 1 FROM sessions s WHERE s.id IN (n.session_id,n.resumed_session_id) AND s.workspace_id=n.workspace_id AND s.status='running') AS session_running
+                FROM notifications n JOIN workspaces w ON w.id=n.workspace_id
+                WHERE (?1 IS NULL OR (w.id LIKE 'remote:%' AND w.backend=?1))
+                AND (?2 IS NULL OR (n.created_at,n.id)<(?2,?3))
+                AND (?4=0 OR n.read_at IS NULL)
+                AND (?5 IS NULL OR n.created_at>?5) AND (?6 IS NULL OR n.created_at<=?6)
+                ORDER BY n.created_at DESC,n.id DESC LIMIT 51",
+                params![p["remote_backend"].as_str(),p["before_time"].as_str(),p["before_id"].as_str(),p["unread_only"].as_bool().unwrap_or(false),p["after"].as_str(),p["until"].as_str()])?;
+            let has_more = items.len() > 50;
+            items.truncate(50);
+            Ok(json!({"items":items,"has_more":has_more}))
+        }
         "notify.unread" => {
-            let items = rows(db,"SELECT n.*, w.name AS workspace_name, w.path AS workspace_path FROM notifications n JOIN workspaces w ON w.id=n.workspace_id WHERE n.read_at IS NULL AND (?1 IS NULL OR n.workspace_id=?1) AND (?2 IS NULL OR (w.id LIKE 'remote:%' AND w.backend=?2)) ORDER BY n.created_at DESC",params![p["workspace_id"].as_str(),p["remote_backend"].as_str()])?;
+            let items = rows(db,"SELECT n.*,w.name AS workspace_name,w.path AS workspace_path,
+                EXISTS(SELECT 1 FROM sessions s WHERE s.id IN (n.session_id,n.resumed_session_id) AND s.workspace_id=n.workspace_id AND s.status='running') AS session_running
+                FROM notifications n JOIN workspaces w ON w.id=n.workspace_id WHERE n.read_at IS NULL AND (?1 IS NULL OR n.workspace_id=?1) AND (?2 IS NULL OR (w.id LIKE 'remote:%' AND w.backend=?2)) ORDER BY n.created_at DESC",params![p["workspace_id"].as_str(),p["remote_backend"].as_str()])?;
             Ok(json!({"count":items.len(),"items":items}))
+        }
+        "notify.read_batch" => {
+            let ids = p["ids"]
+                .as_array()
+                .filter(|ids| ids.len() <= 250 && ids.iter().all(Value::is_string))
+                .ok_or("Invalid notification IDs")?;
+            let count = db.execute(&format!("UPDATE notifications SET read_at={NOW} WHERE read_at IS NULL
+                AND id IN (SELECT value FROM json_each(?1))
+                AND (?2 IS NULL OR workspace_id IN (SELECT id FROM workspaces WHERE id LIKE 'remote:%' AND backend=?2))"),
+                params![json!(ids).to_string(),p["remote_backend"].as_str()])?;
+            Ok(json!({"count":count}))
         }
         "notify.mark_read" => {
             db.execute(
@@ -535,6 +582,54 @@ fn notification(db: &Connection, id: &str) -> Result<Value> {
     row(db, "SELECT n.*,w.name AS workspace_name,w.path AS workspace_path FROM notifications n JOIN workspaces w ON w.id=n.workspace_id WHERE n.id=?", [id])
 }
 
+pub fn resume_context(provider: &Value, conversation: &Value, profile: &Value) -> Option<Value> {
+    let tool = provider
+        .as_str()
+        .filter(|tool| matches!(*tool, "claude" | "codex"))?;
+    let id = Uuid::parse_str(conversation.as_str()?).ok()?;
+    let profile = match profile {
+        Value::Null => None,
+        value => Some(Uuid::parse_str(value.as_str()?).ok()?),
+    };
+    Some(json!({"provider":tool,"id":id.to_string(),"profile_id":profile.map(|id| id.to_string())}))
+}
+
+fn notice_resume_target(db: &Connection, notice: &Value) -> Result<Value> {
+    if let Some(target) = notice["resume_context"]
+        .as_str()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+    {
+        return Ok(target);
+    }
+    let (Some(workspace), Some(session)) = (
+        notice["workspace_id"].as_str(),
+        notice["session_id"].as_str(),
+    ) else {
+        return Ok(Value::Null);
+    };
+    let saved = rows(db, "SELECT DISTINCT tool,resume_cmd FROM ai_sessions WHERE workspace_id=? AND pty_session_id=? LIMIT 2", params![workspace,session])?;
+    let [entry] = saved.as_slice() else {
+        return Ok(Value::Null);
+    };
+    let command: Vec<_> = entry["resume_cmd"]
+        .as_str()
+        .unwrap_or_default()
+        .split_ascii_whitespace()
+        .collect();
+    let (tool, id) = match command.as_slice() {
+        ["claude", "--resume", id] => ("claude", id),
+        ["codex", "resume", id] => ("codex", id),
+        _ => return Ok(Value::Null),
+    };
+    if entry["tool"] != tool {
+        return Ok(Value::Null);
+    }
+    Ok(Uuid::parse_str(id).ok().map_or(
+        Value::Null,
+        |id| json!({"provider":tool,"id":id.to_string(),"legacy":true}),
+    ))
+}
+
 pub fn add_notification(db: &Connection, p: &Value) -> Result<(Value, bool)> {
     let ws = text(p, "workspace_id")?;
     let title = text(p, "title")?;
@@ -555,10 +650,13 @@ pub fn add_notification(db: &Connection, p: &Value) -> Result<(Value, bool)> {
         return Ok((duplicate, true));
     }
     let id = id();
+    let resume = &p["resume_context"];
+    let target = resume_context(&resume["provider"], &resume["id"], &resume["profile_id"])
+        .map(|value| value.to_string());
     db.execute(
-        &format!("INSERT INTO notifications(id,workspace_id,session_id,pane_id,kind,source_kind,title,body,level,created_at,dedup_key,signature_hash,source,task_report)
-                  VALUES(?,?,?,?,?,?,?,?,?,{NOW},?,?,?,?)"),
-        params![id,ws,sid,p["pane_id"].as_str(),kind,p["source_kind"].as_str().unwrap_or("cli"),title,body,p["level"].as_str().unwrap_or("info"),dedup,dedup,p["source"].as_str().unwrap_or("cli"),p.get("task_report").filter(|v| v.is_object()).map(Value::to_string)],
+        &format!("INSERT INTO notifications(id,workspace_id,session_id,pane_id,kind,source_kind,title,body,level,created_at,dedup_key,signature_hash,source,task_report,resume_context)
+                  VALUES(?,?,?,?,?,?,?,?,?,{NOW},?,?,?,?,?)"),
+        params![id,ws,sid,p["pane_id"].as_str(),kind,p["source_kind"].as_str().unwrap_or("cli"),title,body,p["level"].as_str().unwrap_or("info"),dedup,dedup,p["source"].as_str().unwrap_or("cli"),p.get("task_report").filter(|v| v.is_object()).map(Value::to_string),target],
     )?;
     Ok((notification(db, &id)?, false))
 }
@@ -566,6 +664,96 @@ pub fn add_notification(db: &Connection, p: &Value) -> Result<(Value, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_recovers_only_one_valid_target_for_its_terminal() -> Result<()> {
+        let db = open(Path::new(":memory:"))?;
+        let ws = dispatch(
+            &db,
+            "workspace.create",
+            &json!({"name":"Recovery","path":std::env::temp_dir()}),
+        )?;
+        let workspace = text(&ws["workspace"], "id")?;
+        let session = id();
+        let conversation = id();
+        let profile = id();
+        let (new, _) = add_notification(
+            &db,
+            &json!({
+                "workspace_id":workspace,"session_id":session,"title":"New",
+                "resume_context":{"provider":"codex","id":conversation,"profile_id":profile}
+            }),
+        )?;
+        let (old, _) = add_notification(
+            &db,
+            &json!({
+                "workspace_id":workspace,"session_id":session,"title":"Old"
+            }),
+        )?;
+        assert_eq!(
+            notice_resume_target(&db, &new)?,
+            json!({"provider":"codex","id":conversation,"profile_id":profile})
+        );
+        let replacement = id();
+        let link =
+            json!({"notification_id":new["id"],"workspace_id":workspace,"session_id":replacement});
+        assert!(dispatch(&db, "notify.resume_link", &link).is_err());
+        db.execute(
+            &format!("INSERT INTO sessions(id,workspace_id,pid,status,started_at) VALUES(?,?,1,'running',{NOW})"),
+            params![replacement,workspace],
+        )?;
+        dispatch(&db, "notify.resume_link", &link)?;
+        let linked = notification(&db, text(&new, "id")?)?;
+        assert_eq!(linked["session_id"], session);
+        assert_eq!(linked["resumed_session_id"], replacement);
+        assert!(notice_resume_target(&db, &old)?.is_null());
+        let insert = |candidate: &str| {
+            db.execute(
+            &format!("INSERT INTO ai_sessions(id,workspace_id,pty_session_id,tool,resume_cmd,detected_at) VALUES(?,?,?,?,?,{NOW})"),
+            params![id(),workspace,session,"codex",format!("codex resume {candidate}")],
+        )
+        };
+        insert(&conversation)?;
+        assert_eq!(
+            notice_resume_target(&db, &old)?,
+            json!({"provider":"codex","id":conversation,"legacy":true})
+        );
+        insert(&id())?;
+        assert!(notice_resume_target(&db, &old)?.is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn reading_session_history_keeps_stopped_panes_with_identical_commands() -> Result<()> {
+        let db = open(Path::new(":memory:"))?;
+        let ws = dispatch(
+            &db,
+            "workspace.create",
+            &json!({"name":"Same commands","path":std::env::temp_dir()}),
+        )?;
+        let workspace = text(&ws["workspace"], "id")?;
+        for pane in ["one", "two"] {
+            let session = id();
+            db.execute(
+                &format!("INSERT INTO sessions(id,workspace_id,pid,status,started_at,spawn_cmd) VALUES(?,?,1,'exited',{NOW},'powershell.exe')"),
+                params![session,workspace],
+            )?;
+            dispatch(
+                &db,
+                "pane.session.bind",
+                &json!({"workspace_id":workspace,"pane_id":pane,"session_id":session}),
+            )?;
+        }
+        let history = dispatch(&db, "session.history", &json!({"workspace_id":workspace}))?;
+        assert_eq!(history["sessions"].as_array().unwrap().len(), 2);
+        let panes = dispatch(
+            &db,
+            "pane.session.bindings",
+            &json!({"workspace_id":workspace}),
+        )?;
+        assert_eq!(panes["bindings"].as_array().unwrap().len(), 2);
+        Ok(())
+    }
 
     #[test]
     fn completed_history_survives_reopen_and_pages_within_workspace() -> Result<()> {
@@ -608,6 +796,23 @@ mod tests {
             .all(|r| !page.iter().any(|p| p["id"] == r["id"])));
         let other = dispatch(&db, "activity.history", &json!({"workspace_id":spaces[1]}))?;
         assert_eq!(other["items"][0]["body"], "Legacy result");
+        let timeline = dispatch(&db, "notify.history", &json!({}))?;
+        let page = timeline["items"].as_array().unwrap();
+        assert_eq!(page.len(), 50);
+        assert_eq!(timeline["has_more"], true);
+        assert!(page.iter().all(|r| r["read_at"].is_string()));
+        let cursor = page.last().unwrap();
+        let next = dispatch(
+            &db,
+            "notify.history",
+            &json!({"before_time":cursor["created_at"],"before_id":cursor["id"]}),
+        )?;
+        let tail = next["items"].as_array().unwrap();
+        assert_eq!(tail.len(), 6);
+        assert_eq!(next["has_more"], false);
+        assert!(tail
+            .iter()
+            .all(|r| !page.iter().any(|p| p["id"] == r["id"])));
         drop(db);
         std::fs::remove_dir_all(dir)?;
         Ok(())
@@ -674,11 +879,11 @@ mod tests {
         assert_eq!(
             db.query_row("SELECT MAX(version) FROM schema_versions", [], |r| r
                 .get::<_, u32>(0))?,
-            18
+            SCHEMA_VERSION
         );
         assert!(std::fs::read_dir(&root)?
             .filter_map(|e| e.ok())
-            .any(|e| e.file_name().to_string_lossy().contains("pre-v18")));
+            .any(|e| e.file_name().to_string_lossy().contains("pre-v19")));
         Ok(())
     }
 

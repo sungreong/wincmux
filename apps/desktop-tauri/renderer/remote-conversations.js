@@ -92,7 +92,7 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
     rows.replaceChildren(element("p", "conversation-empty", "대화 이력을 조회하고 있습니다…"));
     try {
       sameContext();
-      const result = await list(children.checked);
+      const result = await list(children.checked, current.accountProfiles);
       if (sequence !== generation || !dialog.open) return;
       sameContext();
       items = result.items ?? [];
@@ -106,16 +106,18 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
     if (busy) return;
     try {
       sameContext(); busy = true; render();
-      await resume(providerName, id);
+      await resume(providerName, id, current.accountProfiles);
       sameContext(); dialog.close();
     } catch (failure) { report(failure); }
     finally { busy = false; render(); }
   }
-  function open() {
+  function open(options = {}) {
     current = context();
     if (!current) return;
+    current.accountProfiles = options.accountProfiles;
     get("heading").textContent = `${current.title} · 이전 대화 불러오기`;
     search.value = provider.value = from.value = to.value = "";
+    if (options.provider) provider.value = options.provider;
     visibility.value = "visible"; favorites.checked = false;
     page = 1; items = []; error.hidden = true; warning.textContent = "";
     if (!dialog.open) dialog.showModal();

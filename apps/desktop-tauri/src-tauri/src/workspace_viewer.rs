@@ -203,6 +203,55 @@ fn extension_allowed(path: &Path, extensions: &[String]) -> bool {
             })
 }
 
+fn locate_terminal_path(root: &Path, p: &Value) -> Result<Value> {
+    let raw = relative(p, "absolutePath")?;
+    let path = Path::new(raw);
+    if raw.len() > 4096
+        || raw.chars().any(char::is_control)
+        || !path.is_absolute()
+        || path.components().any(|part| part == Component::ParentDir)
+    {
+        return Ok(json!({"kind":"outside"}));
+    }
+    #[cfg(windows)]
+    if !matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::UNC(_, _))
+    ) || path
+        .components()
+        .any(|part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(':')))
+    {
+        return Ok(json!({"kind":"unsupported"}));
+    }
+    let Ok(target) = path.canonicalize() else {
+        return Ok(json!({"kind":"unavailable"}));
+    };
+    let root = root.canonicalize()?;
+    let Ok(relative_path) = target.strip_prefix(root) else {
+        return Ok(json!({"kind":"outside"}));
+    };
+    let kind = if target.is_dir() {
+        "directory"
+    } else if !target.is_file() {
+        "unsupported"
+    } else if !extension_allowed(&target, &selected_extensions(p)?) {
+        "hidden"
+    } else {
+        "file"
+    };
+    Ok(json!({"kind":kind,"relativePath":relative_path.to_string_lossy().replace('\\', "/")}))
+}
+
+fn list_item(root: &Path, path: &Path, kind: Option<fs::FileType>) -> Value {
+    json!({
+        "name": path.file_name().unwrap_or_default().to_string_lossy(),
+        "relativePath": path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/"),
+        "directory": kind.is_some_and(|kind| kind.is_dir()),
+        "symlink": kind.is_some_and(|kind| kind.is_symlink())
+    })
+}
+
 fn list(root: &Path, p: &Value) -> Result<Value> {
     let canonical_root = root.canonicalize()?;
     let dir = inside(root, relative(p, "relativePath")?)?;
@@ -210,7 +259,7 @@ fn list(root: &Path, p: &Value) -> Result<Value> {
         return Err("not a folder".into());
     }
     let extensions = selected_extensions(p)?;
-    let mut entries = fs::read_dir(dir)?
+    let mut entries = fs::read_dir(&dir)?
         .filter(|entry| {
             entry.as_ref().map_or(true, |item| {
                 item.file_type().is_ok_and(|kind| kind.is_dir())
@@ -230,16 +279,29 @@ fn list(root: &Path, p: &Value) -> Result<Value> {
         })
     });
     let truncated = entries.len() > MAX_ENTRIES;
-    let items: Vec<Value> = entries.into_iter().take(MAX_ENTRIES).map(|entry| {
-        let ty = entry.file_type().ok();
-        let path = entry.path();
-        json!({
-            "name": entry.file_name().to_string_lossy(),
-            "relativePath": path.strip_prefix(&canonical_root).unwrap_or(&path).to_string_lossy().replace('\\', "/"),
-            "directory": ty.as_ref().is_some_and(|t| t.is_dir()),
-            "symlink": ty.as_ref().is_some_and(|t| t.is_symlink())
-        })
-    }).collect();
+    let mut items: Vec<Value> = entries
+        .into_iter()
+        .take(MAX_ENTRIES)
+        .map(|entry| list_item(&canonical_root, &entry.path(), entry.file_type().ok()))
+        .collect();
+    if let Some(name) = p["includeName"].as_str() {
+        let mut components = Path::new(name).components();
+        if matches!(components.next(), Some(Component::Normal(part)) if part == name)
+            && components.next().is_none()
+            && !items.iter().any(|item| item["name"] == name)
+        {
+            let path = dir.join(name);
+            if let Ok(metadata) = path.symlink_metadata() {
+                if metadata.is_dir() || extension_allowed(&path, &extensions) {
+                    items.push(list_item(
+                        &canonical_root,
+                        &path,
+                        Some(metadata.file_type()),
+                    ));
+                }
+            }
+        }
+    }
     Ok(json!({"items": items, "truncated": truncated}))
 }
 
@@ -476,14 +538,17 @@ fn preview(root: &Path, p: &Value) -> Result<Value> {
         return Ok(json!({"kind":"large", "size":size}));
     }
     let mut bytes = Vec::new();
-    fs::File::open(file)?
+    fs::File::open(&file)?
         .take(limit + 1)
         .read_to_end(&mut bytes)?;
     if bytes.contains(&0) {
         return Ok(json!({"kind":"binary", "size":size}));
     }
     match String::from_utf8(bytes) {
-        Ok(text) => Ok(json!({"kind":if html {"html"} else {"text"}, "size":size, "text":text})),
+        Ok(text) => Ok(
+            json!({"kind":if html {"html"} else {"text"}, "size":size, "text":text,
+            "vitePreview":html && crate::web_preview::project_dir(&file).is_some()}),
+        ),
         Err(_) => Ok(json!({"kind":"binary", "size":size})),
     }
 }
@@ -679,6 +744,7 @@ fn git_diff(root: &Path, p: &Value) -> Result<Value> {
 pub fn action(name: &str, root: &Path, p: &Value) -> Result<Value> {
     match name {
         "viewer-list" => list(root, p),
+        "viewer-locate-path" => locate_terminal_path(root, p),
         "viewer-search" => search(root, p),
         "viewer-preview" => preview(root, p),
         "viewer-copy" => copy(root, p),

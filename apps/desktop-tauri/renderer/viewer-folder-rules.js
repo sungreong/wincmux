@@ -99,6 +99,7 @@ window.wincmuxFolderRules = ({key, paths, trigger, workspaceName, changed}) => {
       localStorage.setItem(key()+".rules",JSON.stringify(draft.filter(r=>r.search || r.hide || defaults.includes(r.value))));
       localStorage.setItem(key(),JSON.stringify(draft.filter(r=>r.kind==="path" && r.hide).map(r=>r.value)));
       refresh(); dialog.close(); changed();
+      window.wincmuxToast.show("Folder filters applied.");
     } else dialog.close();
   };
   return { refresh, read };

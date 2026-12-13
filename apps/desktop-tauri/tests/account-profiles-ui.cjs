@@ -14,7 +14,7 @@ async function run() {
   const port = await portNumber();
   const fixtureDir = path.join(temp,"bin");
   fs.mkdirSync(fixtureDir);
-  fs.writeFileSync(path.join(fixtureDir,"claude.cmd"),'@echo off\r\nif "%1"=="" if exist "%CLAUDE_CONFIG_DIR%\\qa-user.txt" (node "%~dp0qa-claude.cjs" & exit /b 0)\r\nif "%2"=="status" (echo {"loggedIn":true,"email":"local@example.org"} & exit /b 0)\r\nexit /b 1\r\n');
+  fs.writeFileSync(path.join(fixtureDir,"claude.cmd"),'@echo off\r\nif "%1"=="--session-id" (echo PROFILE_DIR=%CLAUDE_CONFIG_DIR% & exit /b 0)\r\nif "%1"=="" if exist "%CLAUDE_CONFIG_DIR%\\qa-user.txt" (node "%~dp0qa-claude.cjs" & exit /b 0)\r\nif "%2"=="status" (echo {"loggedIn":true,"email":"local@example.org"} & exit /b 0)\r\nexit /b 1\r\n');
   fs.writeFileSync(path.join(fixtureDir,"qa-claude.cjs"),`
     const fs = require("node:fs"), path = require("node:path");
     const dir = process.env.CLAUDE_CONFIG_DIR;
@@ -30,9 +30,10 @@ async function run() {
     }
   `);
   fs.writeFileSync(path.join(fixtureDir,"codex.cmd"),'@echo off\r\nif "%2"=="--device-auth" (echo LOGIN_TERMINAL_READY & exit /b 0)\r\nif exist "%CODEX_HOME%\\auth.json" exit /b 0\r\nexit /b 1\r\n');
-  const child = spawn(path.join(root,"apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe"),["--benchmark-hidden"],{
-    windowsHide:true,stdio:"ignore",env:{...process.env, Path:fixtureDir+";"+process.env.Path, ANTHROPIC_API_KEY:"fixture-only",OPENAI_API_KEY:"fixture-only",
-      WINCMUX_TAURI_DATA_DIR:path.join(temp,"data"),WINCMUX_TAURI_PIPE:"\\\\.\\pipe\\wincmux-accounts-"+randomUUID(),
+  const pipe = "\\\\.\\pipe\\wincmux-accounts-"+randomUUID();
+  const child = spawn(process.env.WINCMUX_ACTIVITY_TEST_EXE || path.join(root,"apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe"),["--benchmark-hidden"],{
+    windowsHide:true,stdio:"ignore",env:{...process.env, ...(process.argv.includes("--live-usage") ? {} : {Path:fixtureDir+";"+process.env.Path, CLAUDE_CONFIG_DIR:path.join(temp,"default-claude"),CODEX_HOME:path.join(temp,"default-codex"),CLAUDE_CODE_OAUTH_TOKEN:"",ANTHROPIC_API_KEY:"fixture-only",OPENAI_API_KEY:"fixture-only"}),
+      WINCMUX_TAURI_DATA_DIR:path.join(temp,"data"),WINCMUX_TAURI_PIPE:pipe,
       WEBVIEW2_USER_DATA_FOLDER:path.join(temp,"webview"),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port="+port+" --remote-debugging-address=127.0.0.1 --disable-background-timer-throttling"}
   });
   let cdp;
@@ -44,9 +45,190 @@ async function run() {
       await require("./account-docker-ui.cjs")(cdp,port,child,artifacts);
       return;
     }
+    if (process.argv.includes("--profile-renewal")) {
+      await ev(`window.profileTest={scope:"qa",workspace:"qa",label:"로컬 Windows 사용자"};
+        const rows=[{id:"work",name:"업무용"},{id:"personal",name:"개인 프로젝트"}];
+        localStorage.setItem("wincmux.accounts.v1."+JSON.stringify(["qa","codex"]),JSON.stringify(rows));
+        window.renewedProfile=null;
+        window.openProfiles=()=>wincmuxAccounts.manage(profileTest,async(tool,id)=>{
+          window.renewedProfile=id;
+          return {focus(){}};
+        },"codex",async(tool,id,usage)=>{
+          if(!usage) return {authenticated:true,email:(id||"default")+"@example.org"};
+          if(id==="personal" && renewedProfile!==id) return {state:"expired",windows:[]};
+          return {state:"ok",windows:[{name:18000,percent:18,reset:1796529600},{name:604800,percent:42,reset:1796961600}]};
+        });
+        openProfiles()`);
+      await until(()=>ev('document.querySelector("[data-account-id=personal] button[data-renew=true]")?.offsetWidth>0'),"expired profile offers reauthentication");
+      assert.equal(await ev('document.querySelector("[data-account-id=personal] .profile-email").textContent'),"personal@example.org");
+      assert.equal(await ev('document.querySelector("[data-account-id=work] progress").value'),18);
+      await until(()=>ev('document.querySelector(".account-dialog .ui-toast:not([hidden])[data-severity=warning]")?.textContent.includes("개인 프로젝트")'),"expiry toast appears above the manager");
+      assert.match(await ev('document.querySelector(".account-dialog .ui-toast").textContent'),/인증 만료|Authorization expired/);
+      const clip=await ev('(()=>{const r=document.querySelector(".account-dialog").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()');
+      const shot=await cdp.request("Page.captureScreenshot",{format:"png",clip});
+      fs.writeFileSync(path.join(artifacts,"profile-renewal.png"),Buffer.from(shot.data,"base64"));
+      await ev('document.querySelector("[data-account-id=personal] button[data-renew=true]").click()');
+      await until(()=>ev('renewedProfile==="personal" && !document.querySelector(".account-dialog[open]")'),"correct profile login opened despite connected status");
+      await ev('openProfiles()');
+      await until(()=>ev('document.querySelector("[data-account-id=personal] progress")?.value===18'),"renewed profile automatically shows its usage");
+      await ev(`document.querySelector(".account-dialog").close();
+        window.qaProfileTrigger=document.createElement("button");
+        window.qaCalls=[];
+        window.qaContext={scope:"qa-background",workspace:"project-a",scopeLabel:"QA"};
+        wincmuxAccounts.watchRenewal(()=>qaContext,async(ctx,tool,id,usage)=>{
+          qaCalls.push([tool,id,usage]);
+          if(tool==="codex") return {state:"signed_out"};
+          return usage ? {state:"expired"} : {authenticated:true,email:"default@example.org"};
+        },qaProfileTrigger)`);
+      await until(()=>ev('document.querySelector(".ui-toast:not([hidden])")?.textContent.includes("QA · Claude Code")'),"expired default account warning");
+      assert.equal(await ev('qaProfileTrigger.querySelector(".account-renewal-badge").textContent'),"1");
+      assert.equal(await ev('qaCalls.length'),3);
+      await ev('qaContext.workspace="project-b";window.dispatchEvent(new Event("wincmux-profile-context"));window.dispatchEvent(new Event("focus"))');
+      await new Promise(resolve=>setTimeout(resolve,350));
+      assert.equal(await ev('qaCalls.length'),3,"same environment does not check again on workspace switch");
+      console.log("Expired profile and default account warnings, renewal, signed-out suppression and workspace deduplication verified");
+      return;
+    }
     const ws=(await ev("rpc('workspace.create',"+JSON.stringify({name:"결제 서비스",path:temp,backend:"custom"})+")")).workspace.id;
     await ev("loadWorkspaces().then(()=>switchWorkspace("+JSON.stringify(ws)+"))");
     await until(()=>ev('document.querySelectorAll(".account-launch-pair").length>=2'),"launch buttons");
+    if (process.argv.includes("--mcp-profiles")) {
+      const pro = randomUUID(), alternate = randomUUID(), blocked = randomUUID();
+      const setStorage = (parts, value) => {
+        const key = "wincmux.accounts.v1." + JSON.stringify(parts);
+        return ev(`localStorage.setItem(${JSON.stringify(key)},${JSON.stringify(JSON.stringify(value))});
+          window.dispatchEvent(new StorageEvent("storage",{key:${JSON.stringify(key)}})); true`);
+      };
+      const previous = process.env.WINCMUX_TAURI_PIPE;
+      process.env.WINCMUX_TAURI_PIPE = pipe;
+      const { callTool, coreCall } = require("../../../bridge/mcp/server.cjs");
+      if (previous === undefined) delete process.env.WINCMUX_TAURI_PIPE;
+      else process.env.WINCMUX_TAURI_PIPE = previous;
+      const scope = { workspace_id: ws, provider: "claude" };
+      const catalog = () => coreCall("account.catalog.list", scope);
+      await setStorage(["local","claude"], [
+        { id: pro, name: "기본 Pro" }, { id: alternate, name: "업무" },
+        { id: blocked, name: "중복 계정", duplicate: true },
+      ]);
+      await until(async () => (await catalog()).default_id === pro, "default Claude profile mirrors the WebView");
+      const status = await callTool("wincmux_list_account_profiles", scope);
+      assert.equal(status.profiles.find(item => item.id === pro).auth_state, "signed_in");
+      assert.equal(status.profiles.find(item => item.id === blocked).usable, false);
+      await assert.rejects(callTool("wincmux_start_terminal", { workspace_id: ws, agent: "claude", profile_id: blocked }), /duplicate_account/);
+      await setStorage(["local",ws,"claude"], alternate);
+      await until(async () => (await catalog()).default_id === alternate, "workspace override propagated");
+      for (const [profile_id, expected] of [[undefined, alternate], [pro, pro]]) {
+        const launch = await callTool("wincmux_start_terminal", { workspace_id: ws, agent: "claude", profile_id });
+        assert.equal(launch.profile.id, expected);
+        await until(async () => (await coreCall("session.tail", {session_id: launch.session_id})).output.includes(
+          "PROFILE_DIR=" + path.join(temp,"data","accounts","claude",expected)
+        ), "launched CLI receives selected account directory");
+      }
+      await setStorage(["local",ws,"claude"], null);
+      await until(async () => (await callTool("wincmux_list_account_profiles", {...scope, check_auth:false})).default_id === "environment", "explicit environment default");
+      console.log("Verified WebView profile sync, MCP CLI status, workspace default, blocked profile, explicit override, and launched environment");
+      return;
+    }
+    if (process.argv.includes("--login-first")) {
+      await ev(`window.signedEmail=null;
+        window.rows=tool=>JSON.parse(localStorage.getItem("wincmux.accounts.v1."+JSON.stringify(["identity-test",tool]))||"[]");
+        window.manager=tool=>wincmuxAccounts.manage({scope:"identity-test",workspace:"ws",label:"QA"},
+          async()=>({focus(){}}),tool,async(provider,id,usage)=>usage?{state:"ok",windows:[]}:
+          {authenticated:!!id,email:signedEmail})`);
+      const add = async tool => {
+        await ev('manager('+JSON.stringify(tool)+');document.querySelector(".account-dialog[open] .profile-add").click()');
+        await until(()=>ev('!document.querySelector(".account-dialog[open]")'),"login opened");
+      };
+      for(const tool of ["claude","codex"]) {
+        await ev("signedEmail=null");
+        await add(tool);
+        await new Promise(resolve=>setTimeout(resolve,2200));
+        assert.equal(await ev("rows("+JSON.stringify(tool)+").length"),0);
+        await ev('signedEmail="Person@Example.org"');
+        await until(()=>ev('rows('+JSON.stringify(tool)+')[0]?.name==="person@example.org"'),"email becomes first name");
+        await ev('manager('+JSON.stringify(tool)+');document.querySelector(".account-dialog[open] .profile-options").open=true;document.querySelector(".account-dialog[open] .profile-menu-actions button").click();document.querySelector(".account-dialog[open] input").value="업무";document.querySelector(".account-dialog[open] form").requestSubmit();document.querySelector(".account-dialog[open]").close()');
+        await ev('signedEmail="PERSON@example.ORG"');
+        await add(tool);
+        await until(()=>ev('document.querySelector(".account-dialog[open]")?.textContent.includes("이미 등록된 계정")'),"duplicate blocked");
+        assert.deepEqual(await ev('rows('+JSON.stringify(tool)+').map(r=>[r.name,r.loginEmail])'),[["업무","person@example.org"]]);
+        await ev('document.querySelector(".account-dialog[open]").close()');
+      }
+      console.log("Verified login-first naming, nickname persistence and per-provider uniqueness");return;
+    }
+    if (process.argv.includes("--account-cache")) {
+      await cdp.request("Emulation.setDeviceMetricsOverride",{width:1200,height:850,deviceScaleFactor:1,mobile:false});
+      await ev(`window.usageReads=[];window.returnLimited=false;
+        const ctx={scope:"cache-test",workspace:"test",label:"로컬 Windows 사용자"};
+        const profiles=[{id:"alias",name:"개인",duplicate:"old",expected:" ME@EXAMPLE.ORG "},{id:"team",name:"업무"},{id:"wrong",name:"테스트",expected:"old@example.org"}];
+        localStorage.setItem("wincmux.accounts.v1."+JSON.stringify([ctx.scope,"claude"]),JSON.stringify(profiles));
+        window.openCacheTest=()=>wincmuxAccounts.manage(ctx,()=>{},"claude",async(tool,id,usage)=>{
+          if(!usage) return {authenticated:true,email:id==="team"?"team@example.org":"me@example.org",quota_scope:id==="team"?"team":"personal"};
+          usageReads.push(id);
+          return returnLimited?{state:"limited",retry_after:120}:{state:"ok",windows:[{name:"five_hour",percent:id==="team"?44:16},{name:"seven_day",percent:31}]};
+        });openCacheTest()`);
+      const done=()=>until(()=>ev('document.querySelector(".account-dialog[open] [data-account-id=wrong] .profile-usage")?.textContent.includes("old@example.org")'),"actual and registered email shown");
+      await done();
+      assert.deepEqual(await ev("usageReads"),[null,"team"]);
+      assert.ok(await ev(`(()=>{
+        const row=document.querySelector(".account-dialog[open] [data-account-id=alias]");
+        const action=row.querySelector("button");
+        const before=action.getBoundingClientRect();
+        const menu=row.querySelector("details");
+        menu.open=true;
+        const after=action.getBoundingClientRect();
+        const visible=menu.querySelector(".profile-menu-actions").getBoundingClientRect().height>0;
+        menu.open=false;
+        return visible && before.height===after.height && before.y===after.y &&
+          !menu.querySelector(".profile-menu-actions").getBoundingClientRect().height;
+      })()`),"menu opens without stretching the usage button");
+      assert.match(await ev('document.querySelector(".account-dialog[open] [data-account-id=alias] .profile-usage").textContent'),/동일 계정/);
+      await ev('document.querySelector(".account-dialog[open]").close();openCacheTest()');
+      await done();
+      assert.deepEqual(await ev("usageReads"),[null,"team"]);
+      assert.equal(await ev('document.querySelector("[data-account-id=wrong] progress")'),null);
+      const shot=await ev('(()=>{const r=document.querySelector(".account-dialog[open]").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()');
+      fs.writeFileSync(path.join(artifacts,"compact-profile-list.png"),Buffer.from((await cdp.request("Page.captureScreenshot",{format:"png",clip:shot})).data,"base64"));
+      await ev('window.returnLimited=true;const priorNow=Date.now;Date.now=()=>priorNow()+310000;document.querySelector(".account-environment button").click()');
+      await until(()=>ev('document.querySelector(".account-environment .profile-usage").textContent.includes("다음 조회")'),"retry window");
+      assert.equal(await ev('document.querySelector(".account-environment progress").value'),16);
+      await ev('document.querySelector(".account-dialog[open] [data-account-id=team] button").click()');
+      await until(()=>ev('document.querySelector(".account-dialog[open] [data-account-id=team] .profile-usage").textContent.includes("다음 조회")'),"cooldown across profiles");
+      assert.deepEqual(await ev("usageReads"),[null,"team",null]);
+      console.log("Shared quota, separate organizations, email adoption, cache time and 429 cooldown passed");return;
+    }
+    if (process.argv.includes("--live-usage")) {
+      await ev(`window.liveQuota=new Map(); const rawRpc=rpc; rpc=async(method,params)=>{
+        const value=await rawRpc(method,params);
+        if(method==="account.status" && params.usage) liveQuota.set(params.tool,value);
+        return value;
+      }`);
+      await ev('document.querySelector("#localAccountManager").click()');
+      await until(()=>ev('!!document.querySelector(".quota-refresh")'),"account manager");
+      await ev('document.querySelector(".quota-refresh").click()');
+      await until(()=>ev('liveQuota.size===2 && [...document.querySelectorAll(".account-usage-row")].every(row=>!row.querySelector("button").disabled)'),"both live usage reads completed",90000);
+      for (const [index,tool] of ["claude","codex"].entries()) {
+        const matches=await ev(`(async()=>{
+          const {windows,state}=liveQuota.get(${JSON.stringify(tool)});
+          const rows=[...document.querySelectorAll(".account-usage-row")[${index}].querySelectorAll(".quota-window")];
+          if(state==="expired") return !!document.querySelectorAll(".account-usage-row")[${index}].querySelector("button[data-renew=true]:not([hidden])") && rows.length===0;
+          if(state!=="ok") return false;
+          return rows.length===windows.length && windows.every((w,i)=>{
+            const date=w.reset==null?null:new Date(typeof w.reset==="number"?w.reset*1000:w.reset);
+            return rows[i].querySelector("progress").value===w.percent && (!date || rows[i].querySelector("small").textContent.includes(date.toLocaleString()));
+          });
+        })()`);
+        assert.ok(matches,tool+" usage and reset match live adapter");
+      }
+      console.log("Live account usage states matched WebView",await ev('Object.fromEntries([...liveQuota].map(([tool,result])=>[tool,result.state]))'));return;
+    }
+    if (process.argv.includes("--custom")) {
+      const receipt=path.join(temp,"custom-started");
+      await require("./custom-account-check.cjs")(cdp,"#localAccountManager",
+        [process.execPath,"-e","require('fs').writeFileSync("+JSON.stringify(receipt)+",'ok')"],
+        [process.execPath,"-e",'console.log(JSON.stringify({windows:[{name:"weekly",percent:37,reset:1796961600}]}))'],
+        ()=>fs.existsSync(receipt));
+      console.log("Custom local provider launch and live quota command passed");return;
+    }
     const ids={claude:randomUUID(),codex:randomUUID()};
     const probe = (tool,id) => ev("rpc('account.status',"+JSON.stringify({tool,account_profiles:{[tool]:id}})+")");
     assert.deepEqual(await probe("claude",ids.claude),{authenticated:true,email:"local@example.org"});
@@ -55,7 +237,7 @@ async function run() {
     fs.writeFileSync(path.join(temp,"data","accounts","codex",ids.codex,"auth.json"),JSON.stringify({tokens:{id_token:"test."+claim+".fixture"}}));
     assert.deepEqual(await probe("codex",ids.codex),{authenticated:true,email:"local@example.org"});
     await ev("window.qaCtx="+JSON.stringify({scope:"local",workspace:ws,label:"결제 서비스"})+";window.qaIds="+JSON.stringify(ids));
-    await ev(`wincmuxAccounts.manage(qaCtx,()=>{},"all",async (tool,id,usage)=>usage
+    await ev(`wincmuxAccounts.manage({...qaCtx,scope:"usage-fixture"},()=>{},"all",async (tool,id,usage)=>usage
       ? {state:"ok",windows:[{name:18000,percent:18,reset:1796529600},{name:604800,percent:42,reset:1796961600}]}
       : {authenticated:true,email:tool+"@example.org"})`);
     await ev('document.querySelector(".quota-refresh").click()');
@@ -70,14 +252,6 @@ async function run() {
     await ev(`for(const tool of ["claude","codex"]){const key=parts=>"wincmux.accounts.v1."+JSON.stringify(parts);localStorage.setItem(key(["local",tool]),JSON.stringify([{id:qaIds[tool],name:"개인 프로젝트 전용 프로필".repeat(4),duplicate:tool==="claude"?"환경 기본":""}]));localStorage.setItem(key(["local",qaCtx.workspace,tool]),JSON.stringify(qaIds[tool]));} localStorage.setItem("wincmux.ui.language","ko");`);
     await ev('document.getElementById("localAccountManager").click()');
     await until(()=>ev('document.querySelectorAll(".account-usage-row").length===4'),"both providers and their default accounts");
-    await ev('document.querySelectorAll(".account-usage-heading button")[3].click()');
-    const stage = value => ev('document.querySelector(".account-dialog textarea").value='+JSON.stringify(value)+';document.querySelector(".account-dialog form").requestSubmit()');
-    await stage("Work, work@example.org\nOther, WORK@example.org");
-    assert.equal(await ev('JSON.parse(localStorage.getItem("wincmux.accounts.v1."+JSON.stringify(["local","codex"]))).length'),1);
-    await stage("Work, work@example.org\nPersonal, home@example.org");
-    assert.equal(await ev('document.querySelectorAll(".account-usage-row").length'),6);
-    await ev('[...document.querySelectorAll(".account-usage-row")].find(row=>row.textContent.includes("work@example.org")).querySelector("button").click()');
-    await until(()=>ev('[...document.querySelectorAll(".account-usage-row")].some(row=>row.textContent.includes("work@example.org") && row.textContent.includes("로그인 필요"))'),"profile without credentials");
     await ev('document.querySelector(".account-dialog nav button:nth-child(2)").click()');
     await until(()=>ev('!!document.querySelector(".account-dialog[open] .account-row")'),"manager");
     await until(()=>ev('wincmuxLocalAccounts.selection(qaCtx.workspace).claude===qaIds.claude').catch(()=>false),"restore existing Claude profile even when default has same email");
@@ -92,11 +266,14 @@ async function run() {
 
       const shot=await cdp.request("Page.captureScreenshot",{format:"png",fromSurface:true});
       fs.writeFileSync(path.join(artifacts,label+"-"+width+".png"),Buffer.from(shot.data,"base64"));
+      if(errors[2]) console.log(await ev(`(()=>{const items=[...document.querySelectorAll(".account-dialog[open] :is(button,select,input)")].filter(n=>n.offsetWidth);return items.flatMap((a,i)=>items.slice(i+1).filter(b=>{const x=a.getBoundingClientRect(),y=b.getBoundingClientRect();return Math.min(x.right,y.right)-Math.max(x.left,y.left)>1 && Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top)>1}).map(b=>[a.textContent,b.textContent]))})()`));
       assert.deepEqual(errors,[false,false,false],label+" "+width+" "+JSON.stringify(errors));
     }
     for(const [w,h] of sizes) await measure("manager",w,h);
-    await ev('document.querySelector(".account-dialog section > button").click()');
-    for (const width of [360,420,760,1440,2560]) await measure("registration",width,740);
+    await ev('document.querySelector(".account-row .profile-options").open=true;document.querySelector(".profile-menu-actions button").click()');
+    for (const width of [360,420,760,1440,2560]) await measure("nickname",width,740);
+    await ev('document.querySelector(".account-dialog input").value="Work";document.querySelector(".account-dialog form").requestSubmit()');
+    assert.equal(await ev('document.querySelector(".account-row strong").textContent'),"Work");
     await ev('document.querySelector(".account-dialog").close();wincmuxAccounts.choose(qaCtx,"codex",qaIds.codex,()=>{},true,document.querySelector(".account-launch-pair .account-trigger"))');
     await measure("switch",420,640);
     await ev('document.querySelector(".account-dialog section button:last-child").click()');
@@ -133,7 +310,7 @@ async function run() {
       await ev('document.querySelector(".account-dialog[open] nav button:last-child").click()');
     };
     await openManager();
-    await ev('document.querySelector(".account-dialog section > button").click();document.querySelector(".account-dialog input").value="Retry sign-in";document.querySelector(".account-dialog form").requestSubmit()');
+    await ev('document.querySelector(".account-dialog[open] .profile-add").click()');
     async function waitForLogin(previous) {
       await until(async()=>{
         const detail=await ev('document.querySelector(".account-dialog[open] [role=alert]")?.textContent');
@@ -154,7 +331,7 @@ async function run() {
     const first=await waitForLogin(sid);
     await ev("rpc('session.close',{session_id:"+JSON.stringify(first)+"})");
     await openManager();
-    await ev('[...document.querySelectorAll(".account-row")].find(row=>row.querySelector("strong").textContent==="Retry sign-in").querySelector("button:nth-of-type(2)").click()');
+    await ev('document.querySelector(".account-dialog[open] .profile-add").click()');
     await waitForLogin(first);
     await ev('localStorage.removeItem("wincmux.accounts.v1."+JSON.stringify(["local","claude"]));document.getElementById("localAccountManager").click()');
     await ev('document.querySelector(".account-dialog nav button:nth-child(2)").click()');
@@ -162,9 +339,9 @@ async function run() {
     await ev('document.querySelector(".account-environment button").click()');
     await until(()=>ev('document.querySelector(".account-environment p").textContent==="local@example.org"'),"default CLI email");
     assert.equal(await ev('document.querySelectorAll(".account-row").length'),0);
-    await ev('document.querySelector(".account-dialog section > button").click();document.querySelector(".account-dialog input").value="My first profile";document.querySelector(".account-dialog input[type=email]").value="local@example.org";document.querySelector(".account-dialog form").requestSubmit()');
+    await ev('document.querySelector(".account-dialog[open] .profile-add").click()');
     await until(()=>ev('!document.querySelector(".account-dialog[open]")'),"first named profile accepted");
-    await until(()=>ev('JSON.parse(localStorage.getItem("wincmux.accounts.v1."+JSON.stringify(["local","claude"]))).some(row=>row.name==="My first profile" && !row.pending && !row.duplicate && !row.mismatch)'),"profile matching local account is available",30000);
+    await until(()=>ev('(JSON.parse(localStorage.getItem("wincmux.accounts.v1."+JSON.stringify(["local","claude"])))||[]).some(row=>row.name==="local@example.org" && !row.pending && !row.duplicate && !row.mismatch)'),"profile matching local account is available",30000);
     const firstClaude = await ev('JSON.parse(localStorage.getItem("wincmux.accounts.v1."+JSON.stringify(["local","claude"])))[0].id');
     const secondClaude = randomUUID();
     for (const [id,email] of [[firstClaude,"account-a@example.invalid"],[secondClaude,"account-b@example.invalid"]]) {

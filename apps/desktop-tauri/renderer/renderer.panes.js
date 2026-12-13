@@ -1074,6 +1074,9 @@ async function renderPaneOverlayRecentSessions(view, mode) {
     const form = document.createElement("form");
     form.className = "pane-terminal-overlay-command";
     form.innerHTML = '<input class="pane-terminal-overlay-command-input" placeholder="claude / codex / pwsh" /><button class="pane-terminal-overlay-command-run" type="submit">Run</button>';
+    const run = form.querySelector("button");
+    run.disabled=true;
+    form.oninput=()=>{run.disabled=!form.querySelector("input").value.trim();};
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -2602,11 +2605,21 @@ function bindTerminalPrompt() {
     error.textContent = message;
     error.hidden = !message;
   };
+  const waiting = $("terminalFollowupQueue");
+  const updateSendLabel = () => {
+    const agent = state.agentStates.get(target?.sessionId);
+    const queued = waiting.dataset.sessionId === target?.sessionId && waiting.dataset.whenReady === "true";
+    let label = "전송 / 대기열";
+    if (queued || agent?.state === "working") label = "대기열에 추가";
+    else if (agent?.terminal_ready === true) label = agent.terminal_prompt_empty ? "전송" : "대기열에 추가";
+    send.textContent = commandInput.mode() === "command" ? "CLI 명령 실행" : editor.value.trim() ? label : "터미널 제출";
+  };
+  waiting.addEventListener("queuechange", updateSendLabel);
   const updateInsertActions = () => {
     const hasLineBreaks = /[\n\t]/.test(editor.value);
     insert.textContent = "삽입만";
     insert.title = hasLineBreaks ? "줄바꿈과 들여쓰기를 유지해 삽입합니다. 제출하지 않습니다." : "입력 내용을 삽입합니다. 제출하지 않습니다.";
-    send.textContent = commandInput.mode() === "command" ? "CLI 명령 실행" : editor.value ? "전송 / 대기열" : "터미널 제출";
+    updateSendLabel();
     insertSingleLine.hidden = multilineHint.hidden = !hasLineBreaks;
     editor.style.height = "auto";
     const card = composer.parentElement;
@@ -2630,6 +2643,7 @@ function bindTerminalPrompt() {
     commandInput.setActive(Boolean(view?.sessionId && !view.detached && provider));
     if (provider) commandInput.setProvider(provider);
     if (beforeMode !== commandInput.mode()) updateInsertActions();
+    else updateSendLabel();
   };
   syncTerminalPrompt = () => {
     if (writing || (composing && editor.isConnected)) return;
@@ -3381,8 +3395,20 @@ function renderPaneNode(node, paneMap, hosts) {
 }
 
 function createPaneView(paneId, host) {
-  const fontSize = currentPaneFontSize(state.selectedWorkspaceId, paneId);
-  const links = window.wincmuxTerminalLinks.create((error) => setStatus(`링크를 열지 못했습니다: ${error?.message ?? error}`, true));
+  const workspaceId = state.selectedWorkspaceId;
+  const fontSize = currentPaneFontSize(workspaceId, paneId);
+  const links = window.wincmuxTerminalLinks.create(
+    error => {
+      setStatus(`링크를 열지 못했습니다: ${error?.message ?? error}`, true);
+      window.wincmuxToast.linkError(error);
+    },
+    (path, line) => window.wincmuxWorkspaceViewer.revealPath(path, workspaceId, line),
+    "windows",
+    {
+      root: () => selectedWorkspace()?.id === workspaceId ? selectedWorkspace().path : null,
+      search: name => window.wincmuxWorkspaceViewer.findTerminalPaths(name, workspaceId)
+    }
+  );
   const term = new window.Terminal({
     linkHandler: links.handler,
     allowProposedApi: true,
@@ -4391,6 +4417,8 @@ async function openSessionPicker(paneId, anchorBtn) {
   const runBtn = document.createElement("button");
   runBtn.className = "session-run-btn";
   runBtn.textContent = "Run";
+  runBtn.disabled=true;
+  cmdInput.oninput=()=>{runBtn.disabled=!cmdInput.value.trim();};
 
   async function runNewSession() {
     const raw = cmdInput.value.trim();

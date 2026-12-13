@@ -68,10 +68,13 @@
     grouping: ["Group by", [["workspace","Workspace"], ["none","Combined list"]]]
   };
 
+  function activityTool(row) {
+    const provider = row.provider || row.conversationProvider || row.setupProvider;
+    return providerName(provider) ? provider : "other";
+  }
+
   function matchesActivity(row, filters) {
-      const provider = row.provider || row.conversationProvider || row.setupProvider;
-      const tool = ["codex","claude"].includes(provider) ? provider : "other";
-      if (filters.tool !== "all" && filters.tool !== tool) return false;
+      if (filters.tool !== "all" && filters.tool !== activityTool(row)) return false;
       switch (filters.status) {
         case "unread": return row.completedAt && !row.resultRead;
         case "read": return row.completedAt && row.resultRead;
@@ -381,5 +384,5 @@
     select(false);
     return refresh;
   }
-  window.wincmuxActivity = { mount, summary, renderSummary, description, providerName, setupProvider, stateLabel, matchesActivity };
+  window.wincmuxActivity = { mount, summary, renderSummary, description, providerName, setupProvider, stateLabel, activityTool, matchesActivity };
 })();

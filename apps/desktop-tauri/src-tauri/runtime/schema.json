@@ -103,6 +103,11 @@
       "CREATE INDEX IF NOT EXISTS idx_task_history ON notifications(workspace_id,created_at DESC,id DESC) WHERE kind='task_done'",
       "CREATE INDEX IF NOT EXISTS idx_task_history_all ON notifications(created_at DESC,id DESC) WHERE kind='task_done'",
       "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(18,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    ],
+    "19": [
+      "ALTER TABLE notifications ADD COLUMN resume_context TEXT",
+      "ALTER TABLE notifications ADD COLUMN resumed_session_id TEXT",
+      "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(19,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
     ]
   }
 }

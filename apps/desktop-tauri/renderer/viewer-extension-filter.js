@@ -65,15 +65,24 @@ window.wincmuxViewerExtensions = (trigger, onChange) => {
   });
   clear.addEventListener("click", () => { for (const input of inputs.values()) input.checked = false; updateCount(); });
   cancel.addEventListener("click", () => dialog.close());
+  const publish = () => {
+    const extensions = [...selected];
+    localStorage.setItem(key, extensions.join(","));
+    updateTrigger();
+    onChange();
+    window.wincmuxToast.show(extensions.length
+      ? `Showing only ${extensions.map(name => "." + name).join(", ")} files.`
+      : "Extension filter cleared. Showing all file types.");
+  };
   apply.addEventListener("click", () => {
     selected.clear();
     for (const [name, input] of inputs) if (input.checked) selected.add(name);
-    localStorage.setItem(key, [...selected].join(","));
-    updateTrigger();
     dialog.close();
-    onChange();
+    publish();
   });
   dialog.addEventListener("close", () => trigger.focus());
   updateTrigger();
-  return { values: () => [...selected] };
+  return { values: () => [...selected], remove(name) {
+    if (selected.delete(name)) publish();
+  } };
 };

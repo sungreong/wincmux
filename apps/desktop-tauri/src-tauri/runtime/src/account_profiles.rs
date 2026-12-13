@@ -1,7 +1,37 @@
-use serde_json::Value;
-use std::{fs, io::Write, path::PathBuf};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{collections::HashMap, fs, io::Write, path::PathBuf};
+use uuid::Uuid;
 
 const TOOLS: [(&str, &str); 2] = [("claude", "CLAUDE_CONFIG_DIR"), ("codex", "CODEX_HOME")];
+
+#[derive(Deserialize, Serialize)]
+struct AccountProfile {
+    id: Uuid,
+    name: String,
+    blocked: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AccountCatalog {
+    entries: HashMap<String, Vec<AccountProfile>>,
+    defaults: Vec<(String, String, Option<Uuid>)>,
+    fallback: HashMap<String, Option<Uuid>>,
+}
+
+impl AccountCatalog {
+    pub(crate) fn list(&self, workspace: &str, provider: &str) -> Value {
+        let saved = self
+            .defaults
+            .iter()
+            .find(|(id, tool, _)| id == workspace && tool == provider);
+        let default_id = match saved {
+            Some((_, _, id)) => *id,
+            None => self.fallback.get(provider).copied().flatten(),
+        };
+        json!({"profiles_loaded": true, "default_id": default_id, "profiles": self.entries.get(provider).map(Vec::as_slice).unwrap_or_default()})
+    }
+}
 
 // A named account uses the CLI login stored in its own directory.
 pub fn inherited_tokens(key: &str) -> &'static [&'static str] {

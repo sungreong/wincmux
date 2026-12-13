@@ -1,4 +1,4 @@
-.reminder-dialog { margin: auto; padding: 0; width: min(980px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; border: 1px solid var(--border-default); border-radius: var(--radius-dialog); background: var(--surface-panel); color: var(--text-primary); }
+.reminder-dialog { margin: auto; padding: 0; box-sizing: border-box; min-width: 0; width: min(1080px, calc(100vw - 24px)); max-width: calc(100vw - 24px); container-type: inline-size; max-height: calc(100vh - 40px); overflow: auto; border: 1px solid var(--border-default); border-radius: var(--radius-dialog); background: var(--surface-panel); color: var(--text-primary); }
 .reminder-dialog::backdrop { background: rgb(0 0 0 / 65%); }
 .reminder-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 24px; border-bottom: 1px solid var(--border-default); }
 .reminder-header h2 { font-size: var(--type-title); margin-bottom: 7px; }
@@ -8,7 +8,7 @@
 .reminder-settings input:not([type="checkbox"]) { width: 150px; padding: 6px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-control); background: var(--surface-panel); color: var(--text-primary); }
 .reminder-settings small { color: var(--text-secondary); }
 .reminder-settings button { margin-left: auto; }
-.reminder-body { display: grid; grid-template-columns: minmax(260px, 42%) minmax(0, 1fr); min-height: 490px; }
+.reminder-body { display: grid; grid-template-columns: minmax(240px, 31%) minmax(0, 1fr); min-height: 490px; }
 .reminder-list-panel { min-width: 0; padding: 18px 16px; border-right: 1px solid var(--border-default); }
 .reminder-list-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .reminder-list-actions label { display: flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: var(--type-caption); }
@@ -24,12 +24,12 @@
 .reminder-empty { color: var(--text-secondary); padding: 18px 6px; line-height: 1.7; font-size: var(--type-label); }
 .reminder-editor { display: flex; flex-direction: column; gap: 12px; padding: 22px 24px; min-width: 0; }
 .reminder-editor h3 { font-size: var(--type-body); }
-.reminder-editor label { display: grid; gap: 6px; color: var(--text-secondary); font-size: var(--type-label); }
+.reminder-editor label { min-width: 0; display: grid; gap: 6px; color: var(--text-secondary); font-size: var(--type-label); }
 .reminder-editor input:not([type="checkbox"]), .reminder-editor textarea, .reminder-editor select { width: 100%; min-width: 0; padding: 8px 10px; background: var(--surface-terminal); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--radius-control); font: inherit; }
 .reminder-editor input:focus, .reminder-editor textarea:focus, .reminder-editor select:focus { border-color: var(--accent); outline: 1px solid var(--accent); }
 .reminder-editor textarea { resize: vertical; min-height: 66px; }
 .reminder-editor .reminder-attach { display: flex; align-items: center; gap: 7px; }
-.reminder-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.reminder-fields { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(0, 2fr); gap: 12px; }
 .reminder-quick-times { display: flex; gap: 6px; margin-top: -4px; }
 .reminder-quick-times button { padding: 4px 8px; font-size: var(--type-caption); background: transparent; }
 .reminder-editor-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
@@ -42,8 +42,15 @@
 .reminder-toast strong { font-size: var(--type-body); }
 .reminder-toast p { font-size: var(--type-label); color: var(--text-secondary); margin: 10px 0; max-height: 100px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reminder-toast > div { display: flex; gap: 8px; justify-content: flex-end; }
-@media (max-width: 760px) {
+@container (max-width: 730px) {
   .reminder-body { grid-template-columns: 1fr; }
   .reminder-list-panel { border-right: 0; border-bottom: 1px solid var(--border-default); }
-  .reminder-list { max-height: 180px; }
+  .reminder-list { max-height: 130px; }
+  .reminder-body { min-height: 0; }
+}
+
+.reminder-schedule { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
+@container (max-width: 440px) {
+  .reminder-fields, .reminder-schedule { grid-template-columns: minmax(0, 1fr); }
+  .reminder-header, .reminder-settings, .reminder-editor, .reminder-footer { padding-inline: 14px; }
 }

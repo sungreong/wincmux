@@ -21,7 +21,12 @@ unsafe extern "system" fn collect_window(hwnd: HWND, context: LPARAM) -> BOOL {
     if IsWindowVisible(hwnd).as_bool() {
         let mut title = [0u16; 128];
         let len = GetWindowTextW(hwnd, &mut title);
-        if len <= 0 || String::from_utf16_lossy(&title[..len as usize]) != "WinCMux Tauri" {
+        if len <= 0
+            || !matches!(
+                String::from_utf16_lossy(&title[..len as usize]).as_str(),
+                "WinCMux" | "WinCMux Tauri"
+            )
+        {
             return BOOL(1);
         }
         let mut pid = 0;

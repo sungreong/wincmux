@@ -10,13 +10,65 @@
     Abort
   ${EndIf}
 !macroend
+; NSIS indexes installation locations and uninstall entries by product name.
+; Keep existing MCP clients pointing at the same server.cjs on upgrades.
+!define WINCMUX_OLD_LOCATION "Software\manaflow\WinCMux Tauri"
+!define WINCMUX_OLD_UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinCMux Tauri"
+!define MUI_CUSTOMFUNCTION_GUIINIT WinCMuxFindPreviousInstall
+Var WinCMuxPreviousDir
+Function WinCMuxFindPreviousInstall
+  ReadRegStr $0 HKCU "${WINCMUX_OLD_LOCATION}" ""
+  ReadRegStr $1 HKCU "${WINCMUX_OLD_UNINSTALL}" "MainBinaryName"
+  ReadRegStr $2 HKCU "${WINCMUX_OLD_UNINSTALL}" "InstallLocation"
+  ${If} $0 != ""
+  ${AndIf} $1 == "wincmux-tauri.exe"
+  ${AndIf} $2 == '"$0"'
+  ${AndIf} ${FileExists} "$0\wincmux-tauri.exe"
+    StrCpy $WinCMuxPreviousDir $0
+    ReadRegStr $1 HKCU "Software\manaflow\WinCMux" ""
+    ${If} $1 == ""
+    ${AndIf} $INSTDIR == "$LOCALAPPDATA\WinCMux"
+      StrCpy $INSTDIR $WinCMuxPreviousDir
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+!macro WinCMuxMigrateShortcut folder
+  !insertmacro IsShortcutTarget "${folder}\WinCMux Tauri.lnk" "$INSTDIR\wincmux-tauri.exe"
+  Pop $0
+  ${If} $0 = 1
+    ${IfNot} ${FileExists} "${folder}\WinCMux.lnk"
+      Rename "${folder}\WinCMux Tauri.lnk" "${folder}\WinCMux.lnk"
+    ${Else}
+      !insertmacro IsShortcutTarget "${folder}\WinCMux.lnk" "$INSTDIR\wincmux-tauri.exe"
+      Pop $0
+      ${If} $0 = 1
+        Delete "${folder}\WinCMux Tauri.lnk"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
+  ${If} ${Silent}
+    Call WinCMuxFindPreviousInstall
+    SetOutPath "$INSTDIR"
+  ${EndIf}
   !insertmacro WinCMuxPrepare
 !macroend
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro WinCMuxPrepare
 !macroend
 !macro NSIS_HOOK_POSTINSTALL
+  ReadRegStr $0 HKCU "${UNINSTKEY}" "InstallLocation"
+  ${If} $WinCMuxPreviousDir == $INSTDIR
+  ${AndIf} $0 == '"$INSTDIR"'
+    !insertmacro WinCMuxMigrateShortcut "$SMPROGRAMS"
+    !insertmacro WinCMuxMigrateShortcut "$DESKTOP"
+    DeleteRegKey HKCU "${WINCMUX_OLD_UNINSTALL}"
+    DeleteRegValue HKCU "${WINCMUX_OLD_LOCATION}" ""
+    DeleteRegKey /ifempty HKCU "${WINCMUX_OLD_LOCATION}"
+  ${EndIf}
   WriteRegStr HKCU "Software\Classes\wincmux" "" "URL:WinCMux notification"
   WriteRegStr HKCU "Software\Classes\wincmux" "URL Protocol" ""
   WriteRegStr HKCU "Software\Classes\wincmux\shell\open\command" "" '$\"$INSTDIR\wincmux-tauri.exe$\" --open-notification $\"%1$\"'

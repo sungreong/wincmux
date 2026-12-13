@@ -10,7 +10,7 @@ async function run() {
   const root = path.resolve(__dirname, '../../..');
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wincmux-launchers-'));
   const port = await portNumber();
-  const child = spawn(path.join(root, 'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'), ['--benchmark-hidden'], {
+  const child = spawn(process.env.WINCMUX_VIEWER_TEST_EXE || path.join(root, 'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'), ['--benchmark-hidden'], {
     windowsHide: true, stdio: 'ignore', env: {
       ...process.env, WINCMUX_TAURI_DATA_DIR: path.join(temp, 'data'),
       WINCMUX_TAURI_PIPE: '\\\\.\\pipe\\wincmux-launchers-' + randomUUID(),
@@ -35,6 +35,33 @@ async function run() {
       fs.writeFileSync(path.join(artifacts, name), Buffer.from(result.data, 'base64'));
     };
     await capture('empty-pane.png');
+    await cdp.eval(`(() => {
+      const view = state.paneViews.get(state.selectedPaneId);
+      setPaneOverlay(view, "dormant", "Restore available", "powershell.exe", "Restore");
+    })()`);
+    for (const [width, rowSize] of [[640, 3], [340, 3], [240, 2], [180, 1]]) {
+      const layout = await cdp.eval(`(() => {
+        const host = state.paneViews.get(state.selectedPaneId).overlayLaunchEl;
+        host.style.width = ${width} + "px";
+        const strip = host.querySelector(".launch-tool-strip");
+        const bounds = strip.getBoundingClientRect();
+        const rects = [...strip.children].map(item => item.getBoundingClientRect());
+        const firstRow = rects.filter(item => item.top === rects[0].top);
+        return {
+          count: firstRow.length,
+          contained: rects.every(item => item.left >= bounds.left && item.right <= bounds.right),
+          gaps: firstRow.slice(1).map((item, index) => item.left - firstRow[index].right)
+        };
+      })()`);
+      assert.equal(layout.count, rowSize);
+      assert.ok(layout.contained && layout.gaps.every(gap => Math.abs(gap - 8) < 1), JSON.stringify(layout));
+      if (width === 340) await capture('dormant-pane-340.png');
+    }
+    await cdp.eval(`(() => {
+      const view = state.paneViews.get(state.selectedPaneId);
+      view.overlayLaunchEl.style.removeProperty("width");
+      setPaneOverlay(view, "empty", "", "");
+    })()`);
     await cdp.eval('document.getElementById("launchSettingsBtn").click()');
     assert.equal(await cdp.eval('document.getElementById("launchSettingsDialog").open'), true);
     const action = name => cdp.eval(`document.querySelector('#launchSettingsDialog [data-action="${name}"]').click()`);

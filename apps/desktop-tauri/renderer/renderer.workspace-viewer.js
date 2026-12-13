@@ -5,6 +5,7 @@
   const previewLimit = $v("viewerPreviewLimit");
   previewLimit.value = ["8", "16", "32", "64"].includes(localStorage.getItem(previewLimitKey)) ? localStorage.getItem(previewLimitKey) : "8";
   const maxPreviewBytes = () => Number(previewLimit.value) * 1024 * 1024;
+  let pathRevealRequest = 0;
   const viewer = { open: false, tab: "files", workspaceId: null, selected: null, copied: null, previewText: null, markdownText: null, markdownSource: false, generation: 0, listGeneration: 0, highlightGeneration: 0, gitPage: 0, codeLines: [], findMatches: [], findIndex: -1, expandedByWorkspace: new Map(), agentCollapsedByWorkspace: new Map(), searchFolder: null, focusFolder: "" };
   const extensionFilter = window.wincmuxViewerExtensions($v("viewerSearchExtensions"), () => { updateSearchOptionsLabel(); if (viewer.open && viewer.tab === "files") void loadFiles(); });
   const savedFolderKey = () => `wincmux.viewer.savedFolders.${JSON.stringify(["local", typeof selectedWorkspace === "function" ? selectedWorkspace()?.path || "" : ""])}`;
@@ -81,8 +82,7 @@
     updateSearchOptionsLabel();
   };
   function updateSearchOptionsLabel() {
-    const count = Number($v("viewerSearchScope").checked)
-      + Number(extensionFilter.values().length > 0) + Number(Boolean($v("viewerSearchExclude").value.trim()));
+    const count = window.wincmuxViewerFilters($v("viewerSearchForm"),{content:$v("viewerContentInput"),scope:$v("viewerSearchScope"),exclude:$v("viewerSearchExclude")},extensionFilter,viewer.focusFolder || viewer.searchFolder);
     $v("viewerSearchOptionsToggle").textContent = count ? `필터 ${count}` : "필터";
     $v("viewerSearchOptionsToggle").classList.toggle("is-filtered", count > 0);
   }
@@ -123,7 +123,95 @@
     return window.wincmux.viewerAction(action, ws.path, payload);
   };
   const fullPath = (rel) => rel ? `${workspace().path.replace(/[\\/]$/, "")}\\${rel.replaceAll("/", "\\")}` : workspace().path;
-  const showError = (error) => message(String(error?.message ?? error));
+  let refreshWebPreview;
+  window.addEventListener("focus", () => refreshWebPreview?.());
+  void window.__TAURI__.event.listen("wincmux-vite-preview-closed", () => refreshWebPreview?.()).catch(() => {});
+
+  function showWebPreviewCard(body, root, relativePath) {
+    const t = window.wincmuxI18n.t;
+    const invoke = (command) => window.__TAURI__.core.invoke(command, { root, relativePath });
+    const card = document.createElement("section");
+    card.className = "vite-preview-card";
+    const header = document.createElement("div");
+    header.className = "vite-preview-heading";
+    const title = document.createElement("h3");
+    title.textContent = t("Web preview");
+    const state = document.createElement("span");
+    state.className = "vite-preview-state";
+    state.setAttribute("role", "status");
+    header.append(title, state);
+
+    const help = document.createElement("p");
+    const launch = document.createElement("button");
+    launch.type = "button";
+    launch.textContent = t("Open web preview");
+    const link = document.createElement("a");
+    link.className = "vite-preview-link";
+    const address = document.createElement("span");
+    const icon = document.createElement("span");
+    icon.textContent = "↗";
+    icon.setAttribute("aria-hidden", "true");
+    link.append(address, icon);
+    card.append(header, help, launch, link);
+    body.append(card);
+
+    let url = null;
+    let pending = false;
+    let refreshId = 0;
+    function render() {
+      card.dataset.running = String(Boolean(url));
+      state.textContent = t(url ? "Running" : pending ? "Starting web preview…" : "Not started");
+      help.textContent = t(url
+        ? "Select the address below to return to the open preview window."
+        : "Select Open web preview to start the server and open a separate WinCMux window.");
+      launch.hidden = Boolean(url);
+      launch.disabled = pending;
+      link.hidden = !url;
+      address.textContent = url || "";
+      if (url) {
+        link.href = url;
+        link.title = t("Focus the web preview window");
+        link.setAttribute("aria-label", link.title + " · " + url);
+      } else {
+        link.removeAttribute("href");
+      }
+    }
+    async function refresh() {
+      if (!card.isConnected || pending) return;
+      const id = ++refreshId;
+      const current = await invoke("vite_preview_status").catch(() => null);
+      if (id !== refreshId || !card.isConnected) return;
+      url = current;
+      render();
+    }
+    async function open() {
+      if (pending) return;
+      refreshId += 1;
+      pending = true;
+      render();
+      try {
+        url = await invoke("open_vite_preview");
+      } catch (error) {
+        if (card.isConnected) showError(error);
+      } finally {
+        pending = false;
+        if (card.isConnected) {
+          render();
+          void refresh();
+        }
+      }
+    }
+    launch.addEventListener("click", open);
+    link.addEventListener("click", event => { event.preventDefault(); void open(); });
+    refreshWebPreview = refresh;
+    render();
+    void refresh();
+  }
+
+  const showError = (error) => {
+    message(String(error?.message ?? error));
+    window.wincmuxToast.show(error, "error");
+  };
 
   function copyFile(path) {
     viewer.copied = path;
@@ -328,6 +416,7 @@
     $v("viewerCopyPath").disabled = !selected;
     $v("viewerDownload").disabled = !selected || selected.directory;
     $v("viewerCopyContent").disabled = viewer.previewText == null;
+    $v("viewerCopyContent").hidden = viewer.previewText == null;
     $v("viewerCopyFile").disabled = !selected || selected.directory;
     $v("viewerPasteFile").disabled = !viewer.copied || !selected?.directory;
     const rows = [...activeList().querySelectorAll(".workspace-viewer-row")].filter((row) => row.viewerItem && row.getClientRects().length);
@@ -358,7 +447,7 @@
     viewer.findIndex = -1;
     $v("viewerFindBar").hidden = true;
     $v("viewerMarkdownToggle").hidden = true;
-    $v("viewerPreviewTitle").textContent = item.relativePath || workspace()?.path || "";
+    $v("viewerPreviewTitle").textContent = [item.relativePath || workspace()?.path, ({staged:"스테이징됨",unstaged:"작업 트리",untracked:"추적되지 않음"})[item.section]].filter(Boolean).join(" · ");
     $v("viewerPreview").replaceChildren();
     $v("viewerPreview").removeAttribute("aria-busy");
     document.querySelectorAll(".workspace-viewer-row.selected").forEach((el) => el.classList.remove("selected"));
@@ -390,15 +479,19 @@
       } else if (result.kind === "pdf") {
         window.wincmuxViewerMedia.pdf(body, result.dataUrl);
       } else if (result.kind === "html") {
-        window.wincmuxViewerMedia.html(body, result.text);
         viewer.previewText = result.text;
+        if (result.vitePreview && viewer.tab === "files") {
+          showWebPreviewCard(body, workspace().path, item.relativePath);
+        } else {
+          window.wincmuxViewerMedia.html(body, result.text);
+        }
       } else if (result.kind === "text") {
         if (viewer.tab === "git" && item.section !== "untracked") {
           renderDiff(body, result.text);
         } else if (/\.mdx?$/i.test(item.relativePath)) {
           viewer.markdownText = result.text;
           $v("viewerMarkdownToggle").hidden = false;
-          showMarkdownPreview(false);
+          showMarkdownPreview(Boolean(item.line));
         } else {
           renderCode(body, result.text, item.line);
         }
@@ -407,6 +500,7 @@
       } else {
         body.textContent = result.kind === "large" ? `미리보기 크기 제한(${previewLimit.value}MB)을 넘었습니다. 위에서 한도를 높이거나 다운로드하세요.` : "이 파일은 미리보기를 지원하지 않습니다.";
       }
+      if (result.kind === "large") previewLimit.closest("details").open = true;
       updateActions();
     }).catch((error) => {
       if (generation !== viewer.generation) return;
@@ -424,17 +518,21 @@
     return loading;
   }
 
-  function makeRow(item, depth) {
+  function makeRow(item, depth, reveal) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "workspace-viewer-row";
     if (item.directory) button.classList.toggle("is-saved", savedFolders().includes(item.relativePath));
     button.style.paddingLeft = `${8 + depth * 15}px`;
-    button.textContent = item.directory ? "▸ 📁 " + item.name : item.name;
-    if (!item.directory) button.classList.add(item.symlink ? "tree-link-icon" : "tree-file-icon");
+    button.classList.add("file-tree-entry");
+    button.dataset.kind = item.directory ? "folder" : item.symlink ? "link" : "file";
+    button.textContent = item.name;
+    if (button.dataset.kind === "file") window.wincmuxFileIcon(button,item.name);
+    if (item.directory) button.setAttribute("aria-expanded","false");
     button.title = item.relativePath;
     item.element = button;
     button.viewerItem = item;
+    if (item.relativePath === reveal?.relativePath) reveal.row = button;
     hiddenFolders.bind(button, item.relativePath, Boolean(item.directory));
     if (!item.directory) {
       button.addEventListener("click", () => select(item));
@@ -449,22 +547,22 @@
       if (!force) select(item);
       isExpanded = force ? true : !isExpanded;
       if (isExpanded) expanded().add(item.relativePath); else expanded().delete(item.relativePath);
-      button.textContent = `${isExpanded ? "▾" : "▸"} 📁 ${item.name}`;
+      button.setAttribute("aria-expanded",String(isExpanded));
       children.hidden = !isExpanded;
       if (!isExpanded || loaded) return;
       const wsId = viewer.workspaceId;
       button.disabled = true;
-      button.textContent = `… 📁 ${item.name}`;
+      button.setAttribute("aria-busy","true");
       children.replaceChildren(treeLoading(`${item.name} 폴더 읽는 중…`));
       children.setAttribute("aria-busy", "true");
       try {
-        const result = await call("viewer-list", { relativePath: item.relativePath, extensions: extensionFilter.values() });
+        const result = await listFolder(item.relativePath, reveal);
         if (viewer.workspaceId !== wsId) return;
         children.replaceChildren();
         const visible = hiddenFolders.visible();
         for (const child of result.items) {
           if (!visible(child.relativePath, child.directory)) continue;
-          children.append(makeRow(child, depth + 1));
+          children.append(makeRow(child, depth + 1, reveal));
           if (child.directory && expanded().has(child.relativePath)) await child.expand();
         }
         if (result.truncated) {
@@ -481,7 +579,8 @@
       } finally {
         children.removeAttribute("aria-busy");
         button.disabled = false;
-        button.textContent = `${isExpanded ? "▾" : "▸"} 📁 ${item.name}`;
+        button.removeAttribute("aria-busy");
+        button.setAttribute("aria-expanded",String(isExpanded));
       }
     };
     item.expand = () => toggle(true);
@@ -524,6 +623,7 @@
         const name = document.createElement("span");
         name.className = "workspace-viewer-git-name";
         name.textContent = parts.pop();
+        window.wincmuxFileIcon(name,name.textContent);
         const directory = document.createElement("span");
         directory.className = "workspace-viewer-git-path";
         directory.textContent = parts.join("/") || ".";
@@ -559,7 +659,15 @@
     }
   }
 
-  async function loadFiles() {
+  function listFolder(relativePath, reveal) {
+    return call("viewer-list", {
+      relativePath,
+      extensions: extensionFilter.values(),
+      includeName: reveal?.next.get(relativePath)
+    });
+  }
+
+  async function loadFiles(reveal) {
     const ws = workspace();
     if (!ws) { message("워크스페이스를 선택하세요."); return; }
     const pattern = $v("viewerSearchInput").value.trim();
@@ -576,7 +684,7 @@
     const listGeneration = ++viewer.listGeneration;
     try {
       const folder = viewer.focusFolder;
-      const result = savedMode() ? null : await call("viewer-list", { relativePath: folder, extensions: extensionFilter.values() });
+      const result = savedMode() ? null : await listFolder(folder, reveal);
       if (viewer.workspaceId !== wsId || !viewer.open || viewer.tab !== "files" || viewer.listGeneration !== listGeneration) return;
       tree.removeAttribute("aria-busy");
       tree.replaceChildren();
@@ -600,6 +708,11 @@
           hiddenFolders.bind(toggle, path);
           toggle.title = path;
           toggle.setAttribute("aria-expanded", String(!children.hidden));
+          const groupReveal = reveal?.savedRoot === path ? reveal : undefined;
+          if (groupReveal?.relativePath === path) {
+            toggle.viewerItem = { directory: true, relativePath: path, element: toggle };
+            groupReveal.row = toggle;
+          }
           const updateToggle = () => { toggle.textContent = `${children.hidden ? "▸" : "▾"} 📁 ${path}`; };
           updateToggle();
           toggle.addEventListener("click", () => {
@@ -628,12 +741,12 @@
           children.append(treeLoading(`${path} 폴더 읽는 중…`));
           children.setAttribute("aria-busy", "true");
           try {
-            const result = await call("viewer-list", { relativePath: path, extensions: extensionFilter.values() });
+            const result = await listFolder(path, groupReveal);
             if (viewer.listGeneration !== listGeneration) return;
             children.replaceChildren();
             for (const item of result.items) {
               if (!visible(item.relativePath, item.directory)) continue;
-              children.append(makeRow(item, 1));
+              children.append(makeRow(item, 1, groupReveal));
               if (item.directory && expanded().has(item.relativePath)) await item.expand();
             }
           } catch { children.replaceChildren(Object.assign(document.createElement("div"), { className: "workspace-viewer-note", textContent: "폴더를 읽을 수 없습니다." })); }
@@ -645,15 +758,18 @@
       const root = { name: folder ? folder.split("/").pop() : ws.name || ws.path, relativePath: folder, directory: true };
       const rootRow = document.createElement("button");
       rootRow.className = "workspace-viewer-row workspace-viewer-root";
-      rootRow.textContent = `▾ 📁 ${root.name}`;
+      rootRow.classList.add("file-tree-entry");
+      rootRow.dataset.kind = "folder";
+      rootRow.textContent = root.name;
       hiddenFolders.bind(rootRow, folder);
       root.element = rootRow;
       rootRow.viewerItem = root;
+      if (root.relativePath === reveal?.relativePath) reveal.row = rootRow;
       rootRow.addEventListener("click", () => select({ ...root, element: rootRow }));
       tree.append(rootRow);
       for (const item of result.items) {
         if (!visible(item.relativePath, item.directory)) continue;
-        tree.append(makeRow(item, 1));
+        tree.append(makeRow(item, 1, reveal));
         if (item.directory && expanded().has(item.relativePath)) await item.expand();
       }
       restoreSelection(previous, tree);
@@ -840,7 +956,7 @@
     else void loadFiles();
   }
 
-  function setTab(tab) {
+  function setTab(tab, reveal) {
     viewer.tab = tab;
     const listTitle = tab === "files" ? "파일 목록" : tab === "git" ? "Git 목록" : "Agent 목록";
     $v("viewerListTitle").textContent = listTitle;
@@ -850,7 +966,9 @@
     ++viewer.generation;
     $v("viewerFilesTab").classList.toggle("active", tab === "files");
     $v("viewerGitTab").classList.toggle("active", tab === "git");
-    $v("viewerAgentsTab").classList.toggle("active", tab === "agents");
+    $v("viewerAgentsTab").classList.toggle("active", agentTab());
+    $v("viewerProviders").hidden = !agentTab();
+    $v("viewerAllAgents").classList.toggle("active",tab === "agents");
     $v("viewerCodexTab").classList.toggle("active", tab === "codex");
     $v("viewerClaudeTab").classList.toggle("active", tab === "claude");
     $v("viewerAgentSetup").hidden = !hookProvider();
@@ -870,27 +988,31 @@
     $v("viewerLanguageSearch").hidden = true;
     updateActions();
     message("");
+    if (reveal) return loadFiles(reveal);
     refresh();
   }
 
-  function setOpen(open) {
+  function setOpen(open, reveal) {
     viewer.open = open;
     window.wincmuxViewerPanel.setOpen({
       button: $v("workspaceViewerBtn"), content: $v("workspaceContent"),
       panel: $v("workspaceViewer"), divider: $v("workspaceViewerResize")
     }, open);
+    let loading;
     if (open) {
       viewer.workspaceId = workspace()?.id ?? null;
       $v("viewerRootName").textContent = workspace()?.name ?? "";
-      setTab(viewer.tab);
+      loading = setTab(viewer.tab, reveal);
     } else {
       ++viewer.generation;
+      ++viewer.listGeneration;
       $v("viewerTree").replaceChildren();
       $v("viewerGitList").replaceChildren();
       $v("viewerAgentList").replaceChildren();
       $v("viewerPreview").replaceChildren();
     }
     requestAnimationFrame(() => globalThis.fitAllPanes?.());
+    return loading;
   }
 
   function init() {
@@ -939,6 +1061,7 @@
     $v("viewerFilesTab").addEventListener("click", () => setTab("files"));
     $v("viewerGitTab").addEventListener("click", () => setTab("git"));
     $v("viewerAgentsTab").addEventListener("click", () => setTab("agents"));
+    $v("viewerAllAgents").addEventListener("click", () => setTab("agents"));
     $v("viewerCodexTab").addEventListener("click", () => setTab("codex"));
     $v("viewerClaudeTab").addEventListener("click", () => setTab("claude"));
     $v("viewerAgentHookRegister").addEventListener("click", async () => {
@@ -1004,6 +1127,7 @@
     });
     $v("viewerSearchScope").addEventListener("change", updateSearchOptionsLabel);
     $v("viewerSearchExclude").addEventListener("input", updateSearchOptionsLabel);
+    $v("viewerContentInput").addEventListener("input", updateSearchOptionsLabel);
     updateSearchOptionsLabel();
     $v("viewerSaveFolder").addEventListener("click", () => {
       const path = viewer.selected?.relativePath;
@@ -1079,5 +1203,71 @@
     }
     $v(({ git: "viewerGitTab", agents: "viewerAgentsTab", codex: "viewerCodexTab", claude: "viewerClaudeTab" })[tab] || "viewerFilesTab").focus();
   }
-  window.wincmuxWorkspaceViewer = { init, workspaceChanged, open };
+
+  async function revealPath(absolutePath, workspaceId, line) {
+    const ws = workspace();
+    if (!ws || workspaceId !== ws.id) return;
+    const request = ++pathRevealRequest;
+    const t = window.wincmuxI18n.t;
+    const within = (path, folder) => !folder || path === folder || path.startsWith(folder + "/");
+    const normalize = path => path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+    if (!within(normalize(absolutePath), normalize(ws.path))) {
+      throw Object.assign(Error(t("The terminal path is outside this workspace.")), { code: "outside" });
+    }
+    const generation = viewer.listGeneration;
+    const result = await call("viewer-locate-path", { absolutePath, extensions: extensionFilter.values() });
+    if (request !== pathRevealRequest || workspace()?.id !== workspaceId || generation !== viewer.listGeneration) return;
+    const errors = {
+      outside: "The terminal path is outside this workspace.",
+      unsupported: "The file tree does not support this type of path.",
+      unavailable: "The terminal path does not exist or cannot be accessed.",
+      hidden: "The terminal path is hidden by the current file filters."
+    };
+    const { kind, relativePath } = result;
+    if (kind !== "file" && kind !== "directory") {
+      throw Object.assign(Error(t(errors[kind] || "The terminal path could not be checked.")), { code: kind });
+    }
+    if (!hiddenFolders.visible()(relativePath, kind === "directory")) {
+      throw Object.assign(Error(t(errors.hidden)), { code: "hidden" });
+    }
+
+    const savedRoot = folderPicker.activePaths().filter(folder => within(relativePath, folder))
+      .sort((a, b) => b.length - a.length)[0];
+    if (savedRoot) collapsedSaved().delete(savedRoot);
+    else if (savedMode()) folderPicker.showAll();
+    if (!within(relativePath, viewer.focusFolder)) viewer.focusFolder = "";
+    $v("viewerSearchInput").value = "";
+    $v("viewerContentInput").value = "";
+    updateScope();
+    const root = savedRoot ?? viewer.focusFolder;
+    const reveal = { relativePath, savedRoot, next: new Map(), row: null };
+    if (kind === "directory" && relativePath !== root) expanded().add(relativePath);
+    for (let target = relativePath; target !== root;) {
+      const slash = target.lastIndexOf("/");
+      const parent = slash < 0 ? "" : target.slice(0, slash);
+      reveal.next.set(parent, target.slice(slash + 1));
+      if (parent !== root) expanded().add(parent);
+      target = parent;
+    }
+    viewer.tab = "files";
+    const loading = setOpen(true, reveal);
+    const rendered = viewer.listGeneration;
+    await loading;
+    if (request !== pathRevealRequest || workspace()?.id !== workspaceId ||
+        viewer.listGeneration !== rendered || viewer.tab !== "files") return;
+    if (!reveal.row?.getClientRects().length) throw Error(t("The terminal path could not be shown in the file tree."));
+    if (line) reveal.row.viewerItem.line = line;
+    select(reveal.row.viewerItem);
+    reveal.row.focus({ preventScroll: true });
+    reveal.row.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  async function findTerminalPaths(name, workspaceId) {
+    if (workspace()?.id !== workspaceId) return { paths: [], truncated: false };
+    const result = await call("viewer-search", {
+      pattern: name, folderRules: hiddenFolders.searchRules(), extensions: extensionFilter.values()
+    });
+    const visible = hiddenFolders.visible(true);
+    return { paths: result.items.map(item => item.relativePath).filter(path => visible(path, false)), truncated: result.truncated };
+  }
+  window.wincmuxWorkspaceViewer = { init, workspaceChanged, open, revealPath, findTerminalPaths };
 })();

@@ -1,0 +1,64 @@
+/* Shared by the main window and SSH/Docker workspaces. */
+:root body select:not([multiple]):is(:not([size]),[size="1"]) {
+  appearance:none;
+  box-sizing:border-box;
+  height:var(--form-control-height);
+  min-height:var(--form-control-height);
+  max-width:100%;
+  padding:0 27px 0 10px;
+  border:1px solid var(--border-strong);
+  border-radius:var(--form-control-radius);
+  background:var(--surface-control) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2 4 4 4 4-4' fill='none' stroke='%23afc1d9' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center;
+  color:var(--text-primary);
+  font:var(--weight-medium) var(--type-label)/1.3 var(--font-ui);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  cursor:pointer;
+}
+:root body select:not(:disabled):hover {border-color:var(--accent);background-color:var(--surface-hover);}
+:root body select:disabled {cursor:default;color:var(--text-secondary);border-color:var(--border-default);}
+:root body select option {background-color:var(--surface-panel);color:var(--text-primary);}
+:root body select:focus-visible,
+:where(.team-controls,.workspace-form,.notice-view-tabs,dialog,form) :is(input,button):focus-visible {
+  outline:var(--focus-ring);outline-offset:1px;
+}
+@media(forced-colors:active) {
+  :root body select:not([multiple]):is(:not([size]),[size="1"]) {appearance:auto;background-image:none;}
+}
+:where(.team-controls,.notif-actions,.notice-view-tabs,.activity-picker,.account-dialog nav,.account-dialog footer,.workspace-form,dialog footer,.terminal-font-setting,.image-controls,.conversation-controls) button,
+:where(.account-dialog,dialog form,.workspace-form,.team-controls,.conversation-controls) input:is(:not([type]),[type=text],[type=search],[type=url],[type=password],[type=email]) {
+  box-sizing:border-box;min-height:var(--form-control-height);border-radius:var(--form-control-radius);
+}
+.team-controls button,.team-controls input[type=search],
+.workspace-form input,.workspace-form .workspace-icon-btn,
+#targetForm :is(input,button),#workspaceCloneForm button {
+  box-sizing:border-box;height:var(--form-control-height);border-radius:var(--form-control-radius);
+}
+.team-controls {align-items:center;gap:6px 8px;}
+.team-controls button {padding-inline:10px;font:var(--weight-medium) var(--type-label)/1.2 var(--font-ui);}
+.team-controls [aria-pressed=true] {background:var(--surface-selected);color:var(--accent-hover);}
+.team-filter-fields {gap:6px;}
+.team-member-search {gap:0;}
+.team-controls input[type=search] {color:var(--text-primary);background:var(--surface-input);border:1px solid var(--border-strong);padding-inline:9px;width:clamp(10em,17cqw,17em);border-radius:var(--form-control-radius) 0 0 var(--form-control-radius);font:var(--type-label)/1.3 var(--font-ui);}
+.team-controls input::placeholder {color:var(--text-secondary);}
+.team-member-search button {margin-inline-start:-1px;border-radius:0 var(--form-control-radius) var(--form-control-radius) 0;}
+.team-member-search :focus-visible {position:relative;z-index:1;}
+#teamView > :is(.team-columns,.team-row) {grid-template-columns:minmax(0,1.15fr) minmax(0,1.1fr) minmax(70px,.55fr) minmax(70px,.65fr) minmax(0,1.75fr) 9.5rem;}
+#teamView .team-row > button:last-child {padding-inline:6px;justify-self:end;max-width:100%;font-size:var(--type-label);}
+.workspace-pager #workspacePageSize {width:70px;min-width:0;}
+#viewerSearchForm .search-primary :is(input,button),#searchForm .search-primary :is(input,button),
+.workspace-viewer-find :is(input,button) {box-sizing:border-box;height:var(--control-height);min-height:var(--control-height);border-radius:var(--radius-control);}
+@container(max-width:650px) {
+  #teamView > .team-row {grid-template-columns:minmax(0,1fr) minmax(0,1fr);}
+  .team-filter-fields {width:100%;margin:0;}
+  .team-member-search {flex-basis:100%;}
+  .team-controls input[type=search] {width:auto;flex:1;}
+}
+
+:is(.account-dialog,.workspace-form,#connectionForm,#authForm,#registerForm,#targetForm,#viewerSearchForm,#searchForm) input:is(:not([type]),[type=text],[type=search],[type=url],[type=password],[type=email]) {
+  box-sizing:border-box;color:var(--text-primary);background-color:var(--surface-input);
+  border:1px solid var(--border-strong);border-radius:var(--form-control-radius);padding-inline:9px;
+  font-family:var(--font-ui);font-size:var(--type-label);
+}
+:is(#connectionForm,#authForm,#registerForm) input:is(:not([type]),[type=text],[type=password]) {height:var(--form-control-height);}

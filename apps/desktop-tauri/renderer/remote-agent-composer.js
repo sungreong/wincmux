@@ -31,6 +31,7 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex") => {
   let pending = false;
   let handedOff = false;
   let items = [];
+  let ready;
   async function send(action) {
     if (handedOff || pending || !input.value.trim()) return;
     const commandMode = commands.mode() === "command";
@@ -50,22 +51,28 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex") => {
       report(String(error));
     } finally {
       pending = false;
+      syncMode();
     }
   }
   const toggle = button("후속 예약", () => {
     due.hidden = !due.hidden;
     if (!due.hidden) due.focus();
+    syncMode();
   });
   const submit = button("전송 / 대기열", () => send("agent-submit"));
   const insert = button("삽입만", () => send("agent-insert"));
   const syncMode = () => {
     const commandMode = commands.mode() === "command";
-    submit.textContent = commandMode ? "CLI 명령 실행" : "전송 / 대기열";
+    let label = "전송 / 대기열";
+    if (ready !== undefined) label = ready && !items.length ? "전송" : "대기열에 추가";
+    if (!due.hidden && due.value) label = "예약 전송";
+    submit.textContent = commandMode ? "CLI 명령 실행" : label;
     insert.disabled = toggle.disabled = commandMode;
     if (commandMode) due.hidden = true;
   };
   commands.panel.addEventListener("change", syncMode);
   commands.panel.addEventListener("agentmodechange", () => { report(""); syncMode(); });
+  due.addEventListener("input", syncMode);
   syncMode();
   actions.append(commands.modeBar, insert, toggle, due, submit);
   panel.append(queue, input, commands.panel, message, actions);
@@ -99,6 +106,8 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex") => {
         ? `${value.hook.provider === 'claude' ? 'Claude Code' : 'Codex'} 훅 수신 · ${value.hook.count}회 · 최근 ${value.hook.last_event}`
         : value.source === "pattern" && value.state === "done" ? "터미널에서 작업 완료를 감지했습니다." : "훅 수신 전 · 터미널 출력으로 상태를 감지합니다.";
       items = value.queue ?? [];
+      ready = value.terminal_ready === true && value.terminal_prompt_empty === true;
+      syncMode();
       queue.replaceChildren();
       queue.hidden = !items.length;
       for (const item of items) {
@@ -106,7 +115,8 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex") => {
         row.className = "remote-composer-item";
         const label = document.createElement("span");
         const when = item.due_at ? ` · ${new Date(item.due_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}` : "";
-        label.textContent = `${item.pasted ? "초안 확인" : item.paused ? "일시 정지" : "대기"}${when} · ${item.preview}`;
+        const delivery = item.submitting ? "전송 중" : item.pasted ? "초안 확인" : item.paused ? "일시 정지" : "대기";
+        label.textContent = `${delivery}${when} · ${item.preview}`;
         row.append(label);
         if (!item.pasted) {
           const sendNow = button("↑ 지금 보내기", () => {

@@ -95,5 +95,11 @@ window.wincmuxViewerFolderPicker = ({ trigger, getFolders, getKey, onChange }) =
   });
   dialog.addEventListener("close", () => trigger.focus());
   refresh();
-  return { mode: () => state().mode, activePaths, refresh };
+  return {
+    mode: () => state().mode, activePaths, refresh,
+    showAll() {
+      localStorage.removeItem(getKey() + ".scope");
+      refresh();
+    }
+  };
 };

@@ -118,7 +118,7 @@ window.wincmuxTerminalCopy = (() => {
         drag.abort();
         if (!host.isConnected || Math.hypot(end.clientX-event.clientX,end.clientY-event.clientY)<4) return;
         if (!term.hasSelection() && term.modes.mouseTrackingMode !== "none") {
-          if (start !== null && buffer === term.buffer.active && cols === term.cols && screen.contains(end.target)) {
+          if (start !== null && buffer === term.buffer.active && cols === term.cols) {
             const finish = offset(end);
             const first = Math.min(start,finish);
             if (finish !== start) term.select(first % cols, Math.floor(first/cols), Math.abs(finish-start));

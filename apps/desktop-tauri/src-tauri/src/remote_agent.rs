@@ -84,8 +84,8 @@ impl ShellHandoff {
 #[derive(Serialize)]
 pub struct AgentInstall {
     code: &'static str,
-    command: &'static str,
-    install_command: &'static str,
+    command: String,
+    install_command: String,
     verify: String,
     requires: &'static str,
     missing_tools: Vec<&'static str>,
@@ -93,7 +93,7 @@ pub struct AgentInstall {
 
 impl AgentInstall {
     pub fn install_command(&self) -> &str {
-        self.install_command
+        &self.install_command
     }
 }
 
@@ -242,7 +242,7 @@ impl Launch {
 
     pub fn install_guide(self, output: &str) -> Option<AgentInstall> {
         let agent = self.program()?;
-        let codex_install = "_wincmux_script=$(mktemp) && curl -fL https://chatgpt.com/codex/install.sh -o \"$_wincmux_script\" && sh \"$_wincmux_script\"; _wincmux_result=$?; if [ -n \"$_wincmux_script\" ]; then rm -f \"$_wincmux_script\"; fi; if [ \"$_wincmux_result\" -eq 0 ]; then PATH=\"$HOME/.local/bin:$PATH\"; export PATH; codex --version; else printf 'Codex installation failed (exit %s)\\n' \"$_wincmux_result\"; fi";
+        let codex_install = "_wincmux_script=$(mktemp) && curl -fL https://chatgpt.com/codex/install.sh -o \"$_wincmux_script\" && sh \"$_wincmux_script\"; _wincmux_result=$?; if [ -n \"$_wincmux_script\" ]; then rm -f \"$_wincmux_script\"; fi; if [ \"$_wincmux_result\" -eq 0 ]; then PATH=\"$HOME/.local/bin:$PATH\"; export PATH; codex --version; else printf 'Codex installation failed (exit %s)\\n' \"$_wincmux_result\"; exit \"$_wincmux_result\"; fi";
         let (command, install_command, requires) = match self {
             Self::Claude => (
                 "bash -c 'set -o pipefail; curl -fL https://claude.ai/install.sh | bash'",
@@ -271,10 +271,19 @@ impl Launch {
                     .any(|line| line.trim().strip_prefix("WINCMUX_INSTALL_NEEDS=") == Some(*tool))
             })
             .collect();
+        let prepare = |command: &str| match self {
+            Self::Claude | Self::Codex => format!(
+                "sh -c {} wincmux {} && ( {} )",
+                quote(&include_str!("agent_dependencies.sh").replace("\r\n", "\n")),
+                self.install_tools().join(" "),
+                command
+            ),
+            _ => command.to_owned(),
+        };
         Some(AgentInstall {
             code: "agent_missing",
-            command,
-            install_command,
+            command: prepare(command),
+            install_command: prepare(install_command),
             verify: format!("{agent} --version"),
             requires,
             missing_tools,
@@ -351,6 +360,11 @@ struct Queued {
     pasted: bool,
 }
 
+enum DraftSubmit {
+    AwaitingEcho(Instant),
+    ManualEnter(Instant),
+}
+
 pub struct AgentSession {
     detector: Conversation,
     hooks: Option<HookStream>,
@@ -362,12 +376,12 @@ pub struct AgentSession {
     last: Value,
     queue: VecDeque<Queued>,
     next_id: u64,
-    paste_at: Option<Instant>,
+    draft_submit: Option<DraftSubmit>,
     error: Option<&'static str>,
 }
 
 enum AgentAlert {
-    Notice(Notice),
+    Notice(Notice, Option<Value>),
     Quota(QuotaNotice),
 }
 
@@ -392,23 +406,32 @@ impl AgentSession {
             last: Value::Null,
             queue: VecDeque::new(),
             next_id: 0,
-            paste_at: None,
+            draft_submit: None,
             error: None,
         })
     }
 
-    pub fn bind_alerts(&mut self, remote: Arc<Remote>, project: Value, sid: String) {
+    pub fn bind_alerts(
+        &mut self,
+        remote: Arc<Remote>,
+        project: Value,
+        sid: String,
+        profiles: Value,
+    ) {
         let (sender, mut receiver) = mpsc::channel(32);
         self.alerts = Some(sender);
         tokio::spawn(async move {
             let mut registered = false;
             while let Some(alert) = receiver.recv().await {
                 let (method, params) = match alert {
-                    AgentAlert::Notice(notice) => (
+                    AgentAlert::Notice(notice, identity) => (
                         "notify.push",
                         json!({
                             "workspace_id":project["id"], "session_id":sid, "kind":notice.kind,
-                            "task_report":notice.task_report, "title":notice.title, "body":notice.body, "source_kind":notice.source,
+                            "task_report":notice.task_report, "resume_context":identity.and_then(|state| {
+                                let tool = &state["work_provider"];
+                                wincmux_runtime::store::resume_context(tool, &state["conversation_id"], &profiles[tool.as_str().unwrap_or_default()])
+                            }), "title":notice.title, "body":notice.body, "source_kind":notice.source,
                             "source":"remote-agent", "level":if notice.kind == "task_done" {"success"} else {"info"},
                             "dedup_key":format!("{sid}|{}|{}",notice.kind,notice.key)
                         }),
@@ -445,7 +468,7 @@ impl AgentSession {
 
     fn announce(&self, notice: Option<Notice>) {
         if let (Some(report), Some(notice)) = (&self.alerts, notice) {
-            let _ = report.try_send(AgentAlert::Notice(notice));
+            let _ = report.try_send(AgentAlert::Notice(notice, Some(self.detector.snapshot())));
         }
     }
 
@@ -460,6 +483,9 @@ impl AgentSession {
                     None,
                     excerpt.as_deref(),
                 ) {
+                    if event == "UserPromptSubmit" {
+                        self.confirm_manual_submit();
+                    }
                     self.announce(notice);
                 }
             }
@@ -469,9 +495,11 @@ impl AgentSession {
             self.screen.process(&text);
             self.quota.output(&text, Instant::now());
             let (notice, _) = self.detector.output(&text);
-            let screen_notice = self
-                .detector
-                .observe_screen(self.screen.agent_prompt_state(self.prompt_agent));
+            let prompt = self.screen.agent_prompt_state(self.prompt_agent);
+            if prompt.visible && prompt.empty {
+                self.confirm_manual_submit();
+            }
+            let screen_notice = self.detector.observe_screen(prompt);
             self.announce(screen_notice.or(notice));
         }
     }
@@ -483,7 +511,20 @@ impl AgentSession {
     }
 
     pub fn manual(&mut self, text: &[u8]) {
-        if self.paste_at.take().is_some() {
+        if matches!(text, b"\x1b[I" | b"\x1b[O") {
+            return;
+        }
+        if matches!(text, b"\r" | b"\n" | b"\r\n")
+            && self.queue.front().is_some_and(|item| item.pasted)
+            && {
+                let prompt = self.screen.agent_prompt_state(self.prompt_agent);
+                prompt.visible && !prompt.empty
+            }
+        {
+            self.draft_submit = Some(DraftSubmit::ManualEnter(Instant::now()));
+            self.error = None;
+        } else if matches!(self.draft_submit, Some(DraftSubmit::AwaitingEcho(_))) {
+            self.draft_submit = None;
             self.error = Some(
                 "터미널의 초안을 확인하세요. 중복 제출을 방지하기 위해 자동 Enter를 보류했습니다.",
             );
@@ -493,13 +534,21 @@ impl AgentSession {
         self.detector.input(&text);
     }
 
+    fn confirm_manual_submit(&mut self) {
+        if matches!(self.draft_submit, Some(DraftSubmit::ManualEnter(_))) {
+            self.queue.pop_front();
+            self.draft_submit = None;
+            self.error = None;
+        }
+    }
+
     pub fn command(&mut self, text: &str) -> Result<Vec<u8>, String> {
         if text.len() > 200 || !text.starts_with(['/', '$']) || text.chars().any(char::is_control) {
             return Err("CLI 명령·스킬은 / 또는 $로 시작하는 한 줄이어야 합니다.".into());
         }
         let prompt = self.screen.agent_prompt_state(self.prompt_agent);
         if !self.queue.is_empty()
-            || self.paste_at.is_some()
+            || self.draft_submit.is_some()
             || !self.detector.terminal_ready()
             || !prompt.visible
             || !prompt.empty
@@ -531,7 +580,7 @@ impl AgentSession {
                     .front()
                     .is_some_and(|item| item.id == id && item.pasted)
                 {
-                    self.paste_at = None;
+                    self.draft_submit = None;
                 }
                 self.queue.retain(|item| item.id != id);
             }
@@ -545,7 +594,7 @@ impl AgentSession {
                 }
             }
             Composer::SendNow(id) => {
-                if self.paste_at.is_some() || self.queue.front().is_some_and(|item| item.pasted) {
+                if self.queue.front().is_some_and(|item| item.pasted) {
                     self.error = Some("붙여넣은 초안을 먼저 확인한 뒤 다시 보내세요.");
                     return None;
                 }
@@ -592,16 +641,16 @@ impl AgentSession {
         }
         let item = self.queue.front()?;
         let prompt = self.screen.agent_prompt_state(self.prompt_agent);
-        if let Some(since) = self.paste_at {
+        if let Some(DraftSubmit::AwaitingEcho(since)) = self.draft_submit {
             if since.elapsed() >= Duration::from_secs(5) {
-                self.paste_at = None;
+                self.draft_submit = None;
                 self.error =
                     Some("초안 확인이 필요합니다. 내용을 확인하고 터미널에서 직접 제출하세요.");
             } else if since.elapsed() >= Duration::from_millis(350)
                 && prompt.visible
                 && !prompt.empty
             {
-                self.paste_at = None;
+                self.draft_submit = None;
                 if let Some(item) = self.queue.pop_front() {
                     self.quota.input(&format!("{}\n", item.text));
                 }
@@ -628,7 +677,7 @@ impl AgentSession {
         };
         self.error = None;
         self.queue.front_mut().unwrap().pasted = true;
-        self.paste_at = Some(Instant::now());
+        self.draft_submit = Some(DraftSubmit::AwaitingEcho(Instant::now()));
         Some(data)
     }
 
@@ -644,12 +693,19 @@ impl AgentSession {
         if state["terminal_ready"] == true && state["state"] == "unknown" {
             state["state"] = json!("idle");
         }
+        let submitting = match self.draft_submit {
+            Some(DraftSubmit::AwaitingEcho(since) | DraftSubmit::ManualEnter(since)) => {
+                since.elapsed() < Duration::from_secs(5)
+            }
+            None => false,
+        };
         state["queue"] = json!(self
             .queue
             .iter()
             .map(|item| json!({
                 "id":item.id,"preview":item.text.chars().take(100).collect::<String>(),
-                "paused":item.paused,"pasted":item.pasted,"due_at":item.due_at
+                "paused":item.paused,"pasted":item.pasted,"due_at":item.due_at,
+                "submitting":item.pasted && submitting
             }))
             .collect::<Vec<_>>());
         state["message"] = json!(self.error);
@@ -791,7 +847,9 @@ mod tests {
         agent.detector.scheduled_terminal_input();
         agent.output(b"\x1b[10;1H\x1b[2K\xe2\x80\xba second question\x1b[10;18H");
         assert!(!agent.detector.terminal_pasted_followup_can_submit());
-        agent.paste_at = Some(Instant::now() - Duration::from_millis(500));
+        agent.draft_submit = Some(DraftSubmit::AwaitingEcho(
+            Instant::now() - Duration::from_millis(500),
+        ));
         assert_eq!(agent.tick(), Some(vec![b'\r']));
         assert!(agent.queue.is_empty());
     }
@@ -867,7 +925,9 @@ mod tests {
         agent.output(READY.as_bytes());
         std::thread::sleep(Duration::from_millis(1600));
         assert_eq!(agent.tick(), Some(b"\x1b[200~first\x1b[201~".to_vec()));
-        agent.paste_at = Some(Instant::now() - Duration::from_millis(500));
+        agent.draft_submit = Some(DraftSubmit::AwaitingEcho(
+            Instant::now() - Duration::from_millis(500),
+        ));
         assert!(
             agent.tick().is_none(),
             "wait for the agent to render the draft"
@@ -894,11 +954,75 @@ mod tests {
             due_at: None,
         });
         agent.queue.front_mut().unwrap().pasted = true;
-        agent.paste_at = Some(Instant::now());
+        agent.draft_submit = Some(DraftSubmit::AwaitingEcho(Instant::now()));
         agent.manual(b"x");
         assert!(agent.tick().is_none());
         assert!(agent.error.is_some());
         assert!(agent.queue.front().unwrap().pasted);
+    }
+
+    #[test]
+    fn submits_a_claude_multiline_draft_with_the_cursor_on_the_second_line() {
+        let mut agent = AgentSession::new(Launch::Claude, 100, 24).unwrap();
+        agent.output(
+            "──────────────\r\n❯ 첫 줄\r\n  둘째 줄\r\n──────────────\x1b[3;10H".as_bytes(),
+        );
+        agent.apply(Composer::Add {
+            text: "첫 줄\n둘째 줄".into(),
+            due_at: None,
+        });
+        agent.queue.front_mut().unwrap().pasted = true;
+        agent.draft_submit = Some(DraftSubmit::AwaitingEcho(
+            Instant::now() - Duration::from_millis(500),
+        ));
+        assert_eq!(agent.tick(), Some(vec![b'\r']));
+        assert_eq!(agent.pending_count(), 0);
+    }
+
+    #[test]
+    fn manual_enter_retires_only_the_draft_the_agent_consumes() {
+        let mut agent = AgentSession::new(Launch::Claude, 100, 24).unwrap();
+        for text in ["draft", "next"] {
+            agent.apply(Composer::Add {
+                text: text.into(),
+                due_at: None,
+            });
+        }
+        agent.output("──────────────\r\n❯ draft\r\n──────────────\x1b[2;8H".as_bytes());
+        agent.queue.front_mut().unwrap().pasted = true;
+        agent.draft_submit = Some(DraftSubmit::AwaitingEcho(Instant::now()));
+        agent.manual(b"\r");
+        assert!(
+            agent.tick().is_none(),
+            "manual Enter must suppress automatic Enter"
+        );
+        assert_eq!(
+            agent.pending_count(),
+            2,
+            "wait for the agent to consume the draft"
+        );
+        agent.output("\x1b[2J\x1b[H──────────────\r\n❯ \r\n──────────────\x1b[2;3H".as_bytes());
+        assert_eq!(agent.pending_count(), 1);
+        assert_eq!(agent.queue.front().unwrap().text, "next");
+        assert!(agent.error.is_none());
+    }
+
+    #[test]
+    fn focus_reports_do_not_interrupt_pending_submission() {
+        let mut agent = AgentSession::new(Launch::Codex, 100, 24).unwrap();
+        agent.apply(Composer::Add {
+            text: "answer".into(),
+            due_at: None,
+        });
+        agent.output("\x1b[10;1H› answer".as_bytes());
+        agent.queue.front_mut().unwrap().pasted = true;
+        agent.draft_submit = Some(DraftSubmit::AwaitingEcho(
+            Instant::now() - Duration::from_millis(500),
+        ));
+        agent.manual(b"\x1b[I");
+        agent.manual(b"\x1b[O");
+        assert_eq!(agent.tick(), Some(vec![b'\r']));
+        assert_eq!(agent.pending_count(), 0);
     }
 
     #[test]

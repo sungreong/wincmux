@@ -54,6 +54,8 @@
       const { items = [] } = await rpc('followup.list', { session_id: sessionId, queue_only: true });
       if (request !== queueRequest || target.dataset.sessionId !== sessionId) return;
       const active = items.filter(item => ['pending', 'paused', 'claimed'].includes(item.status)).reverse();
+      target.dataset.whenReady = String(active.some(item => item.delivery_mode === "when_ready"));
+      target.dispatchEvent(new Event("queuechange"));
       const recent = items.filter(item => item.status === 'failed').slice(0, 3);
       const visible = [...active, ...recent];
       target.replaceChildren();
@@ -100,6 +102,7 @@
   function bindComposer(paneId, sessionId) {
     const target = queue();
     if (!target || (target.dataset.paneId === paneId && target.dataset.sessionId === sessionId)) return;
+    delete target.dataset.whenReady;
     target.dataset.paneId = paneId ?? '';
     target.dataset.sessionId = sessionId ?? '';
     void refreshQueue();

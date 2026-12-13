@@ -7,7 +7,7 @@ const readline = require('node:readline');
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 
-let version = '0.2.169';
+let version = '0.2.233';
 try { version = require('../../package.json').version; } catch { /* Bundled resource has no package.json. */ }
 const pipe = process.env.WINCMUX_TAURI_PIPE || '\\\\.\\pipe\\wincmux-tauri-rpc';
 const OBJECT = { type: 'object', additionalProperties: false };
@@ -16,6 +16,13 @@ const sid = { type: 'string', description: 'session_id returned by wincmux_list_
 const wid = { type: 'string', description: 'Workspace ID returned by wincmux_list_workspaces' };
 const workspaceText = { type: 'string', description: 'Exact workspace name or folder path supplied by the user; duplicate names are rejected' };
 const workspaceSelector = { workspace_id: wid, workspace: workspaceText };
+const skillSource = { type: 'string', description: 'GitHub URL, npm package, npx skills add command, or wincmux:<library skill>' };
+const approvedSize = { type:'integer', minimum:1, description:'Only after explicit user consent for large skills, pass the exact total bytes for the selected preview items.' };
+const skillTarget = {
+  ...workspaceSelector, source: skillSource, name: { type: 'string' },
+  folder: { type: 'string', description: 'Folder returned by preview, including an empty string for a root skill' },
+  previous: { type: 'string', description: 'Currently installed revision, required for an update' },
+};
 const tool = (name, description, inputSchema, readOnlyHint) => ({
   name, description, inputSchema, annotations: { readOnlyHint }
 });
@@ -23,6 +30,28 @@ const tool = (name, description, inputSchema, readOnlyHint) => ({
 const tools = [
   tool('wincmux_status', 'Show the running WinCMux core version and instance status.', OBJECT, true),
   tool('wincmux_list_workspaces', 'List WinCMux workspaces and their IDs and project paths.', OBJECT, true),
+  tool('wincmux_list_skills', 'List skills installed in a workspace or in the WinCMux library. Use the exact workspace ID for an active SSH or Docker workspace.',
+    required({ ...workspaceSelector, inventory: { type: 'string', enum: ['workspace', 'library'] } }, []), true),
+  tool('wincmux_preview_skills', 'Look up an import source and return its skill names, folders and revision. GitHub authentication is configured in the WinCMux app.',
+    required({ ...workspaceSelector, source: skillSource }, ['source']), true),
+  tool('wincmux_check_skill_update', 'Compare the current installed skill with its latest source revision and list changed files.',
+    required({ ...skillTarget, provider: { type: 'string', enum: ['claude', 'codex'] } }, ['source', 'name', 'folder', 'previous', 'provider']), true),
+  tool('wincmux_apply_skill', 'Install a previewed skill for Claude Code, Codex, or both. New external imports also enter the shared library. To update a skill, use one provider and pass the prior installed revision.',
+    required({ ...skillTarget, approved_bytes: approvedSize, provider: { type: 'string', enum: ['claude', 'codex', 'both'] }, revision: { type: 'string' } },
+      ['source', 'name', 'folder', 'provider', 'revision']), false),
+  tool('wincmux_apply_all_skills', 'Install all skills matched by a previewed GitHub or npm source. Existing modified skills are preserved.',
+    required({ ...workspaceSelector, source: skillSource, approved_bytes: approvedSize, revision: { type: 'string' }, provider: { type: 'string', enum: ['claude', 'codex', 'both'] } },
+      ['source', 'revision', 'provider']), false),
+  tool('wincmux_remove_skill', 'Move one installed skill to its recovery folder. Use the agent folder and, for managed skills, the revision returned by the skill list.',
+    required({ ...workspaceSelector, agent: { type: 'string', enum: ['.claude', '.agents', '.codex'] }, name: { type: 'string' }, previous: { type: 'string' } }, ['agent', 'name']), false),
+  tool('wincmux_share_installed_skill', 'Save an installed skill into the shared library. If a different copy exists, review the returned changes and pass both library revisions to update it.',
+    required({ ...workspaceSelector, agent: { type: 'string', enum: ['.claude', '.agents', '.codex'] }, name: { type: 'string' }, revision: { type: 'string' },
+      library_previous: {type:'string'}, library_incoming: {type:'string'} }, ['agent', 'name']), false),
+  tool('wincmux_list_skill_groups', 'List shared skill groups, their current revisions, and member skills.',
+    required(workspaceSelector, []), true),
+  tool('wincmux_apply_skill_group', 'Install the selected shared skill group into one workspace.',
+    required({...workspaceSelector, group_id:{type:'string'}, group_revision:{type:'string'}, provider:{type:'string',enum:['claude','codex','both']}},
+      ['group_id','group_revision','provider']), false),
   tool('wincmux_create_workspace', 'Create a workspace at an explicit existing folder, or create a new folder under the configured MCP development folder when path is omitted.',
     required({ name: { type: 'string', minLength: 1 }, path: { type: 'string', minLength: 1 } }, ['name']), false),
   tool('wincmux_list_groups', 'List pane groups and terminal assignments in one workspace.',
@@ -33,8 +62,8 @@ const tools = [
     required({ ...workspaceSelector, group_id: { type: 'string' }, name: { type: 'string', minLength: 1, maxLength: 32 } }, ['group_id', 'name']), false),
   tool('wincmux_delete_group', 'Delete a non-default pane group. Its terminals keep running and move to the selected group or Default.',
     required({ ...workspaceSelector, group_id: { type: 'string' }, move_to_group_id: { type: 'string' } }, ['group_id']), false),
-  tool('wincmux_list_terminals', 'List panes and terminal sessions, including per-workspace open, working and completed session counts and individual agent readiness. Optionally select one workspace.',
-    { ...OBJECT, properties: { workspace_id: wid, workspace: workspaceText } }, true),
+  tool('wincmux_list_terminals', 'List panes and terminal sessions, including per-workspace open, working and completed session counts and individual agent readiness. Set scope to all or remote for read-only SSH and Docker inventory. Optionally select one workspace.',
+    { ...OBJECT, properties: { workspace_id: wid, workspace: workspaceText, scope:{type:"string",enum:["local","remote","all"]} } }, true),
   tool('wincmux_split_pane', 'Split a terminal pane horizontally or vertically. An existing terminal stays in the first child pane; use the second pane_id to start another terminal.',
     required({ ...workspaceSelector, pane_id: { type: 'string' }, direction: { type: 'string', enum: ['horizontal', 'vertical'] } }, ['pane_id', 'direction']), false),
   tool('wincmux_focus_pane', 'Select a leaf pane in a workspace.',
@@ -43,10 +72,12 @@ const tools = [
     required({ ...workspaceSelector, session_id: sid, group_id: { type: 'string' } }, ['session_id', 'group_id']), false),
   tool('wincmux_read_terminal', 'Read the visible text grid of a terminal and a bounded recent raw output tail. The grid requires the updated core.',
     required({ session_id: sid, max_bytes: { type: 'integer', minimum: 1, maximum: 16000 } }, ['session_id']), true),
-  tool('wincmux_start_terminal', 'Start a visible PowerShell terminal in a workspace, optionally launching Claude or Codex. Without pane_id, reuse an empty pane or split a pane and show the new terminal.',
-    required({ workspace_id: wid, workspace: workspaceText, agent: { type: 'string', enum: ['powershell', 'claude', 'codex'] }, pane_id: { type: 'string' }, group_id: { type: 'string' } }, []), false),
-  tool('wincmux_start_group_terminal', 'Open a visible terminal in a pane group. Reuse an empty pane or split a pane, then assign the new terminal to the requested group.',
-    required({ workspace_id: wid, workspace: workspaceText, group_id: { type: 'string' }, agent: { type: 'string', enum: ['powershell', 'claude', 'codex'] }, direction: { type: 'string', enum: ['horizontal', 'vertical'] } }, ['group_id']), false),
+  tool('wincmux_list_account_profiles', 'List local Claude Code or Codex profiles, the workspace default, and each CLI login state. Set check_auth=false to skip CLI checks. Login status does not measure usage limits.',
+    required({ ...workspaceSelector, provider: { type: 'string', enum: ['claude', 'codex'] }, check_auth: { type: 'boolean' } }, ['provider']), true),
+  tool('wincmux_start_terminal', 'Start a visible PowerShell terminal or agent. Claude and Codex use the workspace profile by default. Set profile_id to a listed ID or "environment". Without pane_id, use an empty pane or split a pane.',
+    required({ ...workspaceSelector, agent: { type: 'string', enum: ['powershell', 'claude', 'codex'] }, profile_id: { type: 'string' }, pane_id: { type: 'string' }, group_id: { type: 'string' } }, []), false),
+  tool('wincmux_start_group_terminal', 'Open a visible terminal in a pane group. Claude and Codex use the workspace profile by default. Set profile_id to a listed ID or "environment".',
+    required({ ...workspaceSelector, group_id: { type: 'string' }, agent: { type: 'string', enum: ['powershell', 'claude', 'codex'] }, profile_id: { type: 'string' }, direction: { type: 'string', enum: ['horizontal', 'vertical'] } }, ['group_id']), false),
   tool('wincmux_terminal_input', 'Type text directly into a running terminal. Set enter=true to press Enter in the same write. This sends immediately, including while an agent is busy; use wincmux_queue_followup to wait.',
     required({ session_id: sid, text: { type: 'string', maxLength: 16000 }, enter: { type: 'boolean' } }, ['session_id', 'text']), false),
   tool('wincmux_press_key', 'Press Enter, Escape, Tab, Ctrl+C, or an arrow in a running terminal.',
@@ -80,11 +111,11 @@ async function resolveWorkspace(args) {
   return matches[0];
 }
 
-function coreCall(method, params = {}) {
+function coreCall(method, params = {}, endpoint = pipe, timeout = 8000) {
   return new Promise((resolve, reject) => {
-    const socket = net.createConnection(pipe);
+    const socket = net.createConnection(endpoint);
     let done = false, buffer = '';
-    const timer = setTimeout(() => finish(Error(`WinCMux core timed out: ${method}`)), 8000);
+    const timer = setTimeout(() => finish(Error(`WinCMux timed out: ${method}`)), timeout);
     function finish(error, result) {
       if (done) return;
       done = true;
@@ -93,7 +124,7 @@ function coreCall(method, params = {}) {
       error ? reject(error) : resolve(result);
     }
     socket.setEncoding('utf8');
-    socket.on('error', error => finish(Error(`Cannot connect to WinCMux core (${pipe}): ${error.message}`)));
+    socket.on('error', error => finish(Error(`Cannot connect to WinCMux (${endpoint}): ${error.message}`)));
     socket.on('connect', () => socket.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\n'));
     socket.on('data', chunk => {
       buffer += chunk;
@@ -134,7 +165,59 @@ function captureWindow(args) {
   });
 }
 
-async function dispatchTool(name, args = {}) {
+async function skillCall(args, params) {
+  const id = args.workspace_id;
+  const workspace_id = typeof id === 'string' && /^remote:(ssh|docker):/.test(id)
+    ? id : (await resolveWorkspace(args)).id;
+  return coreCall('workspace.skills', { workspace_id, args: params }, pipe + '-skills', 105000);
+}
+
+async function accountCatalog(workspace_id, provider) {
+  const catalog = await coreCall('account.catalog.list', { workspace_id, provider }).catch(error => {
+    if (!/unknown method|method not found|unsupported method/i.test(error.message)) throw error;
+    return { profiles_loaded: false, catalog_supported: false, default_id: null, profiles: [] };
+  });
+  return {
+    profiles_loaded: catalog.profiles_loaded,
+    catalog_supported: catalog.catalog_supported !== false,
+    default_id: catalog.default_id ?? (catalog.profiles_loaded || catalog.catalog_supported === false ? 'environment' : null),
+    profiles: [...catalog.profiles, { id: 'environment', name: 'Environment account', blocked: null }],
+  };
+}
+
+async function profileStatus(provider, profile, check = true) {
+  let auth_state = profile.blocked ? 'blocked' : 'not_checked';
+  if (!profile.blocked && check) {
+    const account_profiles = profile.id === 'environment' ? {} : { [provider]: profile.id };
+    const status = await coreCall('account.status', { tool: provider, account_profiles }, pipe, 14000).catch(() => null);
+    auth_state = status?.authenticated === true ? 'signed_in'
+      : ['signed_out', 'cli_missing'].includes(status?.state) ? status.state : 'unknown';
+  }
+  const usable = auth_state === 'signed_in' ? true : ['blocked', 'signed_out', 'cli_missing'].includes(auth_state) ? false : null;
+  return { ...profile, auth_state, usable };
+}
+
+async function launchProfile(workspace_id, agent, requested) {
+  if (!['powershell', 'claude', 'codex'].includes(agent)) throw Error('invalid agent');
+  if (requested !== undefined) string(requested, 'profile_id');
+  if (agent === 'powershell') {
+    if (requested !== undefined) throw Error('profile_id requires the claude or codex agent');
+    return null;
+  }
+  const catalog = await accountCatalog(workspace_id, agent);
+  const profile = catalog.profiles.find(row => row.id === (requested ?? catalog.default_id));
+  if (!profile) throw Error(catalog.profiles_loaded
+    ? 'Account profile is unavailable. List profiles and select an available profile ID.'
+    : 'Account profiles have not loaded. Open the WinCMux main window and retry.');
+  // Environment launches still allow interactive sign-in, including on older cores.
+  const status = await profileStatus(agent, profile, profile.id !== 'environment');
+  if (status.usable === false) {
+    throw Error(`Account profile "${profile.name}" cannot launch ${agent}: ${profile.blocked ?? status.auth_state}. Check the account in WinCMux or select another profile.`);
+  }
+  return { ...status, source: requested ? 'explicit' : catalog.profiles_loaded ? 'workspace_default' : 'legacy_environment' };
+}
+
+async function dispatchTool(name, args = {}, resolvedProfile) {
   if (!args || Array.isArray(args) || typeof args !== 'object') throw Error('arguments must be an object');
   let settings;
   try { settings = await coreCall('mcp.settings.get'); }
@@ -148,6 +231,38 @@ async function dispatchTool(name, args = {}) {
       ? { ...(await coreCall('runtime.info')), mcp_enabled: true, development_folder: settings.development_folder ?? null }
       : { mcp_enabled: false, transport: 'stdio' };
     case 'wincmux_list_workspaces': return coreCall('workspace.list');
+    case 'wincmux_list_skills':
+      return skillCall(args, { operation: args.inventory === 'library' ? 'library-list' : 'list' });
+    case 'wincmux_list_skill_groups':
+      return skillCall(args, {operation:'group-list'});
+    case 'wincmux_apply_skill_group':
+      if (!['claude','codex','both'].includes(args.provider)) throw Error('invalid provider');
+      return skillCall(args, {operation:'group-apply', group_id:string(args.group_id,'group_id'),
+        group_revision:string(args.group_revision,'group_revision'), provider:args.provider});
+    case 'wincmux_preview_skills':
+      return skillCall(args, { operation: 'preview', source: string(args.source, 'source') });
+    case 'wincmux_apply_all_skills':
+      if (!['claude','codex','both'].includes(args.provider)) throw Error('invalid provider');
+      return skillCall(args, { operation:'apply-all', approved_bytes:args.approved_bytes, source:string(args.source,'source'),
+        revision:string(args.revision,'revision'), provider:args.provider });
+    case 'wincmux_check_skill_update':
+    case 'wincmux_apply_skill': {
+      const check = name === 'wincmux_check_skill_update';
+      if (typeof args.folder !== 'string') throw Error('folder is required');
+      if (!(check ? ['claude','codex'] : ['claude','codex','both']).includes(args.provider)) throw Error('invalid provider');
+      const previous = check || args.previous !== undefined ? string(args.previous,'previous') : undefined;
+      return skillCall(args, { operation: check ? 'check' : 'apply', approved_bytes:args.approved_bytes, source: string(args.source,'source'),
+        name: string(args.name,'name'), folder: args.folder, provider: args.provider, previous,
+        revision: check ? undefined : string(args.revision,'revision') });
+    }
+    case 'wincmux_share_installed_skill':
+      if (!['.claude','.agents','.codex'].includes(args.agent)) throw Error('invalid agent folder');
+      return skillCall(args, { operation:'share-installed', agent:args.agent, name:string(args.name,'name'),
+        revision:args.revision, library_previous:args.library_previous, library_incoming:args.library_incoming });
+    case 'wincmux_remove_skill':
+      if (!['.claude','.agents','.codex'].includes(args.agent)) throw Error('invalid agent folder');
+      return skillCall(args, { operation:'remove', agent:args.agent, name:string(args.name,'name'),
+        previous:args.previous === undefined ? undefined : string(args.previous,'previous') });
     case 'wincmux_create_workspace': {
       const name = string(args.name, 'name').trim();
       let folder = args.path;
@@ -205,8 +320,13 @@ async function dispatchTool(name, args = {}) {
       return { ok: true, workspace_id, workspace_name: workspace.name, group_id, move_to_group_id: move_to_group_id ?? null };
     }
     case 'wincmux_list_terminals': {
+      const scope = args.scope || (args.workspace_id?.startsWith("remote:") ? "remote" : "local");
+      if (!["local","remote","all"].includes(scope)) throw Error("invalid terminal inventory scope");
+      const remote = scope === "local" ? [] : (await coreCall("team.remote.list")).workspaces;
+      const matches = remote.filter(row=>(!args.workspace_id || row.workspace_id===args.workspace_id) && (!args.workspace || row.workspace_name===args.workspace));
+      if (scope === "remote" || args.workspace_id?.startsWith("remote:")) return {workspaces:matches};
       const workspaces = (await coreCall('workspace.list')).workspaces;
-      const chosen = args.workspace_id || args.workspace ? [await resolveWorkspace(args)] : workspaces;
+      const chosen = args.workspace_id || args.workspace ? (matches.length && !workspaces.some(ws=>ws.name===args.workspace || ws.path===args.workspace || ws.id===args.workspace_id) ? [] : [await resolveWorkspace(args)]) : workspaces;
       const agents = (await coreCall('agent.list')).items;
       const result = await Promise.all(chosen.map(async workspace => {
         const [sessions, bindings, layout, groups, groupBindings] = await Promise.all([
@@ -247,7 +367,7 @@ async function dispatchTool(name, args = {}) {
           })),
         };
       }));
-      return { workspaces: result };
+      return { workspaces: [...result,...matches] };
     }
     case 'wincmux_split_pane': {
       const workspace = await resolveWorkspace(args);
@@ -288,6 +408,18 @@ async function dispatchTool(name, args = {}) {
       const tail = await coreCall('session.tail', { session_id, max_bytes });
       return { session_id, screen, recent_output: tail.output, end_offset: tail.end_offset };
     }
+    case 'wincmux_list_account_profiles': {
+      const workspace = await resolveWorkspace(args);
+      const { provider, check_auth = true } = args;
+      if (!['claude', 'codex'].includes(provider)) throw Error('invalid profile provider');
+      if (typeof check_auth !== 'boolean') throw Error('check_auth must be boolean');
+      const catalog = await accountCatalog(workspace.id, provider);
+      const profiles = [];
+      for (let i = 0; i < catalog.profiles.length; i += 4) {
+        profiles.push(...await Promise.all(catalog.profiles.slice(i, i + 4).map(profile => profileStatus(provider, profile, check_auth))));
+      }
+      return { workspace_id: workspace.id, workspace_name: workspace.name, provider, ...catalog, profiles };
+    }
     case 'wincmux_start_terminal': {
       const workspace = await resolveWorkspace(args);
       const workspace_id = workspace.id;
@@ -297,7 +429,7 @@ async function dispatchTool(name, args = {}) {
         const groups = await coreCall('group.list', { workspace_id });
         const group_id = args.group_id ?? groups.groups.find(group => group.name === 'Default')?.id ?? groups.groups[0]?.id;
         if (!group_id) throw Error('workspace has no pane group');
-        return dispatchTool('wincmux_start_group_terminal', { workspace_id, group_id, agent });
+        return dispatchTool('wincmux_start_group_terminal', { workspace_id, group_id, agent, profile_id: args.profile_id });
       }
       if (args.group_id !== undefined) {
         const group_id = string(args.group_id, 'group_id');
@@ -315,10 +447,12 @@ async function dispatchTool(name, args = {}) {
         if (bound && sessions.sessions.some(session => session.id === bound.session_id && session.status === 'running'))
           throw Error('pane already has a running terminal');
       }
+      const profile = resolvedProfile === undefined ? await launchProfile(workspace_id, agent, args.profile_id) : resolvedProfile;
       const hook_registration = agent === 'claude' || agent === 'codex'
         ? await coreCall('workspace.hooks.ensure', { workspace_id, provider: agent }) : null;
       const started = await coreCall('session.run', {
-        workspace_id, cmd: 'powershell.exe', args: ['-NoLogo', '-NoProfile'], cwd: workspace.path
+        workspace_id, cmd: 'powershell.exe', args: ['-NoLogo', '-NoProfile'], cwd: workspace.path,
+        ...(profile && profile.id !== 'environment' ? { account_profiles: { [agent]: profile.id } } : {})
       });
       const session_id = started.session.session_id;
       try {
@@ -338,7 +472,7 @@ async function dispatchTool(name, args = {}) {
         await coreCall('session.close', { session_id }).catch(() => {});
         throw error;
       }
-      return { session_id, workspace_id, workspace_name: workspace.name, pane_id: args.pane_id ?? null, group_id: args.group_id ?? null, launched: agent, hook_registration };
+      return { session_id, workspace_id, workspace_name: workspace.name, pane_id: args.pane_id ?? null, group_id: args.group_id ?? null, launched: agent, profile, hook_registration };
     }
     case 'wincmux_start_group_terminal': {
       const workspace_id = (await resolveWorkspace(args)).id;
@@ -349,6 +483,7 @@ async function dispatchTool(name, args = {}) {
       if (!['powershell', 'claude', 'codex'].includes(agent)) throw Error('invalid agent');
       const listed = await dispatchTool('wincmux_list_terminals', { workspace_id });
       if (!listed.workspaces[0].groups.some(group => group.id === group_id)) throw Error('group_id not found in workspace');
+      const profile = await launchProfile(workspace_id, agent, args.profile_id);
       const panes = listed.workspaces[0].panes;
       const empty = panes.find(pane => pane.status !== 'running');
       let pane_id = empty?.pane_id;
@@ -360,7 +495,7 @@ async function dispatchTool(name, args = {}) {
         pane_id = split.second_pane_id;
       }
       try {
-        const started = await dispatchTool('wincmux_start_terminal', { workspace_id, group_id, pane_id, agent });
+        const started = await dispatchTool('wincmux_start_terminal', { workspace_id, group_id, pane_id, agent }, profile);
         const focused = await coreCall('layout.focus', { workspace_id, pane_id }).then(() => true, () => false);
         return { ...started, split_from_pane_id: split?.original_pane_id ?? null, focused };
       } catch (error) {

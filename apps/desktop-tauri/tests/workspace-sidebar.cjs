@@ -28,6 +28,7 @@ async function run() {
   try {
     cdp = await connect(port, child);
     await until(() => cdp.eval('typeof state!=="undefined" && state.bootstrapReady===true'), 'sidebar bootstrap');
+    if(process.argv.includes("--clone")) return await require("./workspace-clone.cjs")(cdp,temp);
     assert.equal(await cdp.eval('document.getElementById("shutdownAllBtn")'), null);
     assert.equal(await cdp.eval('document.getElementById("workspaceNotepad").hidden'), true);
     await cdp.eval('document.getElementById("workspaceNotepadToggle").click()');

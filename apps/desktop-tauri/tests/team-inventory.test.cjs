@@ -1,6 +1,14 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { localTeamWorkspace, teamStructureCache } = require("../renderer/team-inventory.js");
+const agentReport = require("../renderer/agent-report.js");
+
+test("team report preserves the reported outcome and failed verification", () => {
+  const reply = "작업 내역입니다.\n- 포커스 처리를 수정했습니다.\n- SSH 연결 테스트는 실패했습니다.";
+  assert.equal(agentReport(reply),"포커스 처리를 수정했습니다. SSH 연결 테스트는 실패했습니다.");
+  assert.equal(agentReport(""),"");
+  assert.equal(Array.from(agentReport("가".repeat(180))).length,150);
+});
 
 test("duplicate names stay in their workspace, hidden sessions keep their group, and empty groups remain selectable", async () => {
   const inputs = {

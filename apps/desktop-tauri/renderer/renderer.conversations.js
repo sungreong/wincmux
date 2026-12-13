@@ -1,6 +1,6 @@
 (() => {
   let dialog, list, info, error, search, provider, children, heading, fromDate, toDate, view, favoritesOnly, compact, pageSize, sortOrder, pageLabel, previous, next;
-  let workspaceId = null, targetPaneId = null, items = [], generation = 0, busy = false, page = 1;
+  let workspaceId = null, targetPaneId = null, targetProfiles, items = [], generation = 0, busy = false, page = 1;
   const preferenceKey = 'wincmux.conversations.preferences.v1';
   const layoutKey = 'wincmux.conversations.compact.v1';
   const sizeKey = 'wincmux.conversations.pageSize.v1';
@@ -57,17 +57,11 @@
   function sameWorkspace(id) {
     if (state.selectedWorkspaceId !== id) throw new Error('프로젝트가 변경되었습니다. 해당 프로젝트에서 대화 이력을 다시 여세요.');
   }
-  async function destination(pane, wsId) {
+  async function destination(pane, wsId, restoreSessionId) {
     sameWorkspace(wsId);
-    let nextPane = state.paneViews.has(pane) ? pane : state.selectedPaneId;
-    const view = state.paneViews.get(nextPane);
-    if (!view) throw new Error('대화를 열 터미널이 없습니다.');
-    if (state.paneSessions[nextPane] || view.sessionId || view.overlayEl?.dataset.mode === 'starting' || dormantPaneSession(nextPane)) {
-      const split = await splitPaneInternal(nextPane, 'horizontal', { autoStartIfMissing: false });
-      sameWorkspace(wsId);
-      if (!split?.second) throw new Error('새 터미널을 만들지 못했습니다.');
-      nextPane = split.second;
-    }
+    const nextPane = await prepareTerminalInGroup(state.selectedGroupId, pane ?? state.selectedPaneId, restoreSessionId);
+    sameWorkspace(wsId);
+    if (!nextPane) throw new Error('새 터미널을 만들지 못했습니다.');
     return nextPane;
   }
   async function resume(item, context = {}) {
@@ -78,14 +72,15 @@
     sameWorkspace(wsId); busy = true;
     if (dialog) { dialog.dataset.busy = 'true'; render(); }
     try {
-      const resolved = await rpc('conversation.resolve', { account_profiles: window.wincmuxLocalAccounts?.selection(wsId), workspace_id: wsId, provider: item.provider, id: item.id,
+      const profiles = context.accountProfiles ?? window.wincmuxLocalAccounts?.selection(wsId);
+      const resolved = await rpc('conversation.resolve', { account_profiles: profiles, workspace_id: wsId, provider: item.provider, id: item.id,
         include_children: context.includeChildren ?? children?.checked ?? true });
       sameWorkspace(wsId);
       if (resolved.id !== item.id || resolved.provider !== item.provider || !resolved.cwd_exists) throw new Error('대화 정보를 다시 확인하세요.');
-      const nextPane = await destination(pane, wsId);
+      const nextPane = await destination(pane, wsId, context.restoreSessionId);
       const command = item.provider === 'claude' ? `claude --resume ${item.id}` : `codex resume ${item.id}`;
       const session = await startShellCommandForPane(nextPane, command, { cwd: resolved.cwd, strictCwd: true,
-        workspaceId: wsId, force: false, focusTerm: true });
+        workspaceId: wsId, accountProfiles: profiles, force: false, focusTerm: true });
       if (!session) throw new Error('대화를 시작하지 못했습니다. 터미널을 다시 선택하세요.');
       dialog?.close(); setStatus(`${names[item.provider]} 대화 재개 명령을 실행했습니다.`);
       return session;
@@ -142,7 +137,7 @@
       const button = element('button', 'conversation-resume', item.cwd_exists ? '이 대화 재개' : '폴더 없음');
       button.type = 'button'; button.disabled = busy || !item.cwd_exists;
       button.title = item.cwd_exists ? item.resume_command : '대화를 실행했던 원래 폴더를 복원하세요.';
-      button.addEventListener('click', () => { void resume(item).catch(showError); });
+      button.addEventListener('click', () => { void resume(item, { accountProfiles: targetProfiles }).catch(showError); });
       row.append(icon, detail, actions, button); list.append(row);
     }
     if (!visible.length) list.append(element('p', 'conversation-empty', items.length
@@ -155,19 +150,20 @@
     const sequence = ++generation, wsId = workspaceId;
     error.hidden = true; list.replaceChildren(element('p', 'conversation-empty', '프로젝트 대화 이력을 조회하고 있습니다…'));
     try {
-      const result = await rpc('conversation.list', { account_profiles: window.wincmuxLocalAccounts?.selection(wsId), workspace_id: wsId, include_children: children.checked, refresh: force });
+      const result = await rpc('conversation.list', { account_profiles: targetProfiles ?? window.wincmuxLocalAccounts?.selection(wsId), workspace_id: wsId, include_children: children.checked, refresh: force });
       if (sequence !== generation || workspaceId !== wsId || !dialog.open) return;
       sameWorkspace(wsId); items = result.items ?? [];
       dialog.querySelector('.conversation-warning').textContent = (result.warnings ?? []).join(' '); render();
     } catch (err) { if (sequence === generation) { items = []; render(); showError(err); } }
   }
-  async function open(paneId = state.selectedPaneId) {
+  async function open(paneId = state.selectedPaneId, context = {}) {
     const ws = selectedWorkspace();
     if (!ws) { setStatus('프로젝트를 먼저 선택하세요.', true); return; }
     if (busy) return;
-    ensureDialog(); workspaceId = ws.id; targetPaneId = paneId;
+    ensureDialog(); workspaceId = ws.id; targetPaneId = paneId; targetProfiles = context.accountProfiles;
     heading.textContent = `${ws.name} · 이전 대화 불러오기`;
-    search.value = ''; provider.value = ''; fromDate.value = ''; toDate.value = '';
+    search.value = context.conversationId ?? ''; provider.value = context.provider ?? ''; fromDate.value = ''; toDate.value = '';
+    if (context.provider) children.checked = true;
     view.value = 'visible'; favoritesOnly.checked = false; page = 1; items = []; error.hidden = true;
     if (!dialog.open) dialog.showModal(); search.focus(); await refresh();
   }
@@ -178,7 +174,7 @@
       const pane = await destination(targetPaneId, wsId);
       sameWorkspace(wsId);
       const sid = await startShellCommandForPane(pane, kind === 'claude' ? 'claude --resume' : 'codex resume', {
-        force: false, workspaceId: wsId, cwd: selectedWorkspace().path, strictCwd: true, focusTerm: true });
+        force: false, workspaceId: wsId, cwd: selectedWorkspace().path, accountProfiles: targetProfiles, strictCwd: true, focusTerm: true });
       if (!sid) throw new Error('대화 선택기를 시작하지 못했습니다.');
       dialog.close();
     } finally { busy = false; render(); }

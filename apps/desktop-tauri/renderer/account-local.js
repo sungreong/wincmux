@@ -1,5 +1,15 @@
 (() => {
   const accounts = window.wincmuxAccounts;
+  let catalogSync = Promise.resolve();
+  function publishCatalog() {
+    catalogSync = catalogSync.then(() => rpc("account.catalog.sync", accounts.localCatalog())).catch(() => {});
+  }
+  window.addEventListener("wincmux-local-account-catalog", publishCatalog);
+  window.addEventListener("storage", event => {
+    if (event.key === null || event.key.startsWith('wincmux.accounts.v1.["local",')) publishCatalog();
+  });
+  window.addEventListener("focus", publishCatalog);
+  publishCatalog();
   const controls = new WeakMap();
   function context(id = state.selectedWorkspaceId) {
     const ws = workspaceRowById(id);
@@ -33,6 +43,14 @@
   }
   function manager(initial="all") {
     const ctx = context();
+    ctx.customUsage = argv => window.__TAURI__.core.invoke("desktop_action",{action:"custom-agent-usage",params:{argv,cwd:workspaceRowById(ctx.workspace).path}});
+    ctx.customLaunch = async argv => {
+      if (ctx.workspace !== state.selectedWorkspaceId) throw Error("작업환경이 변경되었습니다.");
+      const pane=state.selectedPaneId;
+      const newPane = await splitPaneInternal(pane,"horizontal",{autoStartIfMissing:false});
+      if (!newPane?.second) throw Error("새 터미널을 열 수 없습니다.");
+      await startSessionForPane(newPane.second,{workspaceId:ctx.workspace,force:true,cmd:argv[0],args:argv.slice(1),cwd:workspaceRowById(ctx.workspace).path,focusTerm:true});
+    };
     accounts.manage(ctx, (tool,id,action,email) => {
       const cmd = tool === "codex" ? (action === "login" ? "codex login --device-auth" : "codex login status") :
         (action === "login" ? "claude auth login" : "claude auth status");
@@ -40,7 +58,10 @@
       return launch(ctx,state.selectedPaneId,cmd + hint,{[tool]:id},false);
     },initial,(tool,id,usage=false)=>rpc("account.status",{tool,usage,account_profiles:{[tool]:id}}));
   }
-  document.getElementById("localAccountManager").onclick = report(() => manager());
+  const managerButton = document.getElementById("localAccountManager");
+  managerButton.onclick = report(() => manager());
+  accounts.watchRenewal(() => selectedWorkspace() ? context() : null,
+    (_ctx, tool, id, usage) => rpc("account.status",{tool,usage,account_profiles:{[tool]:id}}), managerButton);
 
   function attach(parent,paneId) {
     const btn = accounts.button("",report(() => {

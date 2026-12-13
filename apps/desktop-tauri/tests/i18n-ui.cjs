@@ -54,6 +54,7 @@ async function run() {
   try {
     main = await connect(port, child);
     await until(() => main.eval('typeof window.wincmuxTerminalRenderer?.register === "function"'), 'main language UI');
+    await until(() => main.eval('typeof state !== "undefined" && state.bootstrapReady === true'), 'toolbar ready');
     assert.equal(await main.eval('document.querySelectorAll("[data-ui-language]").length'), 1);
     assert.equal(await main.eval('Boolean(document.querySelector("#terminalRendererDialog [data-ui-language]"))'), true);
     const toolbar = await main.eval(`(() => {
@@ -95,7 +96,6 @@ async function run() {
     }
     await main.eval(`(() => { const count=document.getElementById('notificationToolbarCount'); count.hidden=true; count.textContent=''; })()`);
     assert.equal(await main.eval(`(() => {const badge=document.getElementById('reminderCount');badge.textContent='12';const button=document.getElementById('reminderBtn').getBoundingClientRect();const count=badge.getBoundingClientRect();badge.textContent='';return button.width>=44&&count.left>=button.left&&count.right<=button.right})()`), true, 'local reminder count stays inside its button');
-    await until(() => main.eval('typeof state !== "undefined" && state.bootstrapReady === true'), 'toolbar ready');
     const fontScale = await main.eval(`(() => { const select=document.getElementById('fontScaleSelect'); select.value='110'; select.dispatchEvent(new Event('change')); const changed=state.globalFontScale; select.value='100'; select.dispatchEvent(new Event('change')); return [changed,state.globalFontScale]; })()`);
     assert.deepEqual(fontScale, [110, 100]);
     await main.eval(`(() => {
@@ -136,7 +136,7 @@ async function run() {
     await until(() => remote.eval('window.wincmuxI18n?.language === "en" && document.getElementById("workspaceTitle")?.textContent === "Local Docker"').catch(() => false), 'English Docker UI');
     assert.equal(await remote.eval('Boolean(document.querySelector("#terminalRendererDialog [data-ui-language]"))'), true);
     assert.equal(await remote.eval(`(() => {const badge=document.getElementById('workspaceAlertCount');badge.textContent='7';badge.hidden=false;const button=document.getElementById('workspaceAlerts').getBoundingClientRect();const count=badge.getBoundingClientRect();badge.hidden=true;badge.textContent='';return button.width>=44&&count.left>=button.left&&count.right<=button.right})()`), true, 'remote alert count stays inside its button');
-    assert.equal(await remote.eval(`['terminalRendererSettingsBtn','disconnect','equalizeRemotePanes'].every(id => { const button=document.getElementById(id); return Boolean(button.querySelector('svg') && button.title && button.getAttribute('aria-label') && !button.textContent.trim()); })`), true);
+    assert.equal(await remote.eval(`['terminalRendererSettingsBtn','disconnect','equalizeRemotePanes','workspaceSkillsBtn'].every(id => { const button=document.getElementById(id); return Boolean(button.querySelector('svg') && button.title && button.getAttribute('aria-label') && !button.textContent.trim()); })`), true);
     await remote.eval(`(() => { const select=document.querySelector('#terminalRendererDialog [data-ui-language]'); select.value='ko'; select.dispatchEvent(new Event('change', {bubbles:true})); })()`);
     await until(() => main.eval('window.wincmuxI18n.language === "ko" && document.querySelector(".panel-left h2").textContent === "워크스페이스"'), 'cross-window Korean sync');
     await remote.eval(`window.wincmuxI18n.setLanguage('en')`);

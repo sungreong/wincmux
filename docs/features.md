@@ -19,7 +19,9 @@
 | View | What it shows |
 |---|---|
 | All tasks | Current activity and latest replies across workspaces, with workspace tags and links to the source pane. |
-| Workspace cards | Open terminal count, working sessions, current completions and unread results. Expand a group for its members. |
+| Workspace cards | Open terminal count, working sessions, current completions and unread results. Filter by tool or status to see matching workspaces and their matching task counts. Expand a group for its members. |
+| Remote team view | Jump to the original pane in a connected SSH, Docker or Docker-over-SSH window. Return to team view to see its latest result. |
+| Files and Git | Focus the tree on a folder, remove search conditions individually, expand image previews, or inspect staged and working-tree changes separately. |
 | Completed task history | Earlier completed turns, including prior results from the same pane. |
 | Accounts | Register named Claude Code and Codex profiles individually or in bulk. Query each signed-in account for its usage windows and reset times. |
 | MCP | `wincmux_list_terminals` returns `summary.open`, `summary.working` and `summary.completed` for local workspaces. Unread results belong to the viewer window. |
@@ -50,3 +52,10 @@ Choose **Close window** from the main window's exit dialog to keep local Windows
 Approvals and completions still produce Windows notifications without WebView2. Clicking a notification opens its workspace and restores a hidden terminal when needed. Reconnecting does not acknowledge unread results. A disconnected screen blocks input until it reconnects; uncertain writes are not automatically repeated.
 
 The installer and uninstaller refuse to proceed while terminals are alive. Finish the jobs and close their shells, or explicitly end all work, before updating/removing WinCMux. Sleep and network loss do not replace the runtime, but Windows restart/logoff and core crashes end its processes. Resume recorded agent conversations manually after a fresh core starts.
+## Team activity and account commands (0.2.177)
+
+Team view shows a short extract from each agent's latest reply. Click the extract to expand the recorded text. A local Claude or Codex row with a conversation ID also offers a desktop action. Remote rows continue the conversation in the originating environment's CLI.
+
+In the account manager's all-accounts view, register a custom agent by giving it an account label and an executable with arguments as a JSON string array. Supply a separate usage command if the agent exposes quota data. The command runs in the selected environment and should print JSON such as `{"windows":[{"name":"weekly","percent":37,"reset":"2026-12-10T12:00:00Z"}]}`. Reset times may also be Unix seconds. Configure credentials through the agent itself. Save distinct entries for accounts with different launch arguments.
+
+MCP clients can call `wincmux_list_terminals` with `{"scope":"all"}` for local and connected remote workspaces, or `{"scope":"remote"}` for SSH and Docker only. Remote panes are read-only in this tool. Without a scope the tool lists local workspaces.

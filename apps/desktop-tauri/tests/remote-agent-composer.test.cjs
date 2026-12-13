@@ -187,3 +187,24 @@ test('queued remote message has a send now action while the agent is working', (
   assert.equal(calls[0][1].item, 7);
   assert.equal(sendNow.disabled, true);
 });
+
+test('send label follows prompt readiness and waiting messages', () => {
+  const { view, buttons } = composer();
+  const submit = buttons.find(item => item.label === '전송 / 대기열');
+  for (const [ready, empty, label] of [[false,false,'대기열에 추가'],[true,true,'전송'],[true,false,'대기열에 추가']]) {
+    view.update({state:ready ? 'idle' : 'working', terminal_ready:ready, terminal_prompt_empty:empty, queue:[]});
+    assert.equal(submit.textContent,label);
+  }
+});
+
+test('a draft asks for review only when submission is no longer pending', () => {
+  const { view } = composer();
+  const queue = view.panel.children.find(item => item.className === 'remote-composer-queue');
+  const entry = { id: 7, preview: 'first line second line', pasted: true };
+  view.update({ queue: [{ ...entry, submitting: true }] });
+  assert.match(queue.children[0].children[0].textContent, /^전송 중/);
+  view.update({ queue: [{ ...entry, submitting: false }] });
+  assert.match(queue.children[0].children[0].textContent, /^초안 확인/);
+  view.update({ queue: [] });
+  assert.equal(queue.hidden, true);
+});

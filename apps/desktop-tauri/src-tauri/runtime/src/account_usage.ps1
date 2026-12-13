@@ -40,10 +40,18 @@ try {
         if ($result.windows.Count) { $result.state = 'ok' }
     }
 } catch {
-    switch ([int]$_.Exception.Response.StatusCode) {
+    $response = $_.Exception.Response
+    switch ([int]$response.StatusCode) {
         401 { $result.state = 'expired' }
         403 { $result.state = 'forbidden' }
-        429 { $result.state = 'limited' }
+        429 {
+            $result.state = 'limited'
+            $delay = $response.Headers['Retry-After']
+            $seconds = 0
+            $date = [DateTimeOffset]::MinValue
+            if ([int]::TryParse($delay,[ref]$seconds)) { $result.retry_after = $seconds }
+            elseif ([DateTimeOffset]::TryParse($delay,[ref]$date)) { $result.retry_after = [Math]::Ceiling(($date - [DateTimeOffset]::UtcNow).TotalSeconds) }
+        }
         default { $result.state = 'unavailable' }
     }
 }
