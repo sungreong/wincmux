@@ -89,7 +89,8 @@ async function run() {
       return;
     }
     const sid = await cdp.eval(`startSessionForPane(${JSON.stringify(pane)},${JSON.stringify({
-      force: true, cmd: agent, args: [path.join(__dirname, 'terminal-followup-fixture.cjs')], cwd: temp, focusTerm: false
+      force: true, hookPromptChecked: true, cmd: agent,
+      args: [path.join(__dirname, 'terminal-followup-fixture.cjs')], cwd: temp, focusTerm: false
     })})`);
     assert.equal(await cdp.eval(`rpc('agent.list',{include_process_presence:true}).then(r=>r.items.find(i=>i.session_id===${JSON.stringify(sid)})?.agent_process_attached)`), true, 'agent process is detected before choosing send mode');
     await until(() => cdp.eval('!document.getElementById("terminalPromptFollowup").disabled'), 'composer follow-up button');
@@ -99,7 +100,12 @@ async function run() {
     const toolbarMetrics = await cdp.eval('(() => { const t=document.querySelector(".toolbar"); return {height:t.getBoundingClientRect().height,width:t.clientWidth,scrollWidth:t.scrollWidth,wrap:getComputedStyle(t).flexWrap}; })()');
     assert(toolbarMetrics.scrollWidth <= toolbarMetrics.width + 1, `toolbar stays within the viewport: ${JSON.stringify(toolbarMetrics)}`);
     assert.equal(await cdp.eval('document.getElementById("terminalPromptBtn")'), null, 'toolbar has no duplicate input button');
-    assert.equal(await cdp.eval('getComputedStyle(document.querySelector(".pane-composer > form")).display'), 'flex', 'input remains under the terminal');
+    assert.equal(await cdp.eval(`(() => {
+      const card = state.paneCards.get(${JSON.stringify(pane)});
+      const input = card.querySelector('.pane-composer > form').getBoundingClientRect();
+      const terminal = card.querySelector('.pane-terminal-host').getBoundingClientRect();
+      return input.height > 0 && input.top >= terminal.bottom - 1;
+    })()`), true, 'input remains under the terminal');
     await cdp.eval('document.getElementById("terminalPromptExpand").click()');
     assert.equal(await cdp.eval('document.getElementById("terminalPrompt").open'), true);
     await cdp.eval('document.getElementById("terminalPromptFollowup").click()');
@@ -175,6 +181,11 @@ async function run() {
     fs.writeFileSync(path.join(root, 'artifacts', 'mcp-settings-preview.png'), Buffer.from(mcpShot.data, 'base64'));
     assert.equal(await cdp.eval('document.getElementById("mcpSettingsPromptCopy").disabled'), false);
     assert.equal(await cdp.eval('document.getElementById("mcpAgentPrompt").textContent.includes("stdio")'), true);
+    await cdp.eval(`(() => {
+      let copied = "";
+      window.wincmux.clipboardWrite = async (text) => { copied = text; };
+      window.wincmux.clipboardRead = async () => copied;
+    })()`);
     await cdp.eval('document.getElementById("mcpSettingsInfoCopy").click()');
     await until(() => cdp.eval('window.wincmux.clipboardRead().then(text=>text.includes("\\\"transport\\\": \\\"stdio\\\""))'), 'MCP connection info copied');
     await cdp.eval('document.getElementById("mcpSettingsPromptCopy").click()');
@@ -224,7 +235,8 @@ async function run() {
     assert.equal((await claudeCall('followup.list')).items.find(item => item.id === reserved.id)?.status,
       'pending', 'explicit completion reservation keeps waiting');
     const codexSid = await cdp.eval(`startSessionForPane(${JSON.stringify(pane)},${JSON.stringify({
-      force: true, cmd: agent, args: [path.join(__dirname, 'terminal-followup-fixture.cjs'), '--osc-codex', '--no-shortcut-footer'], cwd: temp, focusTerm: false
+      force: true, hookPromptChecked: true, cmd: agent,
+      args: [path.join(__dirname, 'terminal-followup-fixture.cjs'), '--osc-codex', '--no-shortcut-footer'], cwd: temp, focusTerm: false
     })})`);
     const codexCall = (method, params = {}) => cdp.eval(`rpc(${JSON.stringify(method)},${JSON.stringify({ session_id: codexSid, ...params })})`);
     const codexReceipt = async prompt => (await codexCall('session.tail')).output.includes('RECEIVED:' + Buffer.from(prompt).toString('base64'));
@@ -253,7 +265,11 @@ async function run() {
     await until(async () => !(await codexCall('followup.list', {queue_only:true})).items.length, 'failed item dismissed explicitly');
     console.log('Per-pane follow-up panel, session binding, both delivery modes, and hook-free scheduling UI passed.');
   } finally {
-    if (cdp) { await cdp.eval("rpc('runtime.shutdown_all',{confirmed:true})").catch(() => {}); cdp.close(); }
+    if (cdp) {
+      await cdp.request('Emulation.clearDeviceMetricsOverride').catch(() => {});
+      await cdp.eval("rpc('runtime.shutdown_all',{confirmed:true})").catch(() => {});
+      cdp.close();
+    }
     if (child.exitCode === null) child.kill();
   }
 }
