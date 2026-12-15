@@ -23,6 +23,9 @@
 .ui-toast[data-severity="error"] { --toast-color: var(--danger); }
 .ui-toast > span { flex: 1; max-height: 35vh; overflow: auto; overflow-wrap: anywhere; white-space: pre-line; padding-block: 6px; }
 .ui-toast > button { flex: none; width: 32px; height: 32px; padding: 0; }
+.ui-toast > span:focus-visible,
+.ui-toast > button:focus-visible { outline: 2px solid var(--toast-color); outline-offset: 2px; }
+@media (forced-colors: active) { .ui-toast { border-color: CanvasText; } }
 .ui-toast-announcement {
   position: absolute;
   width: 1px;

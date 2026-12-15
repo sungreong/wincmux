@@ -141,6 +141,10 @@
     <p class="terminal-management-warning" hidden></p>
     <ul class="terminal-management-list" aria-label="Terminals"></ul>
     <p class="terminal-management-error" role="alert" hidden></p>
+    <div class="terminal-management-move" hidden>
+      <label><span>Destination group</span><select aria-label="Destination group" data-move-group></select></label>
+      <button type="button" data-move>Move selected terminals</button>
+    </div>
     <footer>
       <span role="status" class="terminal-management-count"></span>
       <button type="button" data-cancel>Cancel</button>
@@ -155,6 +159,9 @@
   const count = find("[role=status]");
   const warning = find(".terminal-management-warning");
   const error = find(".terminal-management-error");
+  const moveBar = find(".terminal-management-move");
+  const destination = find("[data-move-group]");
+  const move = find("[data-move]");
   const [select, clear, cancel, review, confirm] = ["select", "clear", "cancel", "review", "confirm"].map(name => find(`[data-${name}]`));
   let context, reviewed;
   let pending = false;
@@ -228,7 +235,23 @@
     count.textContent = formatted("{count} terminals selected", selection.size);
     select.disabled = !shown.some(row => !row.favorite && !selection.has(row.id));
     clear.disabled = !selection.size;
-    review.disabled = !selection.size;
+    review.disabled = pending || !selection.size;
+    const rows = context.move ? context.list().filter(row => selection.has(row.id) && selection.get(row.id) === row.version) : [];
+    const hasMovableSelection = rows.length && rows.length === selection.size && rows.every(row => row.movable);
+    const groups = context.groups?.() ?? [];
+    const allowed = hasMovableSelection ? groups.filter(group => rows.some(row => row.groupId !== group.id)) : [];
+    const previous = destination.value;
+    destination.replaceChildren(new Option(t("Select destination group"), ""),
+      ...allowed.map(group => {
+        const option = new Option(group.name, group.id);
+        option.dataset.i18nIgnore = "";
+        return option;
+      }));
+    destination.value = allowed.some(group => group.id === previous) ? previous : allowed.length === 1 ? allowed[0].id : "";
+    moveBar.hidden = Boolean(reviewed) || !context.move || groups.length < 2;
+    destination.disabled = pending || !allowed.length;
+    move.disabled = pending || !destination.value;
+    move.title = rows.length && !hasMovableSelection ? t("Select visible terminals that have finished starting.") : "";
   }
 
   function render() {
@@ -273,6 +296,31 @@
     review.focus();
   });
   dialog.addEventListener("cancel", event => { if (pending) event.preventDefault(); });
+  destination.addEventListener("change", () => { move.disabled = !destination.value || pending; });
+  move.addEventListener("click", async () => {
+    const target = destination.value;
+    const rows = context.list().filter(row => selection.has(row.id) && selection.get(row.id) === row.version);
+    if (!target || !rows.length || selection.size !== rows.length || rows.some(row => !row.movable)) {
+      error.textContent = t("The terminal list changed. Review the selection again.");
+      error.hidden = false;
+      render();
+      return;
+    }
+    const moving = rows.filter(row => row.groupId !== target);
+    pending = cancel.disabled = true;
+    updateControls();
+    try {
+      await context.move(moving, target);
+      dialog.close();
+      context.report?.(formatted("{count} terminals moved", moving.length));
+    } catch (cause) {
+      error.textContent = t(String(cause?.message ?? cause));
+      error.hidden = false;
+    } finally {
+      pending = cancel.disabled = false;
+      if (dialog.open) render();
+    }
+  });
   confirm.addEventListener("click", async () => {
     const rows = context.list().filter(row => reviewed.has(row.id) && reviewed.get(row.id) === row.version);
     pending = confirm.disabled = cancel.disabled = true;
@@ -299,6 +347,7 @@
     query.value = "";
     filter.value = "all";
     sort.value = "oldest";
+    destination.value = "";
     selection.clear();
     for (const row of options.list()) {
       if ((initial === "unstarred" && !row.favorite) || row.id === initial) selection.set(row.id, row.version);

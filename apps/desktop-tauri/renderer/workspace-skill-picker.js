@@ -15,9 +15,7 @@ window.wincmuxSkillPicker = function(dialog, {center, work, status, library, sho
       <div class="workspace-skill-library-target">
         <label><span data-target-label>Source workspace</span><select data-library-target></select></label>
         <button type="button" data-load-installed>Reload skills</button>
-        <label data-picker-agent hidden><span>Install for</span><select data-picker-provider>
-          <option value="claude">Claude Code</option><option value="codex">Codex</option><option value="both">Claude Code and Codex</option>
-        </select></label>
+        <label data-picker-agent hidden><span>Install for</span><select data-picker-provider></select></label>
       </div>
       <p data-picker-feedback role="status"></p>
       <fieldset>
@@ -48,13 +46,14 @@ window.wincmuxSkillPicker = function(dialog, {center, work, status, library, sho
   const get = selector => modal.querySelector(selector);
   const search = get("[data-picker-search]"), list = get("[data-picker-items]");
   const target = get("[data-library-target]"), provider = get("[data-picker-provider]");
+  window.wincmuxSkillTargets.fill(provider);
   const reload = rowIcon(get("[data-load-installed]"), paneIcon.restart);
   let installation, loadId = 0;
   const selected = new Map(), conflicts = new Map();
   const pageSize = 10;
   let workspaceId, entries = [], visible = [], page = 0;
   const busy = () => dialog.hasAttribute("aria-busy");
-  const sourceName = ({provider, agent}) => installation ? t("Skill library") : (provider === "claude" ? "Claude Code" : "Codex") + " · " + agent;
+  const sourceName = ({provider, agent}) => installation ? t("Skill library") : window.wincmuxSkillTargets.label(provider) + " · " + agent;
   function updateSelection() {
     for (const input of list.querySelectorAll("input")) {
       const item = entries[Number(input.value)];
@@ -108,7 +107,7 @@ window.wincmuxSkillPicker = function(dialog, {center, work, status, library, sho
       name:skill.name, source:"wincmux:" + skill.name, folder:"", revision:skill.release.revision});
     if (!result.ok) {
       const failures = result.targets?.filter(item => !item.ok)
-        .map(item => (item.provider === "claude" ? "Claude Code" : "Codex") + " · " + t(item.error));
+        .map(item => window.wincmuxSkillTargets.label(item.provider) + " · " + t(item.error));
       throw Error(failures?.join(" / ") || t("Skill could not be installed."));
     }
     return true;
@@ -259,7 +258,8 @@ window.wincmuxSkillPicker = function(dialog, {center, work, status, library, sho
       installation = plan;
       target.value = id || "";
       if (target.selectedIndex < 0) target.selectedIndex = 0;
-      provider.value = "claude";
+      window.wincmuxSkillTargets.fill(provider);
+      provider.value = window.wincmuxSkillTargets.list().some(item => item.id === "claude") ? "claude" : provider.options[0].value;
       get("[data-picker-agent]").hidden = !plan;
       get("[data-other-sources]").hidden = get("[data-picker-hint]").hidden = reload.hidden = !!plan;
       get("#workspaceSkillPickerTitle").textContent = t(plan ? "Install in workspace" : "Add to shared library");

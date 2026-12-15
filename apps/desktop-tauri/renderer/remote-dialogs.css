@@ -1,0 +1,556 @@
+/* SSH·Docker remote-only dialogs: restrained dark surfaces, hairline lists, one clear
+   selection/focus cue. Loaded after form-controls.css. Every rule is scoped to the
+   remote dialog ids below, so #authDialog, #registerDialog and shared manager dialogs
+   (.account-dialog, .agent-command-manager, .reminder-dialog, …) are not affected. */
+
+/* ── Shell ─────────────────────────────────────────────────────────────── */
+:is(#workspaceAlertDialog, #splitLauncher, #hiddenRemotePanesDialog, #renameRemoteTerminalDialog,
+    #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog, #directoryDialog, #dockerDialog,
+    #closeEnvironmentDialog, #terminalRendererDialog) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-5);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-dialog);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-menu);
+  font: var(--type-body)/1.5 var(--font-ui);
+}
+:is(#workspaceAlertDialog, #splitLauncher, #hiddenRemotePanesDialog, #renameRemoteTerminalDialog,
+    #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog, #directoryDialog, #dockerDialog,
+    #closeEnvironmentDialog, #terminalRendererDialog, #remoteConversationDialog)::backdrop {
+  background: var(--backdrop);
+}
+
+/* Widths: compact confirmations, wider pickers. */
+#splitLauncher, #closeEnvironmentDialog, #renameRemoteTerminalDialog { width: min(420px, calc(100vw - 24px)); }
+#hiddenRemotePanesDialog, #moveRemotePaneDialog, #terminalRendererDialog { width: min(480px, calc(100vw - 24px)); }
+#remoteHookDialog, #agentInstallDialog, #directoryDialog { width: min(540px, calc(100vw - 24px)); }
+#dockerDialog, #workspaceAlertDialog { width: min(580px, calc(100vw - 24px)); }
+
+/* Pickers keep the list flexible and the action bar visible in short windows. */
+:is(#directoryDialog, #dockerDialog, #hiddenRemotePanesDialog, #moveRemotePaneDialog, #workspaceAlertDialog)[open] {
+  display: flex;
+  flex-direction: column;
+}
+:is(#directoryDialog, #dockerDialog, #hiddenRemotePanesDialog, #moveRemotePaneDialog, #workspaceAlertDialog)[open] > * {
+  flex: none;
+  min-width: 0;
+}
+
+/* ── Type ──────────────────────────────────────────────────────────────── */
+:is(#workspaceAlertDialog, #splitLauncher, #hiddenRemotePanesDialog, #renameRemoteTerminalDialog,
+    #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog, #directoryDialog, #dockerDialog,
+    #closeEnvironmentDialog, #terminalRendererDialog) h2 {
+  margin: 0 0 var(--space-1);
+  color: var(--text-primary);
+  font-size: var(--type-display);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+  letter-spacing: -.01em;
+  overflow-wrap: anywhere;
+}
+:is(#splitLauncher, #hiddenRemotePanesDialog, #moveRemotePaneDialog, #remoteHookDialog,
+    #agentInstallDialog, #directoryDialog, #dockerDialog, #closeEnvironmentDialog) p {
+  margin: 0 0 var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--type-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+:is(#remoteHookDialog, #agentInstallDialog, #closeEnvironmentDialog) p:empty { display: none; }
+
+/* ── Action bar ────────────────────────────────────────────────────────── */
+:is(#splitLauncher, #hiddenRemotePanesDialog, #moveRemotePaneDialog, #remoteHookDialog,
+    #agentInstallDialog, #directoryDialog, #dockerDialog, #closeEnvironmentDialog,
+    #terminalRendererDialog) footer,
+#renameRemoteTerminalDialog .dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+}
+:is(#splitLauncher, #hiddenRemotePanesDialog, #moveRemotePaneDialog, #remoteHookDialog,
+    #agentInstallDialog, #directoryDialog, #dockerDialog, #closeEnvironmentDialog,
+    #terminalRendererDialog) footer button,
+#renameRemoteTerminalDialog .dialog-actions button,
+:is(#hiddenRemotePanesList, #moveRemotePaneTargets) button,
+#remoteHookCopy, #clearWorkspaceAlerts {
+  box-sizing: border-box;
+  min-width: 72px;
+  max-width: 100%;
+  min-height: var(--form-control-height);
+  padding: 5px 14px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--form-control-radius);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--type-body)/1.3 var(--font-ui);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+:is(#splitLauncher, #hiddenRemotePanesDialog, #moveRemotePaneDialog, #remoteHookDialog,
+    #agentInstallDialog, #directoryDialog, #dockerDialog, #closeEnvironmentDialog,
+    #terminalRendererDialog) footer button:hover:not(:disabled),
+#renameRemoteTerminalDialog .dialog-actions button:hover:not(:disabled),
+:is(#hiddenRemotePanesList, #moveRemotePaneTargets) button:hover:not(:disabled),
+#remoteHookCopy:hover:not(:disabled), #clearWorkspaceAlerts:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+/* Secondary actions that belong at the start of the bar. */
+#dockerDialog #dockerRefresh, #terminalRendererDialog #agentCommandManagerBtn,
+#agentInstallDialog #agentInstallDismiss { margin-inline-end: auto; }
+
+/* Primary: one accent action per dialog. */
+#renameRemoteTerminalDialog .dialog-actions button[type="submit"],
+#directoryDialog #browsePick, #remoteHookDialog #remoteHookRegister,
+#agentInstallDialog #agentInstallNow {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+#renameRemoteTerminalDialog .dialog-actions button[type="submit"]:hover:not(:disabled),
+#directoryDialog #browsePick:hover:not(:disabled), #remoteHookDialog #remoteHookRegister:hover:not(:disabled),
+#agentInstallDialog #agentInstallNow:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+#agentInstallDialog #agentInstallCopy { border-color: var(--border-strong); background: var(--accent-surface); color: var(--accent-hover); }
+:is(#directoryDialog, #agentInstallDialog) footer button:disabled { opacity: .45; cursor: default; }
+/* Split launch choices: neutral list of launchers, cancel stays plain. */
+#splitLauncher footer [data-split-launch] { color: var(--accent-hover); }
+#splitLauncher footer [data-split-launch]:hover:not(:disabled) { background: var(--accent-surface); }
+#splitLauncher #splitCancel { margin-inline-end: auto; }
+/* Destructive confirmation. */
+#closeEnvironmentDialog #confirmCloseEnvironment {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: var(--danger-surface);
+  color: var(--danger);
+}
+#closeEnvironmentDialog #confirmCloseEnvironment:hover:not(:disabled) { border-color: var(--danger); }
+#closeEnvironmentDialog #closeEnvironmentTarget { margin-bottom: var(--space-2); color: var(--text-primary); font-weight: var(--weight-medium); }
+#closeEnvironmentDialog #closeEnvironmentWarning {
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 2px solid var(--danger);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  background: var(--danger-surface);
+  color: var(--text-primary);
+}
+
+/* Focus: one ring everywhere, inset on list rows so it is never clipped. */
+:is(#workspaceAlertDialog, #splitLauncher, #hiddenRemotePanesDialog, #renameRemoteTerminalDialog,
+    #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog, #directoryDialog, #dockerDialog,
+    #closeEnvironmentDialog, #terminalRendererDialog, #remoteConversationDialog) :is(button, input, textarea, summary, select):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* ── Inputs ────────────────────────────────────────────────────────────── */
+#dockerDialog #dockerFilter, #renameRemoteTerminalDialog #renameRemoteTerminalName {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--form-control-height);
+  min-height: var(--form-control-height);
+  margin: var(--space-2) 0 var(--space-3);
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--form-control-radius);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font: var(--type-body)/1.3 var(--font-ui);
+}
+#dockerDialog #dockerFilter {
+  padding-inline-start: 30px;
+  background: var(--surface-input) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Ccircle cx='6' cy='6' r='4.25' fill='none' stroke='%237d8795' stroke-width='1.5'/%3E%3Cpath d='m9.2 9.2 3.3 3.3' stroke='%237d8795' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 10px center;
+}
+:is(#dockerFilter, #renameRemoteTerminalName)::placeholder { color: var(--text-tertiary); }
+#dockerDialog #dockerFilter:focus-visible, #renameRemoteTerminalDialog #renameRemoteTerminalName:focus-visible {
+  border-color: var(--accent);
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+#renameRemoteTerminalDialog form { display: grid; gap: var(--space-1); }
+#renameRemoteTerminalDialog #renameRemoteTerminalLabel { margin: var(--space-2) 0 0; color: var(--text-secondary); font-size: var(--type-label); }
+#renameRemoteTerminalDialog #renameRemoteTerminalName { margin: 0; }
+
+/* ── Shared list well (Finder-like inset, single border) ──────────────── */
+#directoryDialog #directoryList, #dockerDialog #dockerList,
+#hiddenRemotePanesDialog #hiddenRemotePanesList, #moveRemotePaneDialog #moveRemotePaneTargets {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 0;
+  flex: 1 1 auto;
+  min-height: 96px;
+  max-height: none;
+  margin: 0;
+  padding: var(--space-1);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-container);
+  background: var(--surface-input);
+  color: var(--text-secondary);
+  font-size: var(--type-body);
+}
+
+/* Directory and Docker rows: 32px, hairline separators, accent edge on focus. */
+#directoryDialog #directoryList button, #dockerDialog #dockerList button {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--form-control-height);
+  margin: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-default) 55%, transparent);
+  border-radius: var(--radius-inset);
+  background: transparent;
+  color: var(--text-primary);
+  font: var(--type-body)/1.4 var(--font-ui);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#directoryDialog #directoryList button:last-child, #dockerDialog #dockerList button:last-child { border-bottom-color: transparent; }
+#directoryDialog #directoryList button:hover:not(:disabled), #dockerDialog #dockerList button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+#directoryDialog #directoryList button:focus-visible, #dockerDialog #dockerList button:focus-visible,
+#dockerDialog #dockerList button:active {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+  border-bottom-color: transparent;
+  background: var(--surface-selected);
+}
+#directoryDialog #directoryList button:focus-visible::before, #dockerDialog #dockerList button:focus-visible::before {
+  content: "";
+  position: absolute;
+  inset: 6px auto 6px 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+#directoryList[aria-busy="true"] { opacity: .6; }
+
+/* Directory picker: path bar and thin progress. */
+#directoryDialog #browsePath {
+  margin: 0 0 var(--space-2);
+  padding: 6px 10px;
+  border-radius: var(--form-control-radius);
+  background: var(--surface-control);
+  color: var(--text-secondary);
+  font: var(--type-label)/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#directoryDialog #browsePath:empty { display: none; }
+#directoryDialog #browseProgress { height: 2px; margin: 0 0 var(--space-2); accent-color: var(--accent); }
+#directoryDialog #browseFeedback { margin: 0 0 var(--space-2); color: var(--text-secondary); font-size: var(--type-label); }
+
+/* Docker rows: number · icon · two-line label (name, then a quieter image line). */
+#dockerDialog #dockerList .docker-choice {
+  display: grid;
+  grid-template-columns: 28px 16px minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-2);
+  min-height: 44px;
+  padding-block: 5px;
+}
+#dockerDialog #dockerList .docker-choice > svg { order: 1; width: 16px; height: 16px; color: var(--text-tertiary); }
+#dockerDialog #dockerList .docker-choice > .docker-choice-label { order: 2; }
+#dockerDialog #dockerList .docker-choice-number {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: var(--type-label)/1.4 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+#dockerDialog #dockerList .docker-choice-label { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 1px; min-width: 0; overflow: hidden; }
+#dockerDialog #dockerList :is(.docker-choice-name, .docker-choice-image) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dockerDialog #dockerList .docker-choice-name { color: var(--text-primary); font: var(--weight-medium) var(--type-body)/1.35 var(--font-ui); }
+#dockerDialog #dockerList .docker-choice-image { color: var(--text-tertiary); font: var(--type-caption)/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+/* Kept in textContent for search/tests; hidden from layout since name and image sit on separate lines. */
+#dockerDialog #dockerList .docker-choice-separator { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#dockerDialog #dockerList .docker-choice:is(:hover, :focus-visible) :is(.docker-choice-number, svg, .docker-choice-image) { color: var(--text-secondary); }
+/* Current container: selected fill + accent edge; keyboard focus adds the ring on top. */
+#dockerDialog #dockerList .docker-choice[aria-current="true"] { border-bottom-color: transparent; background: var(--surface-selected); }
+#dockerDialog #dockerList .docker-choice[aria-current="true"]::before { content: ""; position: absolute; inset: 8px auto 8px 0; width: 2px; border-radius: 2px; background: var(--accent); }
+#dockerDialog #dockerList .docker-choice:is([aria-current="true"], :focus-visible) :is(.docker-choice-number, svg) { color: var(--accent-hover); }
+#dockerDialog #dockerList .docker-choice:focus-visible .docker-choice-image { color: var(--text-secondary); }
+@media (forced-colors: active) {
+  #dockerList .docker-choice[aria-current="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
+  #dockerList .docker-choice[aria-current="true"]::before { background: Highlight; forced-color-adjust: none; }
+  #dockerList .docker-choice:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+/* Loading, empty and error text are plain text nodes inside the list well. */
+#dockerDialog #dockerList:not(:has(button)), #directoryDialog #directoryList:not(:has(button)) {
+  place-content: center;
+  padding: var(--space-4);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* ── Hidden terminals ─────────────────────────────────────────────────── */
+#hiddenRemotePanesDialog #hiddenRemotePanesList:not(:has(.hidden-remote-row)) { place-content: center; padding: var(--space-4); text-align: center; }
+#hiddenRemotePanesDialog .hidden-remote-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-default) 55%, transparent);
+  border-radius: var(--radius-inset);
+}
+#hiddenRemotePanesDialog .hidden-remote-row:last-child { border-bottom-color: transparent; }
+#hiddenRemotePanesDialog .hidden-remote-row:hover, #hiddenRemotePanesDialog .hidden-remote-row:focus-within { background: var(--surface-hover); }
+#hiddenRemotePanesDialog .hidden-remote-row strong {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#hiddenRemotePanesDialog .hidden-remote-row button { min-width: 64px; padding-inline: 10px; }
+#hiddenRemotePanesDialog .hidden-remote-row button:last-child { color: var(--danger); }
+
+/* ── Move terminal ────────────────────────────────────────────────────── */
+#moveRemotePaneDialog #moveRemotePaneSource { color: var(--text-primary); font-weight: var(--weight-medium); }
+#moveRemotePaneDialog .move-target-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2);
+  border-top: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-default) 55%, transparent);
+  border-radius: var(--radius-inset);
+}
+#moveRemotePaneDialog .move-target-row:last-child { border-bottom-color: transparent; }
+#moveRemotePaneDialog .move-target-row:focus-within { background: var(--surface-hover); }
+#moveRemotePaneDialog .move-target-row strong {
+  flex: 1 1 10em;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Direction choices as one segmented control. */
+#moveRemotePaneDialog .move-target-actions { display: inline-flex; flex-wrap: wrap; gap: 0; }
+#moveRemotePaneDialog .move-target-actions button { min-width: 56px; margin-inline-start: -1px; border-radius: 0; padding-inline: 10px; }
+#moveRemotePaneDialog .move-target-actions button:first-child { margin-inline-start: 0; border-radius: var(--form-control-radius) 0 0 var(--form-control-radius); }
+#moveRemotePaneDialog .move-target-actions button:last-child { border-radius: 0 var(--form-control-radius) var(--form-control-radius) 0; }
+#moveRemotePaneDialog .move-target-actions button:is(:hover, :focus-visible) { position: relative; z-index: 1; }
+
+/* ── Hook and install ─────────────────────────────────────────────────── */
+#remoteHookDialog #remoteHookState { color: var(--text-primary); }
+#remoteHookDialog #remoteHookError:not([hidden]) { display: grid; gap: var(--space-2); justify-items: start; }
+#remoteHookDialog #remoteHookErrorText { margin: 0; color: var(--danger); }
+#remoteHookDialog #remoteHookPrompt, #agentInstallDialog pre {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 12rem;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-container);
+  background: var(--surface-terminal);
+  color: var(--text-primary);
+  font: var(--type-label)/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#remoteHookDialog #remoteHookPrompt { min-height: 96px; resize: vertical; }
+#agentInstallDialog details { margin: 0 0 var(--space-3); }
+#agentInstallDialog summary { width: fit-content; margin-bottom: var(--space-2); color: var(--accent); cursor: pointer; border-radius: var(--radius-control); }
+#agentInstallDialog code { font: var(--type-label)/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--text-primary); overflow-wrap: anywhere; }
+#agentInstallDialog .install-missing { color: var(--warning); }
+#agentInstallDialog #agentInstallFeedback { padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--surface-control); color: var(--text-primary); }
+
+/* ── Terminal settings ────────────────────────────────────────────────── */
+#terminalRendererDialog :is(.terminal-renderer-option, .ui-language-setting) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-default) 55%, transparent);
+}
+#terminalRendererDialog h2 + .terminal-renderer-option { margin-top: var(--space-2); }
+#terminalRendererDialog :is(.terminal-renderer-option, .ui-language-setting) > span { display: grid; gap: 2px; flex: 1 1 16em; min-width: 0; }
+#terminalRendererDialog strong { color: var(--text-primary); font-weight: var(--weight-medium); }
+#terminalRendererDialog strong b { margin-inline-start: var(--space-1); color: var(--text-tertiary); font-size: var(--type-label); font-weight: var(--weight-medium); }
+#terminalRendererDialog small { color: var(--text-secondary); font-size: var(--type-label); line-height: 1.45; overflow-wrap: anywhere; }
+#terminalRendererDialog .ui-language-select { flex: 0 1 160px; min-width: 120px; }
+#terminalRendererDialog #terminalWebglEnabled { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+
+/* ── Notifications shell (list rows stay owned by notification styles) ─ */
+#workspaceAlertDialog { padding: var(--space-4) var(--space-5) var(--space-5); }
+#workspaceAlertDialog > header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: 0 0 var(--space-3); }
+#workspaceAlertDialog > header h2 { flex: 1 1 8em; margin: 0; }
+#workspaceAlertDialog > header .icon-control { width: 32px; min-width: 32px; height: 32px; border-radius: var(--form-control-radius); color: var(--text-secondary); }
+#workspaceAlertDialog > header .icon-control:hover { border-color: transparent; background: var(--surface-hover); color: var(--text-primary); }
+#workspaceAlertDialog #activityPicker,
+#workspaceAlertDialog .notice-view-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 var(--space-3);
+  padding: 2px;
+  border-radius: var(--form-control-radius);
+  background: var(--surface-input);
+}
+#workspaceAlertDialog :is(#activityPicker, .notice-view-tabs) button {
+  min-height: 28px;
+  padding: 3px 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--type-label)/1.3 var(--font-ui);
+  white-space: normal;
+}
+#workspaceAlertDialog :is(#activityPicker, .notice-view-tabs) button:hover { background: var(--surface-hover); color: var(--text-primary); }
+#workspaceAlertDialog :is(#activityPicker, .notice-view-tabs) button[aria-pressed="true"] { background: var(--surface-selected); color: var(--accent-hover); }
+#workspaceAlertDialog[open] > #noticeViews:not([hidden]) { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+#workspaceAlertDialog[open] > :is(#activityList, #noticeViews) { flex: 1 1 auto; min-height: 80px; }
+#workspaceAlertDialog #noticeViews > :is(#workspaceAlertList, #noticeTimelineList) { flex: 1 1 auto; min-height: 0; max-height: none; overflow: auto; }
+#workspaceAlertDialog #activityList { max-height: none; padding: 0; }
+
+/* ── Conversations (remote copy only) ─────────────────────────────────── */
+#remoteConversationDialog {
+  box-sizing: border-box;
+  max-height: calc(100dvh - 24px);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-dialog);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-menu);
+  font: var(--type-body)/1.5 var(--font-ui);
+}
+#remoteConversationDialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+#remoteConversationDialog[open] > * { flex: none; min-width: 0; }
+#remoteConversationDialog .conversation-header { padding: var(--space-4) var(--space-5) var(--space-3); }
+#remoteConversationDialog .conversation-header h2 { font-size: var(--type-display); font-weight: var(--weight-strong); line-height: 1.3; }
+#remoteConversationDialog .conversation-header button { width: 32px; min-width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--form-control-radius); background: transparent; color: var(--text-secondary); font-size: 18px; }
+#remoteConversationDialog .conversation-header button:hover { background: var(--surface-hover); color: var(--text-primary); }
+#remoteConversationDialog :is(.conversation-controls, .conversation-filters, .conversation-options) { margin-inline: var(--space-5); padding: 0; }
+#remoteConversationDialog :is(.conversation-filters, .conversation-options) { color: var(--text-secondary); }
+#remoteConversationDialog .conversation-controls input[type="search"] { flex: 1 1 14em; height: var(--form-control-height); border: 1px solid var(--border-strong); background: var(--surface-input); }
+#remoteConversationDialog :is(.conversation-info, .conversation-warning, .conversation-error) { margin: var(--space-2) var(--space-5); color: var(--text-secondary); overflow-wrap: anywhere; }
+#remoteConversationDialog .conversation-error { color: var(--danger); }
+#remoteConversationDialog .conversation-list {
+  flex: 1 1 auto;
+  min-height: 96px;
+  max-height: none;
+  margin: 0 var(--space-5);
+  padding: var(--space-1);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-container);
+  background: var(--surface-input);
+}
+#remoteConversationDialog .conversation-row {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-default) 55%, transparent);
+  border-radius: var(--radius-inset);
+  background: transparent;
+}
+#remoteConversationDialog .conversation-row:last-child { border-bottom-color: transparent; }
+#remoteConversationDialog .conversation-row:is(:hover, :focus-within) { background: var(--surface-hover); }
+#remoteConversationDialog .conversation-icon { flex-basis: 32px; height: 32px; border-radius: var(--radius-container); background: var(--surface-control); }
+#remoteConversationDialog .conversation-title { color: var(--text-primary); font-weight: var(--weight-medium); }
+#remoteConversationDialog :is(.conversation-meta, .conversation-cwd, .conversation-id) { color: var(--text-tertiary); }
+#remoteConversationDialog .conversation-mark[aria-pressed="true"] { color: var(--warning); }
+#remoteConversationDialog .conversation-pagination { padding: var(--space-2) var(--space-5); color: var(--text-secondary); }
+#remoteConversationDialog .conversation-footer { padding: var(--space-3) var(--space-5); border-top: 1px solid var(--border-default); }
+#remoteConversationDialog .conversation-footer > span:first-child { flex: 1 1 10em; color: var(--text-tertiary); }
+#remoteConversationDialog .conversation-options label { white-space: nowrap; }
+#remoteConversationDialog .conversation-options select { width: auto; }
+
+/* ── Narrow and short windows ─────────────────────────────────────────── */
+@media (max-width: 480px) {
+  :is(#workspaceAlertDialog, #splitLauncher, #hiddenRemotePanesDialog, #renameRemoteTerminalDialog,
+      #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog, #directoryDialog, #dockerDialog,
+      #closeEnvironmentDialog, #terminalRendererDialog) { max-width: calc(100vw - 16px); padding: var(--space-4); }
+  :is(#workspaceAlertDialog, #splitLauncher, #hiddenRemotePanesDialog, #renameRemoteTerminalDialog,
+      #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog, #directoryDialog, #dockerDialog,
+      #closeEnvironmentDialog, #terminalRendererDialog, #remoteConversationDialog) h2 { font-size: var(--type-title); }
+  :is(#splitLauncher, #hiddenRemotePanesDialog, #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog,
+      #directoryDialog, #dockerDialog, #closeEnvironmentDialog, #terminalRendererDialog) footer button,
+  #renameRemoteTerminalDialog .dialog-actions button { flex: 1 1 auto; }
+  :is(#dockerRefresh, #agentCommandManagerBtn, #agentInstallDismiss, #splitCancel) { margin-inline-end: 0 !important; }
+  #moveRemotePaneDialog .move-target-actions { width: 100%; }
+  #moveRemotePaneDialog .move-target-actions button { flex: 1 1 0; min-width: 0; }
+  #remoteConversationDialog { max-width: calc(100vw - 16px); }
+  #remoteConversationDialog :is(.conversation-controls, .conversation-filters, .conversation-options, .conversation-list) { margin-inline: var(--space-3); }
+}
+@media (max-height: 520px) {
+  :is(#workspaceAlertDialog, #splitLauncher, #hiddenRemotePanesDialog, #renameRemoteTerminalDialog,
+      #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog, #directoryDialog, #dockerDialog,
+      #closeEnvironmentDialog, #terminalRendererDialog) { max-height: calc(100dvh - 12px); padding-block: var(--space-3); }
+  :is(#directoryList, #dockerList, #hiddenRemotePanesList, #moveRemotePaneTargets) { min-height: 64px; }
+  :is(#splitLauncher, #hiddenRemotePanesDialog, #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog,
+      #directoryDialog, #dockerDialog, #closeEnvironmentDialog, #terminalRendererDialog) footer { margin-top: var(--space-3); }
+  #remoteConversationDialog { max-height: calc(100dvh - 12px); }
+  #remoteConversationDialog .conversation-list { min-height: 64px; }
+}
+
+/* ── Contrast ─────────────────────────────────────────────────────────── */
+@media (prefers-contrast: more) {
+  :is(#workspaceAlertDialog, #splitLauncher, #hiddenRemotePanesDialog, #renameRemoteTerminalDialog,
+      #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog, #directoryDialog, #dockerDialog,
+      #closeEnvironmentDialog, #terminalRendererDialog, #remoteConversationDialog) { border-color: var(--border-strong); }
+  :is(#directoryList, #dockerList, #hiddenRemotePanesList, #moveRemotePaneTargets, #remoteConversationDialog .conversation-list) { border-color: var(--border-strong); }
+  :is(#directoryList, #dockerList) button, .hidden-remote-row, .move-target-row, .conversation-row,
+  .terminal-renderer-option, .ui-language-setting { border-bottom-color: var(--border-strong) !important; }
+  :is(#browsePath, #dockerList .docker-choice-number, .conversation-meta, .conversation-cwd, #terminalRendererDialog small) { color: var(--text-primary) !important; }
+}
+@media (forced-colors: active) {
+  :is(#workspaceAlertDialog, #splitLauncher, #hiddenRemotePanesDialog, #renameRemoteTerminalDialog,
+      #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog, #directoryDialog, #dockerDialog,
+      #closeEnvironmentDialog, #terminalRendererDialog, #remoteConversationDialog) { border: 1px solid CanvasText; box-shadow: none; }
+  :is(#directoryList, #dockerList, #hiddenRemotePanesList, #moveRemotePaneTargets, #remoteConversationDialog .conversation-list) { border: 1px solid CanvasText; }
+  :is(#directoryList, #dockerList) button:is(:focus-visible, :hover) { outline: 2px solid Highlight; outline-offset: -2px; }
+  :is(#directoryList, #dockerList) button:focus-visible::before { background: Highlight; forced-color-adjust: none; }
+  :is(#workspaceAlertDialog, #remoteConversationDialog) button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  :is(#splitLauncher, #hiddenRemotePanesDialog, #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog,
+      #directoryDialog, #dockerDialog, #closeEnvironmentDialog, #terminalRendererDialog) footer button,
+  #renameRemoteTerminalDialog .dialog-actions button, :is(#hiddenRemotePanesList, #moveRemotePaneTargets) button { border: 1px solid ButtonText; }
+  #closeEnvironmentWarning { border-inline-start-color: CanvasText; }
+  #dockerFilter { background-image: none; padding-inline-start: 10px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(#directoryList, #dockerList) button, .hidden-remote-row, .move-target-row,
+  :is(#splitLauncher, #hiddenRemotePanesDialog, #moveRemotePaneDialog, #remoteHookDialog, #agentInstallDialog,
+      #directoryDialog, #dockerDialog, #closeEnvironmentDialog, #terminalRendererDialog) footer button { transition: background-color .12s ease, border-color .12s ease, color .12s ease; }
+}

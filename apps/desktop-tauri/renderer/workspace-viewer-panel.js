@@ -42,5 +42,53 @@
       delta => resize(panel.getBoundingClientRect().width - delta));
   }
 
-  window.wincmuxViewerPanel = { setOpen, bindDivider, bindViewerWidth };
+  // Terminal-path reveal shared by the local and SSH/Docker viewers.
+  // The newest click wins. A click is also dropped when the user closes the viewer, switches
+  // workspace/tab or picks another item (any change in intent()). List refreshes are not intent:
+  // the tree is rendered again instead of silently losing the click.
+  function revealGate() {
+    let latest = 0;
+    return intent => {
+      const id = ++latest;
+      let base = intent();
+      const same = () => {
+        const now = intent();
+        return Object.keys(base).every(key => Object.is(base[key], now[key]));
+      };
+      return { current: () => id === latest && same(), rebase() { base = intent(); } };
+    };
+  }
+
+  const within = (path, base) => !base || path === base || path.startsWith(base + "/");
+
+  // Folders to open and [parent, child] steps from the visible root down to `relative`.
+  function planReveal(relative, directory, savedPaths, focus) {
+    const savedRoot = savedPaths.filter(base => within(relative, base)).sort((a, b) => b.length - a.length)[0];
+    const focusRoot = within(relative, focus) ? focus : "";
+    const root = savedRoot ?? focusRoot;
+    const open = directory && relative !== root ? [relative] : [];
+    const steps = [];
+    for (let item = relative; item !== root;) {
+      const slash = item.lastIndexOf("/");
+      const parent = slash < 0 ? "" : item.slice(0, slash);
+      steps.push([parent, item]);
+      if (parent !== root) open.push(parent);
+      item = parent;
+    }
+    return { savedRoot, focusRoot, root, open, steps };
+  }
+
+  // render(first) -> { row, stale }; stale means a newer list replaced this render.
+  // Resolves the row, or null when the click was superseded; throws when the row cannot be shown.
+  async function renderReveal(ticket, render, failure, attempts = 3) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const { row, stale } = await render(attempt === 0);
+      if (!ticket.current()) return null;
+      if (row) return row;
+      if (!stale) break;
+    }
+    throw Error(failure);
+  }
+
+  window.wincmuxViewerPanel = { setOpen, bindDivider, bindViewerWidth, revealGate, planReveal, renderReveal, within };
 })();

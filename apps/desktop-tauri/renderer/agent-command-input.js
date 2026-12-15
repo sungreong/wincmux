@@ -82,6 +82,7 @@
     }
     provider.value = providers.includes(initialProvider) ? initialProvider : "codex";
     const mode = control("select", "", row);
+    mode.className = "agent-command-mode";
     mode.setAttribute("aria-label", "입력 처리 방식");
     mode.hidden = compact;
     const modeBar = document.createElement("div");
@@ -103,6 +104,7 @@
       }
     }
     const saved = control("select", "", row);
+    saved.className = "agent-command-saved";
     saved.hidden = compact;
     saved.setAttribute("aria-label", "명령·스킬 선택");
     const add = control("button", "명령·설명 저장", row);
@@ -121,6 +123,11 @@
     manage.className = "agent-command-manage";
     manage.title = "명령·스킬 관리 열기";
     manage.hidden = !compact;
+    if (compact && typeof paneIcon !== "undefined") {
+      manage.classList.add("composer-icon-button");
+      manage.setAttribute("aria-label", manage.title);
+      manage.innerHTML = paneIcon.edit;
+    }
     const scope = control("p", "", panel);
     scope.className = "agent-command-scope";
     const description = control("textarea", "", panel);
@@ -144,6 +151,12 @@
       trigger.type = "button";
       trigger.className = "agent-picker-trigger";
       trigger.setAttribute("aria-haspopup", "dialog");
+      if (typeof paneIcon !== "undefined") {
+        trigger.classList.add("composer-icon-button");
+        trigger.title = "명령·스킬 검색";
+        trigger.setAttribute("aria-label", trigger.title);
+        trigger.innerHTML = paneIcon.search;
+      }
       trigger.addEventListener("click", () => {
         if (!active || mode.value !== "command") return;
         if (!picker) {

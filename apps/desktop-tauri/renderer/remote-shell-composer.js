@@ -1,4 +1,23 @@
 "use strict";
+// Small visible "which terminal receives this input" caption; follows renames through the name element.
+window.wincmuxComposerTarget = (panel, source) => {
+  // No global listener: the title holds the English key, and i18n.js translates it in place (and on language change) like any title.
+  const label = document.createElement("span");
+  label.className = "composer-target";
+  const text = document.createElement("span");
+  text.setAttribute("data-i18n-ignore", "");
+  label.append(text);
+  const sync = () => {
+    const name = source.textContent.trim();
+    text.textContent = name;
+    label.hidden = !name;
+    label.title = name ? `Input target: ${name}` : "";
+  };
+  new MutationObserver(sync).observe(source, { childList: true, characterData: true, subtree: true });
+  sync();
+  panel.prepend(label);
+  return label;
+};
 window.wincmuxRemoteShellComposer = (request, button) => {
   const panel = document.createElement("form");
   panel.className = "remote-composer remote-shell-composer";

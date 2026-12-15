@@ -17,11 +17,13 @@ function workspaceSkillCommandProvider(input) {
     const value = options[++index]?.replace(/^['"]+|['"]+$/g, "");
     if (flag === "--skill" || flag === "-s") continue;
     if (flag !== "-a" && flag !== "--agent") return "";
-    if (value === "claude-code" || value === "claude") agents.add("claude");
-    else if (value === "codex") agents.add("codex");
-    else return "";
+    const agent = window.wincmuxSkillTargets.npxAgent(value);
+    if (!agent) return "";
+    agents.add(agent);
   }
-  return agents.size === 2 ? "both" : agents.values().next().value || "";
+  // Only the legacy Claude+Codex pair is a valid multi-target; other mixes are not supported.
+  if (agents.size === 2) return agents.has("claude") && agents.has("codex") ? "both" : "";
+  return agents.size > 2 ? "" : agents.values().next().value || "";
 }
 
 window.wincmuxWorkspaceSkills = {
@@ -61,7 +63,7 @@ window.wincmuxWorkspaceSkills = {
       <section id="workspaceSkillsImport" data-skill-panel="candidates" hidden>
       <form class="workspace-skills-source">
         <label><span>Skill source</span><input data-source required maxlength="1000" autocomplete="off" spellcheck="false" aria-describedby="workspaceSkillSourceHelp" placeholder="https://github.com/owner/repo"></label>
-        <label data-provider-field hidden><span>Install for</span><select data-provider aria-describedby="workspaceSkillAgentHint"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="both">Claude Code and Codex</option></select></label>
+        <label data-provider-field hidden><span>Install for</span><select data-provider aria-describedby="workspaceSkillAgentHint"></select></label>
         <button type="submit">Find skills</button>
       </form>
       <p id="workspaceSkillAgentHint" data-agent-hint class="workspace-skill-hint" hidden>The command specifies the agent. Edit or remove -a to change the target.</p>
@@ -83,7 +85,7 @@ window.wincmuxWorkspaceSkills = {
         <button type="button" data-source-example="npm:@arcjet/skills">Arcjet npm package</button>
       </div>
         <p>Use a repository URL for the whole collection. Use a GitHub folder URL to limit the collection to a group.</p>
-        <p>In a pasted npx command, --skill '*' selects all skills and --skill NAME selects one. Use -a codex or -a claude-code to select the agent.</p>
+        <p>In a pasted npx command, --skill '*' selects all skills and --skill NAME selects one. Use -a codex, -a claude-code, or -a cursor to select the agent.</p>
         <p>After finding skills, install one result or all skills in the source results. WinCMux installs in the selected workspace. To install globally from a terminal, add -g to the npx command.</p>
       </details>
       <details class="workspace-skill-guide" data-own-skill-guide><summary>Register your own skill</summary>
@@ -194,6 +196,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
       center, work, status, library, showChanges, rowIcon,
       applied: id => id === current?.key ? installed() : undefined
     });
+    window.wincmuxSkillTargets.fill(provider);
     let current, busy = false, editingRevision, removal, manualProvider = provider.value, detailId = 0;
     const skillDetails = new WeakMap();
 
@@ -275,6 +278,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
     get("[data-github-create]").onclick = () => window.__TAURI__.core.invoke("open_terminal_url",
       {url:"https://github.com/settings/personal-access-tokens/new"}).catch(error => status(error, true));
     function syncProvider(requestedAgent = workspaceSkillCommandProvider(source.value)) {
+      if (!provider.options.length) window.wincmuxSkillTargets.fill(provider);
       provider.value = requestedAgent || manualProvider;
       provider.disabled = Boolean(requestedAgent);
       get("[data-agent-hint]").hidden = !requestedAgent || destination.value === "library";
@@ -385,7 +389,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
         return;
       }
       const details = result.targets.map(target => {
-        const agent = target.provider === "claude" ? "Claude Code" : "Codex";
+        const agent = window.wincmuxSkillTargets.label(target.provider);
         return agent + " · " + t(target.ok ? "Workspace skill imported." : target.error);
       });
       status([...details, shared].filter(Boolean).join(" / "), true);
@@ -402,7 +406,11 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
       article.append(text);
       return article;
     }
-    const skillAgents = { claude:"Claude Code", codex:"Codex" };
+    const skillAgents = new Proxy({}, {
+      get: (_, id) => typeof id === "string" ? window.wincmuxSkillTargets.label(id) : undefined,
+      ownKeys: () => window.wincmuxSkillTargets.list().map(item => item.id),
+      getOwnPropertyDescriptor: () => ({ enumerable:true, configurable:true }),
+    });
     function dateCell(row, value) {
       const cell = row.insertCell();
       cell.className = "workspace-skill-date";
@@ -421,9 +429,6 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
     function installedTable(list, entries, grouped) {
       const viewport = document.createElement("div");
       viewport.className = "workspace-skill-table-scroll";
-      viewport.tabIndex = 0;
-      viewport.setAttribute("role", "region");
-      viewport.setAttribute("aria-label", t("Installed skills"));
       const table = document.createElement("table");
       table.className = "workspace-skill-table";
       table.setAttribute("aria-label", t("Installed skills"));
@@ -522,6 +527,34 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
       controls.append(tools, pager);
       list.before(controls);
 
+      function layoutInstalledTable() {
+        const table = list.querySelector(".workspace-skill-table");
+        // Measure controls: same content width as the list, without tracking table height
+        // changes that would retrigger ResizeObserver after colspan/compact updates.
+        if (!table || !controls.clientWidth) return;
+        const compact = controls.clientWidth < 650;
+        const offset = `${controls.offsetHeight}px`;
+        const span = compact ? 3 : table.tHead.rows[0].cells.length;
+        if (table.hasAttribute("data-compact") !== compact) table.toggleAttribute("data-compact", compact);
+        if (table.style.getPropertyValue("--skill-heading-offset") !== offset) {
+          table.style.setProperty("--skill-heading-offset", offset);
+        }
+        for (const cell of table.querySelectorAll(".workspace-skill-agent-heading, .workspace-skill-detail > td")) {
+          if (cell.colSpan !== span) cell.colSpan = span;
+        }
+      }
+      if (grouped) {
+        let frame = 0;
+        const layout = new ResizeObserver(() => {
+          if (frame) return;
+          frame = requestAnimationFrame(() => {
+            frame = 0;
+            layoutInstalledTable();
+          });
+        });
+        // Only controls: list border-box height changes when the table reflows and loops RO.
+        layout.observe(controls, { box: "border-box" });
+      }
       function render() {
         const query = search.value.normalize().toLocaleLowerCase().trim();
         const terms = query.split(/\s+/).filter(Boolean);
@@ -556,6 +589,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
         }
         pagePicker.value = String(page);
         count.textContent = `${offset + 1}–${Math.min(offset + pageSize, matches.length)} / ${matches.length}`;
+        if (grouped) layoutInstalledTable();
         if (!matches.length) list.textContent = t(query ? "No matching skills." : activeAgent ? "No skills installed for this agent." : emptyMessage);
         if (grouped && !entries.length && !query) {
           const open = button("Open shared skill library", () => {
@@ -984,6 +1018,17 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
         dateCell(row, skill.release?.published ?? skill.file_created);
         dateCell(row, skill.first_installed ?? (skill.history?.length ? undefined : skill.installed));
         dateCell(row, skill.history?.[0]?.applied ?? skill.file_modified);
+        // Narrow layouts hide the metadata columns; this line keeps the same values under the name.
+        const meta = document.createElement("small");
+        meta.className = "workspace-skill-meta";
+        const dates = Array.from(row.querySelectorAll(".workspace-skill-date"), cell => cell.textContent.trim()).filter(value => value && value !== "—");
+        const sourceLabel = document.createElement("span");
+        sourceLabel.textContent = origin.textContent;
+        const extra = [version.textContent !== "—" ? version.textContent : "", ...new Set(dates)].filter(Boolean);
+        meta.append(sourceLabel);
+        if (extra.length) meta.append(" · " + extra.join(" · "));
+        meta.title = [origin.title, version.title].filter(Boolean).join(" · ");
+        identity.append(meta);
         row.dataset.skillSearch = [tool, location, skill.source, ...Array.from(row.cells, cell => cell.textContent)].join(" ");
         const {expand, changes} = installedDetails(row, agent, skill);
         const actions = document.createElement("div");

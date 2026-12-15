@@ -1,4 +1,4 @@
-import { cp, mkdir, readdir, writeFile } from "node:fs/promises";
+import { readFile, cp, mkdir, readdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const project = new URL("../", import.meta.url);
@@ -7,6 +7,8 @@ const output = new URL("ui-dist/", project);
 const dependencies = new URL("../../node_modules/", project);
 
 await cp(renderer, output, { recursive: true });
+const catalog = JSON.parse(await readFile(new URL("src-tauri/runtime/src/providers/catalog.json", project), "utf8"));
+await writeFile(new URL("provider-catalog.js", output), `window.wincmuxProviders = ${JSON.stringify(catalog)};\n`);
 await mkdir(new URL("vendor/", output), { recursive: true });
 const highlightAssets = new URL("@highlightjs/cdn-assets/", dependencies);
 await mkdir(new URL("vendor/highlight/", output), { recursive: true });

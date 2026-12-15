@@ -159,6 +159,50 @@ pub struct Terminal {
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
 }
 
+// Keep the probe and PTY on the same PATH, including Windows registry updates.
+fn shell_builder(cmd: &str, named_profile: bool) -> CommandBuilder {
+    let mut command = CommandBuilder::new(cmd);
+    if cfg!(windows) && named_profile {
+        if let Some(path) = std::env::var_os("PATH") {
+            command.env("PATH", path);
+        }
+    }
+    if cfg!(windows) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let dir = std::path::PathBuf::from(local).join("cursor-agent");
+            if dir.join("cursor-agent.cmd").is_file() {
+                // Environment-default shells do not snapshot PATH first. Fall back to the
+                // process PATH so appending cursor-agent does not wipe System32 and fixture dirs.
+                let base = command
+                    .get_env("PATH")
+                    .map(|value| value.to_owned())
+                    .or_else(|| std::env::var_os("PATH"))
+                    .unwrap_or_default();
+                let mut paths: Vec<_> = std::env::split_paths(&base).collect();
+                if !paths.contains(&dir) {
+                    paths.push(dir);
+                    if let Ok(path) = std::env::join_paths(paths) {
+                        command.env("PATH", path);
+                    }
+                }
+            }
+        }
+    }
+    command
+}
+
+pub fn shell_path(named_profile: bool) -> Vec<std::path::PathBuf> {
+    let shell = shell_builder("powershell.exe", named_profile);
+    let path = shell
+        .get_env("PATH")
+        .map(|value| value.to_owned())
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .collect()
+}
+
 pub struct Spawned {
     pub terminal: Arc<Terminal>,
     reader: Box<dyn Read + Send>,
@@ -176,25 +220,18 @@ impl Spawned {
         hook_pipe: &str,
         profiles: &[(&str, std::path::PathBuf)],
     ) -> Result<Self, String> {
-        let mut command = CommandBuilder::new(cmd);
+        let mut command = shell_builder(cmd, !profiles.is_empty());
         command.args(args);
-        // On Windows portable-pty rebuilds PATH from the registry. Named profile
-        // terminals should resolve the same CLI as the account status process.
-        #[cfg(windows)]
-        if !profiles.is_empty() {
-            if let Some(path) = std::env::var_os("PATH") {
-                command.env("PATH", path);
-            }
-        }
         for (key, path) in profiles {
             for token in crate::account_profiles::inherited_tokens(key) {
                 command.env_remove(*token);
             }
-            if *key == "CLAUDE_CONFIG_DIR" {
-                crate::account_profiles::prepare_claude_session(path)
-                    .map_err(|err| err.to_string())?;
-            }
+            crate::providers::prepare_session(key, path).map_err(|err| err.to_string())?;
             command.env(*key, path);
+            if *key == "CURSOR_CONFIG_DIR" {
+                command.env("APPDATA", path.join("roaming"));
+                command.env("XDG_CONFIG_HOME", path.join("xdg"));
+            }
         }
         command.cwd(cwd);
         command.env("TERM", "xterm-256color");

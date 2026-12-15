@@ -7,11 +7,33 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
   const compact = get("compact"), sort = get("sort"), pageSize = get("size");
   const rows = get("rows"), info = get("info"), warning = get("warning"), error = get("error"), pageLabel = get("page");
   const previous = get("previous"), next = get("next");
+  const pickers = get("pickers");
   const key = "wincmux.remote.conversations.preferences.v1";
   let marks;
   try { marks = JSON.parse(localStorage.getItem(key) || "{}"); } catch { marks = {}; }
   if (!marks || typeof marks !== "object" || Array.isArray(marks)) marks = {};
   let items = [], current, page = 1, generation = 0, busy = false;
+  const resumable = window.wincmuxProviders.filter(tool => tool.resume && tool.uiEnabled !== false);
+  const resumeShortName = tool => tool.id === "claude" ? "Claude" : tool.id === "cursor-agent" ? "Cursor" : tool.label;
+  const resumeToolList = resumable.map(resumeShortName).join(" · ");
+  const emptyHistoryMessage = () => window.wincmuxI18n?.t(
+    "No saved Claude, Codex, or Cursor conversations found here. Check Include subfolders."
+  ) ?? `이 작업환경에 저장된 ${resumeToolList} 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하세요.`;
+  const providerGlyph = { claude: "☀", codex: "⌘", gemini: "✦", "cursor-agent": "➤" };
+  for (const tool of resumable) provider.add(new Option(tool.label, tool.id));
+  if (pickers) {
+    pickers.replaceChildren();
+    for (const tool of resumable) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.conversation = `${tool.id}-picker`;
+      button.dataset.picker = tool.id;
+      button.textContent = `${resumeShortName(tool)} resume`;
+      button.title = [tool.id, tool.resume].join(" ");
+      button.addEventListener("click", () => { void launch(tool.id); });
+      pickers.append(button);
+    }
+  }
   const itemKey = item => `${current?.identity}:${item.provider}:${item.id}`;
   const mark = (item, field) => marks[itemKey(item)]?.[field] === true;
   const element = (tag, className, text) => {
@@ -55,12 +77,13 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
     for (const item of visible.slice(start, start + size)) {
       const row = element("article", "conversation-row");
       row.dataset.id = item.id;
+      row.dataset.provider = item.provider;
       const icon = element("span", `conversation-icon conversation-${item.provider}`);
-      icon.textContent = item.provider === "claude" ? "☀" : "⌘";
+      icon.textContent = providerGlyph[item.provider] || "⌘";
       const details = element("div", "conversation-detail");
       const title = element("strong", "conversation-title", item.title);
       const locale = window.wincmuxI18n?.language === "ko" ? "ko-KR" : "en-US";
-      const meta = element("span", "conversation-meta", `${item.provider === "claude" ? "Claude Code" : "Codex"} · ${new Date(item.updated_at * 1000).toLocaleString(locale)} · ${bytes(item.size_bytes)}${item.archived ? ` · ${window.wincmuxI18n?.t("보관됨") ?? "보관됨"}` : ""}`);
+      const meta = element("span", "conversation-meta", `${window.wincmuxProviders.find(p => p.id === item.provider)?.label ?? item.provider} · ${new Date(item.updated_at * 1000).toLocaleString(locale)} · ${bytes(item.size_bytes)}${item.archived ? ` · ${window.wincmuxI18n?.t("보관됨") ?? "보관됨"}` : ""}`);
       const cwd = element("span", "conversation-cwd", item.cwd); cwd.title = item.cwd;
       const id = element("span", "conversation-id", item.id);
       details.append(title, meta, cwd, id);
@@ -79,12 +102,17 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
         actions.append(control);
       }
       const open = element("button", "conversation-resume", item.cwd_exists ? "이 대화 재개" : "폴더 없음");
-      open.type = "button"; open.disabled = busy || !item.cwd_exists;
+      open.type = "button"; open.disabled = busy || !item.cwd_exists || window.wincmuxProviders.some(p => p.id === item.provider && p.uiEnabled === false);
       open.title = item.cwd_exists ? item.resume_command : "대화를 실행한 폴더를 복원하세요.";
       open.addEventListener("click", () => { void launch(item.provider, item.id); });
       row.append(icon, details, actions, open); rows.append(row);
     }
-    if (!visible.length) rows.append(element("p", "conversation-empty", items.length ? "검색 조건에 맞는 대화가 없습니다." : "이 작업환경에 저장된 Claude·Codex 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하세요."));
+    if (!visible.length) {
+      rows.append(element("p", "conversation-empty", items.length
+        ? (window.wincmuxI18n?.t("No conversations match the filters.") ?? "검색 조건에 맞는 대화가 없습니다.")
+        : emptyHistoryMessage()));
+    }
+    for (const button of dialog.querySelectorAll("[data-picker]")) button.disabled = busy;
   }
   async function refresh() {
     const sequence = ++generation;
@@ -135,8 +163,6 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
   next.addEventListener("click", () => { page++; render(); rows.scrollTop = 0; });
   get("refresh").addEventListener("click", () => { void refresh(); });
   get("close").addEventListener("click", () => dialog.close());
-  get("claude-picker").addEventListener("click", () => { void launch("claude"); });
-  get("codex-picker").addEventListener("click", () => { void launch("codex"); });
   dialog.addEventListener("close", () => { generation++; });
   window.addEventListener("wincmux:languagechange", () => { if (dialog.open) render(); });
   return { open, close: () => dialog.open && dialog.close() };

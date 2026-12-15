@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "WinCMux",
   "identifier": "ai.manaflow.wincmux.tauri",
-  "version": "0.2.233",
+  "version": "0.2.248",
   "build": {
     "beforeDevCommand": "node scripts/build-runtime.mjs --debug",
     "beforeBuildCommand": "node scripts/build-runtime.mjs",
@@ -43,7 +43,8 @@
       "binaries/wincmux-capture"
     ],
     "resources": {
-      "../../../bridge/mcp/server.cjs": "mcp/server.cjs"
+      "../../../bridge/mcp/server.cjs": "mcp/server.cjs",
+      "runtime/src/providers/catalog.json": "mcp/catalog.json"
     }
   }
 }

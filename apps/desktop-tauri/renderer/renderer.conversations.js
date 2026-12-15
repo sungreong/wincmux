@@ -47,7 +47,14 @@
     const value = bytes / (unit === 'KiB' ? 1024 : 1024 * 1024);
     return `${new Intl.NumberFormat(window.wincmuxI18n?.language === 'ko' ? 'ko-KR' : 'en-US', { maximumFractionDigits: 1 }).format(value)} ${unit}`;
   }
-  const names = { claude: 'Claude Code', codex: 'Codex' };
+  const resumable = window.wincmuxProviders.filter(p => p.resume && p.uiEnabled !== false);
+  const names = Object.fromEntries(resumable.map(p => [p.id, p.label]));
+  const pickerCommand = id => [id, resumable.find(p => p.id === id).resume].join(' ');
+  const resumeShortName = tool => tool.id === 'claude' ? 'Claude' : tool.id === 'cursor-agent' ? 'Cursor' : tool.label;
+  const resumeToolList = resumable.map(resumeShortName).join(' · ');
+  const emptyHistoryMessage = () => window.wincmuxI18n?.t(
+    'No saved Claude, Codex, or Cursor conversations found in this project. Check Include subfolders or use the resume picker below. WSL, other Windows accounts, and other config folders keep separate histories.'
+  ) ?? `이 프로젝트의 저장된 ${resumeToolList} 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하거나 아래 resume 선택기를 이용하세요. WSL·다른 Windows 계정·다른 설정 폴더의 이력은 별도로 보관됩니다.`;
   const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const element = (tag, className, text) => {
     const el = document.createElement(tag); if (className) el.className = className;
@@ -65,6 +72,7 @@
     return nextPane;
   }
   async function resume(item, context = {}) {
+    if (resumable.some(p => p.id === item.provider && p.uiEnabled === false)) assertProviderEnabled(item.provider);
     if (busy) return null;
     const wsId = context.workspaceId ?? workspaceId;
     const pane = context.paneId ?? targetPaneId;
@@ -78,7 +86,7 @@
       sameWorkspace(wsId);
       if (resolved.id !== item.id || resolved.provider !== item.provider || !resolved.cwd_exists) throw new Error('대화 정보를 다시 확인하세요.');
       const nextPane = await destination(pane, wsId, context.restoreSessionId);
-      const command = item.provider === 'claude' ? `claude --resume ${item.id}` : `codex resume ${item.id}`;
+      const command = pickerCommand(item.provider) + ' ' + item.id;
       const session = await startShellCommandForPane(nextPane, command, { cwd: resolved.cwd, strictCwd: true,
         workspaceId: wsId, accountProfiles: profiles, force: false, focusTerm: true });
       if (!session) throw new Error('대화를 시작하지 못했습니다. 터미널을 다시 선택하세요.');
@@ -135,14 +143,14 @@
       hide.addEventListener('click', () => setMarked(item, 'hidden', !marked(item, 'hidden')));
       actions.append(favorite, hide);
       const button = element('button', 'conversation-resume', item.cwd_exists ? '이 대화 재개' : '폴더 없음');
-      button.type = 'button'; button.disabled = busy || !item.cwd_exists;
+      button.type = 'button'; button.disabled = busy || !item.cwd_exists || window.wincmuxProviders.some(p => p.id === item.provider && p.uiEnabled === false);
       button.title = item.cwd_exists ? item.resume_command : '대화를 실행했던 원래 폴더를 복원하세요.';
       button.addEventListener('click', () => { void resume(item, { accountProfiles: targetProfiles }).catch(showError); });
       row.append(icon, detail, actions, button); list.append(row);
     }
     if (!visible.length) list.append(element('p', 'conversation-empty', items.length
-      ? '검색 조건에 맞는 대화가 없습니다.'
-      : '이 프로젝트의 저장된 Claude·Codex 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하거나 아래 resume 선택기를 이용하세요. WSL·다른 Windows 계정·다른 설정 폴더의 이력은 별도로 보관됩니다.'));
+      ? (window.wincmuxI18n?.t('No conversations match the filters.') ?? '검색 조건에 맞는 대화가 없습니다.')
+      : emptyHistoryMessage()));
     dialog.querySelector('[data-action="refresh"]').disabled = busy; children.disabled = busy;
     for (const button of dialog.querySelectorAll('[data-picker]')) button.disabled = busy;
   }
@@ -173,7 +181,7 @@
     try {
       const pane = await destination(targetPaneId, wsId);
       sameWorkspace(wsId);
-      const sid = await startShellCommandForPane(pane, kind === 'claude' ? 'claude --resume' : 'codex resume', {
+      const sid = await startShellCommandForPane(pane, pickerCommand(kind), {
         force: false, workspaceId: wsId, cwd: selectedWorkspace().path, accountProfiles: targetProfiles, strictCwd: true, focusTerm: true });
       if (!sid) throw new Error('대화 선택기를 시작하지 못했습니다.');
       dialog.close();
@@ -184,15 +192,25 @@
     dialog = element('dialog', 'conversation-dialog'); dialog.id = 'conversationDialog';
     // Only constant markup. Local transcript metadata always uses textContent.
     dialog.innerHTML = `<header class="conversation-header"><h2 id="conversationHeading"></h2><button type="button" data-action="close" aria-label="닫기">×</button></header>
-      <div class="conversation-controls"><input type="search" id="conversationSearch" aria-label="대화 검색" placeholder="제목 · 대화 ID · 폴더 검색"><select id="conversationProvider" aria-label="도구 필터"><option value="">모든 도구</option><option value="claude">Claude Code</option><option value="codex">Codex</option></select><button type="button" data-action="refresh">새로고침</button></div>
+      <div class="conversation-controls"><input type="search" id="conversationSearch" aria-label="대화 검색" placeholder="제목 · 대화 ID · 폴더 검색"><select id="conversationProvider" aria-label="도구 필터"><option value="">모든 도구</option></select><button type="button" data-action="refresh">새로고침</button></div>
       <div class="conversation-filters"><label>시작일 <input type="date" id="conversationFrom"></label><label>종료일 <input type="date" id="conversationTo"></label><select id="conversationView" aria-label="숨김 상태 필터"><option value="visible">표시 중</option><option value="hidden">숨긴 대화</option><option value="all">전체</option></select><label><input type="checkbox" id="conversationFavorites"> 즐겨찾기만</label></div>
       <div class="conversation-options"><label class="conversation-scope"><input type="checkbox" id="conversationChildren" checked> 하위 폴더 포함</label><label><input type="checkbox" id="conversationCompact"> 간결하게</label><label>정렬 <select id="conversationSort"><option value="newest">최근 수정순</option><option value="oldest">오래된순</option><option value="largest">파일 큰순</option><option value="smallest">파일 작은순</option></select></label><label>페이지당 <select id="conversationPageSize"><option value="10">10개</option><option value="20">20개</option><option value="50">50개</option></select></label></div>
       <p class="conversation-info"></p><p class="conversation-error" role="alert" hidden></p><p class="conversation-warning"></p>
-      <div class="conversation-list"></div><nav class="conversation-pagination" aria-label="대화 페이지"><button type="button" data-page="previous">이전</button><span aria-live="polite"></span><button type="button" data-page="next">다음</button></nav><footer class="conversation-footer"><span>도구에서 직접 선택</span><button type="button" data-picker="claude">Claude resume</button><button type="button" data-picker="codex">Codex resume</button></footer>`;
+      <div class="conversation-list"></div><nav class="conversation-pagination" aria-label="대화 페이지"><button type="button" data-page="previous">이전</button><span aria-live="polite"></span><button type="button" data-page="next">다음</button></nav><footer class="conversation-footer"><span>도구에서 직접 선택</span><span class="conversation-pickers"></span></footer>`;
     dialog.setAttribute('aria-labelledby', 'conversationHeading'); document.body.append(dialog);
     heading = dialog.querySelector('h2'); list = dialog.querySelector('.conversation-list'); info = dialog.querySelector('.conversation-info');
     error = dialog.querySelector('.conversation-error'); search = dialog.querySelector('input[type="search"]');
     provider = dialog.querySelector('#conversationProvider'); children = dialog.querySelector('#conversationChildren');
+    for (const tool of resumable) provider.add(new Option(tool.label, tool.id));
+    const pickers = dialog.querySelector('.conversation-pickers');
+    for (const tool of resumable) {
+      const button = element('button', null, `${resumeShortName(tool)} resume`);
+      button.type = 'button';
+      button.dataset.picker = tool.id;
+      button.title = pickerCommand(tool.id);
+      button.addEventListener('click', () => { void nativePicker(tool.id).catch(showError); });
+      pickers.append(button);
+    }
     fromDate = dialog.querySelector('#conversationFrom'); toDate = dialog.querySelector('#conversationTo');
     view = dialog.querySelector('#conversationView'); favoritesOnly = dialog.querySelector('#conversationFavorites');
     compact = dialog.querySelector('#conversationCompact'); pageSize = dialog.querySelector('#conversationPageSize');
@@ -214,7 +232,6 @@
     dialog.querySelector('[data-action="refresh"]').addEventListener('click', () => { void refresh(true); });
     dialog.querySelector('[data-action="close"]').addEventListener('click', () => dialog.close());
     dialog.addEventListener('close', () => { if (!dialog.open) generation++; });
-    for (const button of dialog.querySelectorAll('[data-picker]')) button.addEventListener('click', () => { void nativePicker(button.dataset.picker).catch(showError); });
   }
   document.getElementById('conversationBtn')?.addEventListener('click', () => { void open(); });
   window.addEventListener('wincmux:languagechange', () => { if (dialog?.open) render(); });

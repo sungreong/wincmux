@@ -27,18 +27,18 @@
         <h2>Workspaces</h2>
 
         <div class="workspace-toolbar" aria-label="Workspace controls">
-          <button id="toggleWorkspaceCreateBtn" class="workspace-toggle-btn" type="button" title="워크스페이스 추가" aria-label="워크스페이스 추가" aria-expanded="false" aria-controls="workspaceCreateFields"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h6l2 2h8v9H2zM2 6V4h6l2 2"/><path d="M14 3v6M11 6h6"/></svg></button>
+          <button id="toggleWorkspaceCreateBtn" class="workspace-toggle-btn" type="button" title="워크스페이스 추가" aria-label="워크스페이스 추가" aria-expanded="false" aria-controls="workspaceCreateFields"><svg data-pane-icon="folderAdd" aria-hidden="true"></svg></button>
           <div class="workspace-view-toggle" aria-label="Workspace list density">
-            <button id="workspaceSimpleBtn" type="button" aria-label="한 줄로 보기" title="이름만 한 줄로 표시"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 10h14"/></svg></button>
-            <button id="workspaceCompactBtn" type="button" aria-label="요약 보기" title="이름과 상태 요약 표시"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 7h14M3 13h9"/><circle cx="16" cy="13" r="1" fill="currentColor" stroke="none"/></svg></button>
-            <button id="workspaceDetailBtn" type="button" aria-label="상세 보기" title="경로와 브랜치까지 표시"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 5h14M3 10h11M3 15h8"/><circle cx="16" cy="15" r="1" fill="currentColor" stroke="none"/></svg></button>
+            <button id="workspaceSimpleBtn" type="button" aria-label="한 줄로 보기" title="이름만 한 줄로 표시"><svg data-pane-icon="viewSimple" aria-hidden="true"></svg></button>
+            <button id="workspaceCompactBtn" type="button" aria-label="요약 보기" title="이름과 상태 요약 표시"><svg data-pane-icon="viewCompact" aria-hidden="true"></svg></button>
+            <button id="workspaceDetailBtn" type="button" aria-label="상세 보기" title="경로와 브랜치까지 표시"><svg data-pane-icon="viewDetail" aria-hidden="true"></svg></button>
           </div>
         </div>
 
         <div class="workspace-list-tools">
-          <label class="workspace-search"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="workspaceSearchInput" type="search" placeholder="워크스페이스 검색" aria-label="워크스페이스 검색" autocomplete="off" /></label>
+          <label class="workspace-search"><svg data-pane-icon="search" aria-hidden="true"></svg><input id="workspaceSearchInput" type="search" placeholder="워크스페이스 검색" aria-label="워크스페이스 검색" autocomplete="off" /></label>
           <details id="workspaceFilterMenu" class="workspace-filter-menu">
-            <summary title="필터와 정렬" aria-label="필터와 정렬"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h16l-6 7v5l-4 2v-7z"/></svg></summary>
+            <summary title="필터와 정렬" aria-label="필터와 정렬"><svg data-pane-icon="filter" aria-hidden="true"></svg></summary>
             <div class="workspace-filter-popover">
               <label><input id="workspaceFavoriteOnly" type="checkbox" /> 즐겨찾기만</label>
               <label><input id="workspaceRunningOnly" type="checkbox" /> 실행 중만</label>
@@ -53,8 +53,8 @@
           <select id="workspaceAddMode" aria-label="워크스페이스 추가 방식"><option value="folder">기존 폴더 추가</option><option value="clone">Git URL로 복제</option></select>
           <div id="workspaceFolderFields"><div class="workspace-name-row">
             <input id="wsNameInput" placeholder="New workspace name" aria-label="워크스페이스 이름" />
-            <button id="pickFolderBtn" class="workspace-icon-btn" type="button" aria-label="폴더 찾아보기" title="폴더 찾아보기"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h6l2 2h8v9H2zM2 6V4h6l2 2"/></svg></button>
-            <button id="createWorkspaceBtn" class="workspace-create-btn workspace-icon-btn" type="button" aria-label="워크스페이스 생성" title="워크스페이스 생성"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 6v8M6 10h8"/></svg></button>
+            <button id="pickFolderBtn" class="workspace-icon-btn" type="button" aria-label="폴더 찾아보기" title="폴더 찾아보기"><svg data-pane-icon="folder" aria-hidden="true"></svg></button>
+            <button id="createWorkspaceBtn" class="workspace-create-btn workspace-icon-btn" type="button" aria-label="워크스페이스 생성" title="워크스페이스 생성"><svg data-pane-icon="addCircle" aria-hidden="true"></svg></button>
           </div>
           <input id="wsPathInput" placeholder="Workspace folder path" aria-label="워크스페이스 폴더 경로" title="워크스페이스 폴더 경로" spellcheck="false" />
           </div>
@@ -62,12 +62,12 @@
             <label for="cloneParent">상위 폴더</label>
             <input id="cloneParent" required spellcheck="false">
             <button type="button" id="clonePickParent" class="workspace-icon-btn" title="폴더 선택" aria-label="폴더 선택">
-              <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 6h6l2 2h8v9H2zM2 6V4h6l2 2"/></svg>
+              <svg data-pane-icon="folder" aria-hidden="true"></svg>
             </button>
             <label for="cloneUrl">Git URL</label>
             <input id="cloneUrl" required placeholder="https://github.com/org/repo.git" spellcheck="false">
             <button type="submit" class="workspace-icon-btn" title="복제하고 열기" aria-label="복제하고 열기">
-              <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>
+              <svg data-pane-icon="install" aria-hidden="true"></svg>
             </button>
             <small role="status" id="cloneStatus"></small>
           </form>
@@ -91,59 +91,44 @@
           <button type="button" id="teamMode" aria-pressed="false">팀 보기</button>
           <div class="toolbar-group" role="group" aria-label="워크스페이스와 pane">
           <button id="toggleWorkspacePanelBtn" class="toolbar-btn" type="button" title="Toggle workspace panel (Ctrl+B)" aria-label="Toggle workspace panel (Ctrl+B)">
-            <svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <rect x="1" y="2" width="14" height="12" rx="1.5"/>
-              <line x1="5" y1="2" x2="5" y2="14"/>
-            </svg>
+            <svg class="toolbar-btn-icon" data-pane-icon="sidebar" aria-hidden="true"></svg>
             <span class="toolbar-btn-label">Workspaces</span>
           </button>
           <button id="hiddenPanesBtn" class="toolbar-btn" type="button" title="Show hidden terminals (Ctrl+Shift+H)" aria-label="Show hidden terminals (Ctrl+Shift+H)">
-            <svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <path d="M1 8s2.6-4.5 7-4.5S15 8 15 8s-2.6 4.5-7 4.5S1 8 1 8z"/>
-              <line x1="2" y1="3" x2="14" y2="13"/>
-            </svg>
+            <svg class="toolbar-btn-icon" data-pane-icon="hidePane" aria-hidden="true"></svg>
             <span class="toolbar-btn-label">Hidden (0)</span>
             <span id="hiddenPanesCount" class="toolbar-count" hidden></span>
           </button>
           <button id="equalizePanesBtn" class="toolbar-btn" type="button" title="Arrange panes" aria-label="Arrange panes" aria-haspopup="dialog">
-            <svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <rect x="1" y="2" width="14" height="12" rx="1.5"/>
-              <path d="M8 2v12m0-6h7"/>
-            </svg>
+            <svg class="toolbar-btn-icon" data-pane-icon="equalize" aria-hidden="true"></svg>
             <span class="toolbar-btn-label">Equalize</span>
           </button>
-          <button id="workspaceViewerBtn" class="toolbar-btn" type="button" title="워크스페이스 폴더와 Git 상태 보기" aria-label="워크스페이스 폴더와 Git 상태 보기" aria-expanded="false" aria-controls="workspaceViewer"><svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 4.5h5l1.5 1.5h6.5v7.5h-13z"/><path d="M1.5 4.5V2.5h5l1.5 2"/><path d="M5 9h6M5 11h4"/></svg><span class="toolbar-btn-label">파일 보기</span></button>
+          <button id="workspaceViewerBtn" class="toolbar-btn" type="button" title="워크스페이스 폴더와 Git 상태 보기" aria-label="워크스페이스 폴더와 Git 상태 보기" aria-expanded="false" aria-controls="workspaceViewer"><svg class="toolbar-btn-icon" data-pane-icon="files" aria-hidden="true"></svg><span class="toolbar-btn-label">파일 보기</span></button>
           <button id="workspaceSkillsBtn" class="toolbar-btn workspace-skills-button" type="button" aria-haspopup="dialog" aria-controls="workspaceSkillsDialog" title="Workspace skills" aria-label="Workspace skills"></button>
           </div>
           <div class="toolbar-group toolbar-connections" role="group" aria-label="연결">
-          <button id="openSshWorkspace" class="toolbar-btn" type="button" title="원격 SSH" aria-label="원격 SSH"><svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="10" rx="1.5"/><path d="m4 5.5 2 2-2 2M7.5 9.5h3M5 14h6"/></svg><span class="toolbar-btn-label">원격 SSH</span></button>
-          <button id="openDockerWorkspace" class="toolbar-btn" type="button" title="로컬 Docker" aria-label="로컬 Docker"><svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="3" height="3" rx=".3"/><rect x="6.5" y="5" width="3" height="3" rx=".3"/><rect x="11" y="5" width="3" height="3" rx=".3"/><path d="M1.5 10h13l-1.5 3H4zM6.5 2h3v3"/></svg><span class="toolbar-btn-label">로컬 Docker</span></button>
-          <button id="mcpSettingsBtn" class="toolbar-btn" type="button" title="MCP 사용 설정과 도구 목록" aria-label="MCP 사용 설정과 도구 목록" aria-haspopup="dialog"><svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="3" cy="8" r="1.5"/><circle cx="12.5" cy="4" r="1.5"/><circle cx="12.5" cy="12" r="1.5"/><path d="M4.5 7.5 11 4.5M4.5 8.5 11 11.5"/></svg><span class="toolbar-btn-label">MCP</span><span id="mcpToolbarState" class="mcp-toolbar-state">…</span></button>
+          <button id="openSshWorkspace" class="toolbar-btn" type="button" title="원격 SSH" aria-label="원격 SSH"><svg class="toolbar-btn-icon" data-pane-icon="ssh" aria-hidden="true"></svg><span class="toolbar-btn-label">원격 SSH</span></button>
+          <button id="openDockerWorkspace" class="toolbar-btn" type="button" title="로컬 Docker" aria-label="로컬 Docker"><svg class="toolbar-btn-icon" data-pane-icon="docker" aria-hidden="true"></svg><span class="toolbar-btn-label">로컬 Docker</span></button>
+          <button id="mcpSettingsBtn" class="toolbar-btn" type="button" title="MCP 사용 설정과 도구 목록" aria-label="MCP 사용 설정과 도구 목록" aria-haspopup="dialog"><svg class="toolbar-btn-icon" data-pane-icon="mcp" aria-hidden="true"></svg><span class="toolbar-btn-label">MCP</span><span id="mcpToolbarState" class="mcp-toolbar-state">…</span></button>
           </div>
           <div class="toolbar-group toolbar-notifications" role="group" aria-label="알림과 대화">
           <button id="toggleNotificationPanelBtn" class="toolbar-btn" type="button" title="Toggle notifications panel (Ctrl+Shift+N)" aria-label="Toggle notifications panel (Ctrl+Shift+N)">
-            <svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <path d="M8 2a5 5 0 0 1 5 5v3l1 2H2l1-2V7a5 5 0 0 1 5-5z"/>
-              <path d="M6.5 13.5a1.5 1.5 0 0 0 3 0"/>
-            </svg>
+            <svg class="toolbar-btn-icon" data-pane-icon="bell" aria-hidden="true"></svg>
             <span class="toolbar-btn-label">Notifications</span>
             <span id="notificationToolbarCount" class="toolbar-count" hidden></span>
           </button>
-          <button id="reminderBtn" class="toolbar-btn" type="button" title="수동 알림과 사용 한도 초기화 예약" aria-label="수동 알림과 사용 한도 초기화 예약" aria-haspopup="dialog"><svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg><span class="toolbar-btn-label">예약 알림</span><span id="reminderCount" class="toolbar-count"></span></button>
-          <button id="conversationBtn" class="toolbar-btn" type="button" title="프로젝트의 Claude·Codex 저장 대화 조회 및 재개" aria-label="프로젝트의 Claude·Codex 저장 대화 조회 및 재개" aria-haspopup="dialog"><svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v12H9l-5 4V5Z"/><path d="M8 9h8m-8 4h5"/></svg><span class="toolbar-btn-label">대화 이력</span></button>
+          <button id="reminderBtn" class="toolbar-btn" type="button" title="수동 알림과 사용 한도 초기화 예약" aria-label="수동 알림과 사용 한도 초기화 예약" aria-haspopup="dialog"><svg class="toolbar-btn-icon" data-pane-icon="clock" aria-hidden="true"></svg><span class="toolbar-btn-label">예약 알림</span><span id="reminderCount" class="toolbar-count"></span></button>
+          <button id="conversationBtn" class="toolbar-btn" type="button" title="Browse and resume saved Claude, Codex, and Cursor conversations in this project" aria-label="Browse and resume saved Claude, Codex, and Cursor conversations in this project" aria-haspopup="dialog"><svg class="toolbar-btn-icon" data-pane-icon="conversation" aria-hidden="true"></svg><span class="toolbar-btn-label">대화 이력</span></button>
           </div>
           <div class="toolbar-group" role="group" aria-label="설정과 표시">
-          <button id="terminalRendererSettingsBtn" class="toolbar-btn" type="button" title="화면 설정" aria-label="화면 설정" aria-haspopup="dialog"><svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2.5" y="3" width="15" height="11" rx="1.5"/><path d="M6.5 17h7M10 14v3"/></svg><span class="toolbar-btn-label">화면 설정</span></button>
+          <button id="terminalRendererSettingsBtn" class="toolbar-btn" type="button" title="화면 설정" aria-label="화면 설정" aria-haspopup="dialog"><svg class="toolbar-btn-icon" data-pane-icon="display" aria-hidden="true"></svg><span class="toolbar-btn-label">화면 설정</span></button>
           <button id="shortcutHelpBtn" class="toolbar-btn shortcut-help-btn" type="button" title="Show keyboard shortcuts (Ctrl+/)" aria-label="Show keyboard shortcuts (Ctrl+/)">
-            <svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="1.5" y="3" width="13" height="10" rx="1.6"/>
-              <path d="M4 6h.01M6.7 6h.01M9.4 6h.01M12 6h.01M4 8.5h.01M6.7 8.5h.01M9.4 8.5h.01M12 8.5h.01M5.2 11h5.6"/>
-            </svg>
+            <svg class="toolbar-btn-icon" data-pane-icon="keyboard" aria-hidden="true"></svg>
             <span class="toolbar-btn-label">Keys</span>
           </button>
-          <button type="button" class="toolbar-btn" id="localAccountManager" title="도구 프로필 관리" aria-label="도구 프로필 관리" aria-haspopup="dialog"><svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="6.5" r="3.3"/><path d="M3.5 17a6.5 6.5 0 0 1 13 0"/></svg><span class="toolbar-btn-label">도구 프로필</span></button>
+          <button type="button" class="toolbar-btn" id="localAccountManager" title="도구 프로필 관리" aria-label="도구 프로필 관리" aria-haspopup="dialog"><svg class="toolbar-btn-icon" data-pane-icon="account" aria-hidden="true"></svg><span class="toolbar-btn-label">도구 프로필</span></button>
           <button id="launchSettingsBtn" class="toolbar-btn" type="button" title="실행 도구 목록과 기본 명령어 관리" aria-label="실행 도구 목록과 기본 명령어 관리" aria-haspopup="dialog">
-            <svg class="toolbar-btn-icon" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 4 6 4-6 4zM12 5h5m-5 5h5M3 16h14"/><circle cx="12" cy="16" r="1.5" fill="currentColor"/></svg>
+            <svg class="toolbar-btn-icon" data-pane-icon="settings" aria-hidden="true"></svg>
             <span class="toolbar-btn-label">실행 설정</span>
           </button>
           </div>
@@ -157,15 +142,15 @@
           <div id="paneSurface" class="pane-surface"></div>
           <div id="workspaceViewerResize" class="workspace-viewer-resize" role="separator" aria-orientation="vertical" aria-label="파일 보기 너비" tabindex="0" hidden></div>
           <section id="workspaceViewer" class="workspace-viewer" aria-label="워크스페이스 파일 뷰어" hidden>
-            <header class="workspace-viewer-header"><strong>파일 보기</strong><span id="viewerRootName"></span><button id="viewerRefresh" type="button" title="새로고침">↻</button><button id="viewerClose" type="button" title="닫기">×</button></header>
-            <div class="workspace-viewer-tabs"><button id="viewerFilesTab" type="button" class="active">파일</button><button id="viewerGitTab" type="button">Git</button><button id="viewerAgentsTab" type="button">에이전트 자료</button><span id="viewerProviders" hidden><button id="viewerAllAgents" type="button">전체</button><button id="viewerCodexTab" type="button">Codex</button><button id="viewerClaudeTab" type="button">Claude</button></span></div>
+            <header class="workspace-viewer-header"><strong>파일 보기</strong><span id="viewerRootName"></span><button id="viewerRefresh" type="button" title="새로고침" aria-label="새로고침">↻</button><button id="viewerClose" type="button" title="닫기" aria-label="닫기">×</button></header>
+            <div class="workspace-viewer-tabs"><button id="viewerFilesTab" type="button" class="active">파일</button><button id="viewerGitTab" type="button">Git</button><button id="viewerAgentsTab" type="button">에이전트 자료</button><span id="viewerProviders" hidden><button id="viewerAllAgents" type="button">전체</button><button id="viewerCodexTab" type="button" data-agent-tab="codex">Codex</button><button id="viewerClaudeTab" type="button" data-agent-tab="claude">Claude</button><button id="viewerCursorTab" type="button" data-agent-tab="cursor-agent">Cursor</button></span></div>
             <div id="viewerAgentSetup" class="workspace-viewer-agent-setup" hidden><span id="viewerAgentHookStatus" role="status"></span><button id="viewerAgentHookRegister" type="button">훅 등록</button></div>
             <div id="viewerMain" class="workspace-viewer-main">
               <div class="workspace-viewer-sidebar">
                 <header class="workspace-viewer-list-header"><strong id="viewerListTitle">파일 목록</strong></header>
                 <div id="viewerFolderBar" class="workspace-viewer-folder-bar"><span id="viewerFolderPath">워크스페이스 전체</span><button id="viewerSavedFolderMode" class="viewer-folder-trigger" type="button" aria-haspopup="dialog">전체 폴더 ▾</button><details class="viewer-folder-commands"><summary aria-label="폴더 작업" title="폴더 작업">⋯</summary><div><button id="viewerSaveFolder" type="button" title="선택한 폴더 등록" disabled>등록</button><button id="viewerFocusFolder" type="button" title="선택 폴더만 보기" disabled>폴더만 보기</button><button id="viewerParentFolder" type="button" title="상위 폴더로 이동" disabled>상위</button><button id="viewerWorkspaceRoot" type="button" title="워크스페이스 전체로 돌아가기" disabled>전체</button><button id="manageHiddenFolders" type="button" aria-haspopup="dialog" title="숨긴 항목 관리">숨긴 항목</button><button id="viewerPasteFile" type="button" disabled>여기에 붙여넣기</button></div></details><span id="viewerSavedFolderFeedback" class="viewer-saved-feedback" role="status" hidden></span></div>
                 <form id="viewerSearchForm" class="workspace-viewer-search" role="search">
-                  <div class="workspace-viewer-search-line"><input id="viewerSearchInput" aria-label="파일 이름 또는 경로 패턴" placeholder="이름 · *.py" spellcheck="false" /><button type="submit">검색</button><button id="viewerSearchClear" type="button" title="검색 지우기">×</button><button id="viewerSearchOptionsToggle" type="button" aria-expanded="false" aria-controls="viewerSearchOptionsPanel">필터</button></div>
+                  <div class="workspace-viewer-search-line"><input id="viewerSearchInput" aria-label="파일 이름 또는 경로 패턴" placeholder="이름 · *.py" spellcheck="false" /><button type="submit">검색</button><button id="viewerSearchClear" type="button" title="검색 지우기" aria-label="검색 지우기">×</button><button id="viewerSearchOptionsToggle" type="button" aria-expanded="false" aria-controls="viewerSearchOptionsPanel">필터</button></div>
 
                   <div id="viewerSearchOptionsPanel" class="viewer-search-options" hidden><div class="workspace-viewer-search-line"><input id="viewerContentInput" aria-label="파일 내용 검색" placeholder="내용 검색 · 선택 사항" spellcheck="false" /></div><label><input id="viewerSearchScope" type="checkbox" disabled /> 선택 폴더에서 검색 <span id="viewerScopeName"></span></label><button type="button" id="viewerRules" aria-haspopup="dialog">폴더 제외·숨김 설정</button><button id="viewerSearchExtensions" class="viewer-extension-trigger" type="button" aria-haspopup="dialog">확장자 · 전체</button><details class="workspace-viewer-exclude"><summary>제외 필터</summary><input id="viewerSearchExclude" aria-label="제외할 폴더와 파일 패턴" placeholder="cache/, reports/**, *.min.js" spellcheck="false" /><small>쉼표로 구분 · 폴더는 / 또는 /**로 끝내세요. 경로는 현재 폴더 기준입니다.</small></details></div>
                 </form>
@@ -175,9 +160,18 @@
                 <div id="viewerAgentList" class="workspace-viewer-tree" hidden></div>
               </div>
               <div id="viewerInnerResize" class="workspace-viewer-inner-resize" title="목록 너비 조절"></div>
-              <div class="workspace-viewer-preview"><div class="workspace-viewer-preview-bar"><div id="viewerPreviewTitle" class="workspace-viewer-preview-title">파일을 선택하세요</div><input id="viewerLanguageSearch" type="search" list="viewerLanguageOptions" aria-label="언어 빠른 검색" placeholder="언어 검색" autocomplete="off" spellcheck="false" hidden /><datalist id="viewerLanguageOptions"></datalist><button id="viewerLanguageSearchBtn" type="button" title="언어 빠른 검색" aria-label="언어 빠른 검색" hidden>⌕</button><select id="viewerLanguageSelect" aria-label="코드 언어 선택" title="구문 강조 언어 선택" hidden><option value="">언어 자동</option></select><button id="viewerMarkdownToggle" type="button" hidden>원문 보기</button><details class="preview-settings"><summary title="미리보기 설정" aria-label="미리보기 설정">⚙</summary><label>미리보기 최대 크기 <select id="viewerPreviewLimit" aria-label="미리보기 최대 크기" title="HTML·이미지·PDF 미리보기 최대 크기"><option value="8">8MB</option><option value="16">16MB</option><option value="32">32MB</option><option value="64">64MB</option></select></label></details><button id="viewerPrevious" type="button" title="이전 파일 (Alt+↑)">↑</button><button id="viewerNext" type="button" title="다음 파일 (Alt+↓)">↓</button></div><div id="viewerFindBar" class="workspace-viewer-find" hidden><input id="viewerFindInput" aria-label="현재 파일에서 찾기" placeholder="현재 파일에서 찾기" spellcheck="false" /><span id="viewerFindCount">0/0</span><button id="viewerFindPrevious" type="button" title="이전 일치">↑</button><button id="viewerFindNext" type="button" title="다음 일치">↓</button></div><div id="viewerPreview" class="workspace-viewer-preview-body"></div></div>
+              <div class="workspace-viewer-preview"><div class="workspace-viewer-preview-bar"><div id="viewerPreviewTitle" class="workspace-viewer-preview-title">파일을 선택하세요</div><input id="viewerLanguageSearch" type="search" list="viewerLanguageOptions" aria-label="언어 빠른 검색" placeholder="언어 검색" autocomplete="off" spellcheck="false" hidden /><datalist id="viewerLanguageOptions"></datalist><button id="viewerLanguageSearchBtn" type="button" title="언어 빠른 검색" aria-label="언어 빠른 검색" hidden>⌕</button><select id="viewerLanguageSelect" aria-label="코드 언어 선택" title="구문 강조 언어 선택" hidden><option value="">언어 자동</option></select><button id="viewerMarkdownToggle" type="button" hidden>원문 보기</button><details class="preview-settings"><summary title="미리보기 설정" aria-label="미리보기 설정">⚙</summary><label>미리보기 최대 크기 <select id="viewerPreviewLimit" aria-label="미리보기 최대 크기" title="HTML·이미지·PDF 미리보기 최대 크기"><option value="8">8MB</option><option value="16">16MB</option><option value="32">32MB</option><option value="64">64MB</option></select></label></details><button id="viewerPrevious" type="button" title="이전 파일 (Alt+↑)" aria-label="이전 파일 (Alt+↑)">↑</button><button id="viewerNext" type="button" title="다음 파일 (Alt+↓)" aria-label="다음 파일 (Alt+↓)">↓</button></div><div id="viewerFindBar" class="workspace-viewer-find" hidden><input id="viewerFindInput" aria-label="현재 파일에서 찾기" placeholder="현재 파일에서 찾기" spellcheck="false" /><span id="viewerFindCount">0/0</span><button id="viewerFindPrevious" type="button" title="이전 일치" aria-label="이전 일치">↑</button><button id="viewerFindNext" type="button" title="다음 일치" aria-label="다음 일치">↓</button></div><div id="viewerPreview" class="workspace-viewer-preview-body"></div></div>
             </div>
-            <div class="workspace-viewer-actions"><button id="viewerCopyPath" type="button" disabled>절대 경로 복사</button><button id="viewerDownload" type="button" disabled>다운로드</button><button id="viewerCopyContent" type="button" disabled>내용 복사</button><button id="viewerCopyFile" type="button" disabled>파일 복사</button></div>
+            <div class="workspace-viewer-actions">
+              <button id="viewerCopyOptions" type="button" class="viewer-icon-button" data-viewer-icon="copy" title="복사 옵션" aria-label="복사 옵션" popovertarget="viewerCopyMenu" disabled></button>
+              <div id="viewerCopyMenu" class="viewer-copy-menu" popover>
+                <div id="viewerCopyPathText" class="viewer-copy-path" data-i18n-ignore></div>
+                <button id="viewerCopyPath" type="button" popovertarget="viewerCopyMenu" popovertargetaction="hide" disabled>절대 경로 복사</button>
+                <button id="viewerCopyContent" type="button" popovertarget="viewerCopyMenu" popovertargetaction="hide" disabled>내용 복사</button>
+                <button id="viewerCopyFile" type="button" popovertarget="viewerCopyMenu" popovertargetaction="hide" disabled>파일 복사</button>
+              </div>
+              <button id="viewerDownload" type="button" class="viewer-icon-button" data-viewer-icon="install" title="파일 다운로드" aria-label="파일 다운로드" disabled></button>
+            </div>
             <div id="viewerMessage" class="workspace-viewer-message" role="status"></div>
           </section>
         </div>
@@ -189,11 +183,11 @@
         <h2 id="notifTitle">Notifications</h2>
           <div id="activityPicker" class="activity-picker"><button type="button">Activity</button><button type="button">Notifications</button></div>
           <div id="activityList" class="activity-list" hidden></div>
-<div class="notif-actions">
-            <button id="reminderPanelBtn" title="예약 알림 등록 및 관리">＋ 예약</button>
-            <button id="refreshUnreadBtn" title="Refresh notifications" aria-label="Refresh notifications"><svg class="control-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13 7a5 5 0 1 0-1 5M13 2v5H8"/></svg></button>
+          <div class="notif-actions">
+            <button id="reminderPanelBtn" title="예약 알림 등록 및 관리"><svg class="control-icon" data-pane-icon="clock" aria-hidden="true"></svg><span class="visually-hidden">＋ 예약</span></button>
+            <button id="refreshUnreadBtn" title="Refresh notifications" aria-label="Refresh notifications"><svg class="control-icon" data-pane-icon="refresh" aria-hidden="true"></svg></button>
+            <button id="clearUnreadBtn" title="Mark all read" aria-label="Mark all read"><svg class="control-icon" data-pane-icon="readAll" aria-hidden="true"></svg></button>
             <button id="markLatestReadBtn" title="Mark unread notifications in the selected workspace as read">Read workspace</button>
-            <button id="clearUnreadBtn">Read all</button>
           </div>
         <section id="noticeViews">
           <nav class="notice-view-tabs" aria-label="알림 보기">
@@ -217,6 +211,18 @@
       </form>
     </dialog>
 
+    <dialog id="localInstallDialog" class="workspace-hook-dialog" aria-labelledby="localInstallTitle" aria-describedby="localInstallHelp">
+      <h2 id="localInstallTitle">Gemini CLI 설치</h2>
+      <p id="localInstallHelp"></p>
+      <label for="localInstallCommand">Windows PowerShell</label>
+      <textarea id="localInstallCommand" rows="2" readonly spellcheck="false"></textarea>
+      <p id="localInstallStatus" role="status"></p>
+      <div class="workspace-hook-actions">
+        <button type="button" id="localInstallCancel">취소</button>
+        <button type="button" id="localInstallCopy">명령어 복사</button>
+        <button type="button" id="localInstallRun">터미널에서 설치</button>
+      </div>
+    </dialog>
     <dialog id="workspaceHookDialog" class="workspace-hook-dialog" aria-labelledby="workspaceHookTitle" aria-describedby="workspaceHookHelp">
       <h2 id="workspaceHookTitle">에이전트 훅 등록</h2>
       <p id="workspaceHookHelp"></p>
@@ -279,24 +285,31 @@
 
     <section id="terminalComposer" class="pane-composer" aria-label="선택한 터미널 입력창" hidden><div id="terminalFollowupQueue" class="pane-followup-queue" aria-label="이 터미널의 대기열" hidden></div></section>
     <dialog id="terminalPrompt" class="terminal-prompt" aria-labelledby="terminalPromptTitle">
-      <form id="terminalPromptForm">
+      <form id="terminalPromptForm" class="agent-composer-form">
         <h2 id="terminalPromptTitle">터미널 입력창</h2>
         <p id="terminalPromptTarget"></p>
-        <textarea id="terminalPromptText" aria-label="터미널에 보낼 글" placeholder="메시지 입력… (Ctrl+Enter로 전송 또는 대기열 추가)" rows="1" autofocus></textarea>
+        <div id="terminalPromptToolbar" class="composer-toolbar">
+          <div class="composer-toolbar-actions">
+            <button id="terminalPromptExpand" class="composer-icon-button" data-composer-icon="expandInput" type="button" title="큰 입력창으로 열기" aria-label="큰 입력창으로 열기"></button>
+            <button id="terminalPromptOptionsButton" class="composer-icon-button" data-composer-icon="more" type="button" popovertarget="terminalPromptOptions" title="입력 옵션" aria-label="입력 옵션" aria-controls="terminalPromptOptions"></button>
+            <button id="terminalPromptClose" class="composer-icon-button" data-composer-icon="close" type="button" title="닫기" aria-label="닫기"></button>
+          </div>
+        </div>
+        <div class="composer-entry">
+          <textarea id="terminalPromptText" aria-label="터미널에 보낼 글" placeholder="메시지 입력… (Ctrl+Enter로 전송 또는 대기열 추가)" rows="1" autofocus></textarea>
+          <button id="terminalPromptSend" class="composer-submit" data-composer-icon="send" type="submit" title="작업 중이면 대기열에 추가합니다. 입력창이 비어 있으면 터미널의 현재 입력을 직접 제출합니다."><span class="composer-submit-label">전송 / 대기열</span></button>
+        </div>
+        <div id="terminalPromptOptions" class="composer-options" popover>
+          <button id="terminalPromptInsert" data-composer-icon="insert" type="submit">삽입만</button>
+          <button id="terminalPromptSingleLine" data-composer-icon="insert" type="submit" hidden>한 줄로 삽입</button>
+          <button id="terminalPromptFollowup" data-composer-icon="clock" type="button">후속 입력 예약</button>
+        </div>
         <details class="terminal-prompt-help">
           <summary>입력 도움말</summary>
           <p>Ctrl+Enter는 앞선 작업이 있으면 대기열에 추가하고, 입력 가능하면 곧바로 전송합니다. ‘삽입만’은 Enter를 보내지 않습니다.</p>
           <p id="terminalPromptMultilineHint" hidden>여러 줄 붙여넣기를 지원하지 않는 세션에서는 ‘한 줄로 삽입’을 사용하세요.</p>
         </details>
         <p id="terminalPromptError" role="alert" hidden></p>
-        <div class="terminal-prompt-actions">
-          <button id="terminalPromptExpand" type="button" title="큰 입력창으로 열기" aria-label="큰 입력창으로 열기">확장</button>
-          <button id="terminalPromptClose" type="button">닫기</button>
-          <button id="terminalPromptInsert" type="submit">삽입만</button>
-          <button id="terminalPromptSingleLine" type="submit" hidden>한 줄로 삽입</button>
-          <button id="terminalPromptFollowup" type="button" title="이 터미널에 후속 입력 예약">후속 입력 예약</button>
-          <button id="terminalPromptSend" type="submit" title="작업 중이면 대기열에 추가합니다. 입력창이 비어 있으면 터미널의 현재 입력을 직접 제출합니다.">전송 / 대기열</button>
-        </div>
       </form>
     </dialog>
 
@@ -380,6 +393,7 @@
 
     <footer id="statusBar">Ready</footer>
 
+    <script src="./provider-catalog.js"></script>
     <script src="./i18n.catalog.js"></script>
     <script src="./i18n.js"></script>
     <script src="./ui-toast.js"></script>
@@ -400,6 +414,7 @@
     <script src="./workspace-skills.js"></script>
     <script src="./terminal-renderer.js"></script>
     <script src="./terminal-search.js"></script>
+    <script src="./terminal-scroll-jump.js"></script>
     <script src="./terminal-copy.js"></script>
     <script src="./remote-shell-composer.js"></script>
     <script src="./tauri-adapter.js"></script>
@@ -413,11 +428,12 @@
     <script src="./notification-groups.js"></script>
     <script src="./renderer.shared.js"></script>
     <script src="./renderer.hook-registration.js"></script>
-    <link rel="stylesheet" href="./account-profiles.css"><link rel="stylesheet" href="./form-controls.css"><script src="./custom-agents.js"></script><script src="./account-profiles.js"></script>
+    <link rel="stylesheet" href="./account-profiles.css"><link rel="stylesheet" href="./form-controls.css"><link rel="stylesheet" href="./viewer-chrome.css"><script src="./custom-agents.js"></script><script src="./account-profiles.js"></script>
     <script src="./account-local.js"></script>
     <script src="./renderer.launchers.js"></script>
     <script src="./renderer.layout.js"></script>
     <script src="./pane-icons.js"></script>
+    <script src="./pane-header-actions.js"></script>
     <script src="./renderer.panes.js"></script>
     <script src="./viewer-media.js"></script>
     <script src="./viewer-filter-summary.js"></script>
@@ -429,6 +445,7 @@
     <script src="./viewer-markdown.js"></script>
     <script src="./vendor/highlight/languages-list.js"></script>
     <script src="./viewer-highlighter.js"></script>
+    <script src="./viewer-live.js"></script>
     <script src="./workspace-viewer-panel.js"></script>
     <script src="./renderer.workspace-viewer.js"></script>
     <script src="./tauri-output.js"></script>

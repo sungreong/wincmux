@@ -50,6 +50,69 @@ async function test() {
       await page.eval("loadWorkspaces().then(()=>switchWorkspace(" + JSON.stringify(id) + "))");
       return id;
     }
+    if (process.argv.includes("--bulk-move")) {
+      const project = path.join(temp,"Bulk terminal move");
+      fs.mkdirSync(project);
+      const created = await page.eval(`(async()=>{
+        try {
+          const {workspace}=await rpc("workspace.create",{name:"Bulk terminal move",path:${JSON.stringify(project)},backend:"custom"});
+          await loadWorkspaces();
+          await runWorkspaceTransition(workspace.id,{reason:"test",autoSession:false});
+          return {id:workspace.id};
+        } catch(error) { return {error:String(error?.message ?? error)}; }
+      })()`);
+      assert.ok(created.id,created.error);
+      const workspaceId = created.id;
+      const result = await page.eval(`(async()=>{
+        let step="split";
+        try {
+          const workspaceId=${JSON.stringify(workspaceId)};
+          await loadPanes(workspaceId);
+          const split=await splitPaneInternal(leafPanes()[0].pane_id,"horizontal",{autoStartIfMissing:false});
+          const panes=[split.first,split.second];
+          const args=["-e","setInterval(()=>{},1000)"];
+          const ids=[];
+          step="start terminals";
+          for(const pane of panes) ids.push(await startSessionForPane(pane,{force:true,cmd:${JSON.stringify(process.execPath)},args,focusTerm:false}));
+          step="create destination";
+          const {group}=await rpc("group.create",{workspace_id:workspaceId,name:"Moved terminals"});
+          await loadPaneGroups(workspaceId);
+          openLocalTerminalManager(null);
+          return {panes,sessions:ids,group:group.id};
+        } catch (error) { return {error:step+": "+String(error?.message ?? error)}; }
+      })()`);
+      assert.ok(!result.error,result.error);
+      assert.equal(new Set(result.sessions).size,2);
+      await page.eval('document.querySelector(".terminal-management [data-select]").click()');
+      await page.eval('document.querySelector(".terminal-management [data-move]").click()');
+      await until(()=>page.eval('!document.querySelector(".terminal-management[open]")'),'terminal manager closes after bulk move');
+      const moved = await page.eval(`(async ({panes,sessions,group})=>{
+        const bindings=(await rpc("session.group.list",{workspace_id:${JSON.stringify(workspaceId)}})).bindings;
+        const saved=(await rpc("session.list",{workspace_id:${JSON.stringify(workspaceId)}})).sessions;
+        return state.selectedGroupId===group && panes.every((pane,i)=>state.paneSessions[pane]===sessions[i]) &&
+          sessions.every(id=>bindings.some(binding=>binding.session_id===id && binding.group_id===group)
+            && saved.some(session=>session.id===id && session.status==="running"));
+      })(${JSON.stringify(result)})`);
+      assert.equal(moved,true,'same pane and live session IDs after moving');
+      await page.eval(`(()=>{
+        state.agentStates.set(${JSON.stringify(result.sessions[0])},{
+          session_id:${JSON.stringify(result.sessions[0])},workspace_id:${JSON.stringify(workspaceId)},
+          work_provider:"cursor-agent",state:"done",source:"hook",work_excerpt:"Cursor review finished",
+          hook:{provider:"cursor-agent",active:true,received:true},completed_at_ms:Date.now()
+        });
+        document.getElementById("teamMode").click();
+      })()`);
+      await until(()=>page.eval('document.getElementById("teamView").textContent.includes("Cursor review finished")'),'Cursor task visible in Team view');
+      const cursor = await page.eval(`(()=>{
+        const filter=[...document.querySelectorAll("#teamView .team-filter-fields select")].find(select=>[...select.options].some(option=>option.value==="cursor-agent"));
+        filter.value="cursor-agent";
+        filter.dispatchEvent(new Event("change",{bubbles:true}));
+        return document.getElementById("teamView").textContent.includes("Cursor review finished");
+      })()`);
+      assert.equal(cursor,true,'Cursor filters the Team feed');
+      console.log("Two running terminals moved together without restarting and Cursor filtered in Team view.");
+      return;
+    }
     const a = await workspace("Team A");
     const folder = path.join(temp,"Team A");
     fs.mkdirSync(path.join(folder,".agents"),{recursive:true});
@@ -360,7 +423,7 @@ async function test() {
     }
     async function verifyRemote(environment) {
       const selectStyles=await remote.eval("[...document.querySelectorAll('select:not([multiple]):not([size])')].map(n=>[n.id||n.className,getComputedStyle(n).height,getComputedStyle(n).borderTopLeftRadius])");
-      assert.ok(selectStyles.length && selectStyles.every(([,height,radius])=>height==='32px'&&radius==='6px'),environment+" "+JSON.stringify(selectStyles));
+      assert.ok(selectStyles.length && selectStyles.every(([id,height,radius])=>height===(id==='previewLimit'?'28px':'32px')&&radius==='6px'),environment+" "+JSON.stringify(selectStyles));
       await remote.eval("document.querySelector('#teamMode').click()");
       await until(()=>remote.eval("!!document.querySelector('[data-team-key=cards]')"),"remote team controls");
       await remote.eval("document.querySelector('[data-team-key=cards]').click()");
@@ -411,7 +474,8 @@ async function test() {
       assert.equal((await callTool("wincmux_list_terminals",{workspace_id:roster.workspace_id})).workspaces[0].panes.length,1);
       const targetContext = await remote.eval("document.getElementById('workspaceContext').textContent");
       await remote.eval("if(!document.getElementById('workspaceSidebar').hidden)document.getElementById('collapseWorkspaceSidebar').click()");
-      assert.equal(await remote.eval("document.getElementById('workspaceContext').innerText"),targetContext);
+      assert.equal(await remote.eval("document.getElementById('workspaceContext').innerText.replace(/\\n/g,'')"),targetContext);
+      assert.equal(await remote.eval("document.getElementById('workspaceContext').title"),targetContext);
       await remote.eval("document.getElementById('workspaceSidebarToggle').click()");
       await remote.eval("document.querySelector('.environment-tab:has([aria-pressed=true]) .environment-close').click()");
       assert.ok(await remote.eval("document.getElementById('closeEnvironmentDialog').open && document.getElementById('closeEnvironmentTarget').innerText.includes("+JSON.stringify(targetContext)+")"));

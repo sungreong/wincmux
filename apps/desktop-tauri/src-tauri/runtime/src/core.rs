@@ -204,7 +204,7 @@ impl Core {
     }
 
     pub fn emit(&self, method: &str, params: Value) {
-        let listeners: Vec<_> = self
+        let mut listeners: Vec<_> = self
             .subscribers
             .lock()
             .unwrap()
@@ -212,11 +212,19 @@ impl Core {
             .filter(|(_, (filter, _))| filter.accepts(method, &params))
             .map(|(id, (_, sink))| (id.clone(), Arc::clone(sink)))
             .collect();
+        // Nobody is listening: skip building the envelope entirely.
+        let Some((last_id, last_send)) = listeners.pop() else {
+            return;
+        };
         let event = json!({"jsonrpc":"2.0","method":method,"params":params});
+        // Same delivery order as before; only the final subscriber gets the original.
         for (id, send) in listeners {
             if !send(event.clone()) {
                 self.unsubscribe(&id);
             }
+        }
+        if !last_send(event) {
+            self.unsubscribe(&last_id);
         }
     }
 
@@ -451,11 +459,7 @@ impl Core {
                                 .map(|identity| PromptAgent::from_program(&identity.image))
                                 .filter(|agent| *agent != PromptAgent::Unknown)
                                 .unwrap_or(live.prompt_agent);
-                            state["agent_process_provider"] = json!(match provider {
-                                PromptAgent::Claude => "claude",
-                                PromptAgent::Codex => "codex",
-                                PromptAgent::Unknown => "",
-                            });
+                            state["agent_process_provider"] = json!(provider.id());
                         }
                         state
                     })
@@ -519,8 +523,21 @@ impl Core {
                     .map(|live| live.detector.snapshot());
                 Ok(json!({"agent":agent}))
             }
+            "agent.launch_status" => {
+                crate::providers::require_enabled(text(&p, "provider")?)?;
+                let profiles = crate::account_profiles::local(&p["account_profiles"])?;
+                let dirs = crate::terminal::shell_path(!profiles.is_empty());
+                match text(&p, "provider")? {
+                    "cursor-agent" => Ok(crate::providers::cursor::launch_status(&dirs)),
+                    "gemini" => Ok(crate::providers::gemini::launch_status(&dirs)),
+                    _ => Err("unsupported local installation probe".into()),
+                }
+            }
             "agent.hook_setup" => {
-                Ok(json!({"core_path":std::env::current_exe()?.to_string_lossy()}))
+                let core = std::env::current_exe()?;
+                Ok(
+                    json!({"core_path":core.to_string_lossy(),"configs":hook_config::templates(&core)}),
+                )
             }
             "workspace.hooks.status" | "workspace.hooks.ensure" => {
                 let workspace =
@@ -530,6 +547,7 @@ impl Core {
                 }
                 let root = Path::new(text(&workspace, "path")?);
                 let provider = text(&p, "provider")?;
+                crate::providers::require_enabled(provider)?;
                 if method == "workspace.hooks.status" {
                     hook_config::status(root, provider)
                 } else {
@@ -586,6 +604,20 @@ impl Core {
                         turn_id,
                         p["excerpt"].as_str(),
                     )?;
+                    if provider == "cursor-agent" {
+                        live.prompt_agent = if event == "SessionEnd" {
+                            PromptAgent::Unknown
+                        } else {
+                            PromptAgent::Cursor
+                        };
+                        let prompt = live
+                            .terminal
+                            .history
+                            .lock()
+                            .unwrap()
+                            .agent_prompt_state(live.prompt_agent);
+                        live.detector.observe_screen(prompt);
+                    }
                     live.hook_anchor = (event != "SessionEnd").then_some(anchor);
                     (
                         workspace,
@@ -648,29 +680,24 @@ impl Core {
                     .running
                     .get_mut(sid)
                     .ok_or("PTY session not attached")?;
-                let (provider, agent_id, anchor, completion_after) = if let Some((
-                    provider,
-                    agent_id,
-                )) =
-                    live.detector.hook_binding()
-                {
-                    (
-                        provider.to_owned(),
-                        agent_id.to_owned(),
-                        live.hook_anchor
-                            .ok_or("agent process identity is unavailable")?,
-                        live.detector.hook_completed_count(),
-                    )
-                } else {
-                    (
+                let (provider, agent_id, anchor, completion_after) =
+                    if let Some((provider, agent_id)) = live.detector.hook_binding() {
+                        (
+                            provider.to_owned(),
+                            agent_id.to_owned(),
+                            live.hook_anchor
+                                .ok_or("agent process identity is unavailable")?,
+                            live.detector.hook_completed_count(),
+                        )
+                    } else {
+                        (
                             "terminal".to_owned(),
                             "local-agent".to_owned(),
-                            crate::platform::terminal_agent_anchor(live.terminal.pid).ok_or(
-                                "no running Codex, Claude, or Gemini process was found in this terminal",
-                            )?,
+                            crate::platform::terminal_agent_anchor(live.terminal.pid)
+                                .ok_or("no running agent process was found in this terminal")?,
                             live.detector.terminal_completed_count(),
                         )
-                };
+                    };
                 if crate::platform::process_identity(anchor.0)
                     .is_none_or(|identity| identity.started != anchor.1)
                     || !crate::platform::process_descends_from(anchor.0, live.terminal.pid)
@@ -728,7 +755,10 @@ impl Core {
             "account.catalog.list" => {
                 let workspace = text(&p, "workspace_id")?;
                 let provider = text(&p, "provider")?;
-                if !matches!(provider, "claude" | "codex") {
+                if crate::providers::get(provider)
+                    .and_then(|p| p.account)
+                    .is_none()
+                {
                     return Err("Unknown profile provider".into());
                 }
                 Ok(self.account_catalog.lock().unwrap().as_ref().map_or_else(
@@ -738,8 +768,14 @@ impl Core {
             }
             "account.status" => {
                 let tool = text(&p, "tool")?;
-                if !matches!(tool, "claude" | "codex") {
+                if crate::providers::get(tool)
+                    .and_then(|p| p.account)
+                    .is_none()
+                {
                     return Err("Unknown profile provider".into());
+                }
+                if tool == "cursor-agent" && p["usage"] == true {
+                    return Ok(json!({"state":"dashboard"}));
                 }
                 let mut probe = crate::terminal::hidden_command("powershell.exe");
                 probe.args([
@@ -753,15 +789,30 @@ impl Core {
                         include_str!("account_status.ps1")
                     },
                 ]);
-                let mut claude_profile = None;
+                let mut selected_profile = None;
                 for (key, path) in crate::account_profiles::local(&p["account_profiles"])? {
+                    if key == "CURSOR_CONFIG_DIR" && tool != "cursor-agent" {
+                        continue;
+                    }
                     for token in crate::account_profiles::inherited_tokens(key) {
                         probe.env_remove(*token);
                     }
                     probe.env(key, &path);
-                    if tool == "claude" && key == "CLAUDE_CONFIG_DIR" {
-                        claude_profile = Some(path);
+                    if key == "CURSOR_CONFIG_DIR" {
+                        probe.env("APPDATA", path.join("roaming"));
+                        probe.env("XDG_CONFIG_HOME", path.join("xdg"));
                     }
+                    if crate::providers::get(tool).and_then(|p| p.account) == Some(key) {
+                        selected_profile = Some((key, path));
+                    }
+                }
+                if tool == "cursor-agent" {
+                    probe.env(
+                        "PATH",
+                        std::env::join_paths(crate::terminal::shell_path(
+                            selected_profile.is_some(),
+                        ))?,
+                    );
                 }
                 probe
                     .env("WINCMUX_PROBE_TOOL", tool)
@@ -776,10 +827,13 @@ impl Core {
                             return Err("로그인 상태를 확인하지 못했습니다.".into());
                         }
                         let output = child.wait_with_output()?;
-                        let result: Value = serde_json::from_slice(&output.stdout)?;
+                        let mut result: Value = serde_json::from_slice(&output.stdout)?;
+                        if let Some(status) = result["cursor_status"].as_str() {
+                            result = crate::providers::cursor::account_status(status);
+                        }
                         if result["authenticated"] == true {
-                            if let Some(dir) = &claude_profile {
-                                crate::account_profiles::prepare_claude_session(dir)?;
+                            if let Some((key, dir)) = &selected_profile {
+                                crate::providers::prepare_session(key, dir)?;
                             }
                         }
                         break Ok(result);
@@ -930,13 +984,10 @@ impl Core {
                 let children = p["include_children"].as_bool().unwrap_or(true);
                 let mut roots = crate::conversations::Roots::local();
                 for (key, path) in crate::account_profiles::local(&p["account_profiles"])? {
-                    if key == "CODEX_HOME" {
-                        roots.codex = path;
-                    } else {
-                        roots.claude = path;
-                    }
+                    roots.set_profile(key, path);
                 }
                 if method == "conversation.resolve" {
+                    crate::providers::require_enabled(text(&p, "provider")?)?;
                     crate::conversations::resolve(
                         &roots,
                         project,
@@ -1024,6 +1075,18 @@ impl Core {
         }
         let workspace = text(p, "workspace_id")?;
         let cmd = text(p, "cmd")?;
+        let name = cmd
+            .trim()
+            .trim_matches('"')
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let tool = name
+            .rsplit_once('.')
+            .filter(|(_, ext)| matches!(*ext, "exe" | "cmd" | "bat" | "ps1"))
+            .map_or(name.as_str(), |(stem, _)| stem);
+        crate::providers::require_enabled(tool)?;
         let args: Vec<String> = match p.get("args") {
             Some(value) => serde_json::from_value(value.clone())?,
             None => Vec::new(),
@@ -1500,7 +1563,7 @@ impl Core {
         };
         for (sid, workspace) in exited {
             if let Err(err) = followups::fail_agent(&self.db.lock().unwrap(), &sid, now) {
-                crate::platform::log(&format!("follow-up agent exit failed: {err}"));
+                crate::platform::log_failure(crate::platform::Failure::FollowupAgentExit, &err);
             }
             self.publish_agent(&sid);
             self.emit(
@@ -1549,13 +1612,13 @@ impl Core {
         let due = match followups::due(&self.db.lock().unwrap(), now) {
             Ok(rows) => rows,
             Err(err) => {
-                crate::platform::log(&format!("follow-up query failed: {err}"));
+                crate::platform::log_failure(crate::platform::Failure::FollowupQuery, &err);
                 return;
             }
         };
         for row in due {
             if let Err(err) = self.deliver_followup(&row, now, false) {
-                crate::platform::log(&format!("follow-up delivery failed: {err}"));
+                crate::platform::log_failure(crate::platform::Failure::FollowupDelivery, &err);
             }
         }
     }
@@ -1694,11 +1757,7 @@ impl Core {
         let state = prompt_state();
         let has_draft = terminal_mode && state.visible && !state.empty;
         let clear_key = if has_draft {
-            Some(if prompt_agent == PromptAgent::Claude {
-                "\x13"
-            } else {
-                "\x03"
-            })
+            Some(prompt_agent.clear_draft())
         } else {
             None
         };
@@ -1835,7 +1894,7 @@ impl Core {
             .collect();
         for (sid, workspace, notice) in candidates {
             if let Err(err) = self.register_quota_reminder(&workspace, &sid, &notice) {
-                crate::platform::log(&format!("quota reminder error: {err}"));
+                crate::platform::log_failure(crate::platform::Failure::QuotaReminder, &err);
                 if let Some(live) = self.sessions.lock().unwrap().running.get_mut(&sid) {
                     live.quota.retry(notice);
                 }
@@ -1850,7 +1909,7 @@ impl Core {
                     (due, changed)
                 }
                 Err(err) => {
-                    crate::platform::log(&format!("reminder scheduler error: {err}"));
+                    crate::platform::log_failure(crate::platform::Failure::ReminderScheduler, &err);
                     (Vec::new(), false)
                 }
             }
@@ -1980,6 +2039,31 @@ pub fn git_info(path: &Path) -> Value {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn emit_delivers_in_order_prunes_dead_and_ignores_no_listeners() -> Result<()> {
+        let core = Core::new(Path::new(":memory:"))?;
+        core.emit("session.output", json!({"output":"nobody"}));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let sink = |name: &'static str, alive: bool| -> Sink {
+            let log = Arc::clone(&log);
+            Arc::new(move |event: Value| {
+                log.lock()
+                    .unwrap()
+                    .push((name, event["params"]["n"].clone()));
+                alive
+            })
+        };
+        core.subscribe(Filter::default(), sink("first", true));
+        let last = core.subscribe(Filter::default(), sink("last", false));
+        core.emit("session.output", json!({"n":1}));
+        core.emit("session.output", json!({"n":2}));
+        let seen = log.lock().unwrap().clone();
+        assert_eq!(seen.len(), 3); // first x2, last x1 then pruned
+        assert_eq!(seen[0].1, json!(1));
+        assert!(!core.subscribers.lock().unwrap().contains_key(&last));
+        Ok(())
+    }
 
     #[test]
     fn mcp_development_folder_can_be_set_and_reset() -> Result<()> {

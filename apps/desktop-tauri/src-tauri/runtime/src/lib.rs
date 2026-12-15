@@ -8,6 +8,7 @@ pub mod hook_config;
 pub mod layout;
 pub mod pipe;
 pub mod platform;
+pub mod providers;
 pub mod reminders;
 pub mod screen;
 pub mod store;

@@ -171,11 +171,7 @@ fn nearest_unique_descendant(
 pub fn terminal_agent_anchor(root: u32) -> Option<(u32, u64)> {
     let root_identity = process_identity(root)?;
     let root_image = root_identity.image.to_ascii_lowercase();
-    if matches!(
-        root_image.as_str(),
-        "codex.exe" | "claude.exe" | "gemini.exe"
-    ) || (root_image.starts_with("codex-") && root_image.ends_with(".exe"))
-    {
+    if crate::providers::native(&root_image) {
         return Some((root, root_identity.started));
     }
     unsafe {
@@ -197,9 +193,7 @@ pub fn terminal_agent_anchor(root: u32) -> Option<(u32, u64)> {
                 let image = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
                 parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
                 if entry.th32ProcessID != root {
-                    if matches!(image.as_str(), "codex.exe" | "claude.exe" | "gemini.exe")
-                        || (image.starts_with("codex-") && image.ends_with(".exe"))
-                    {
+                    if crate::providers::native(&image) {
                         native.push(entry.th32ProcessID);
                     } else if matches!(image.as_str(), "node.exe" | "bun.exe") {
                         script_runners.push(entry.th32ProcessID);
@@ -341,17 +335,156 @@ pub fn windows_pty() -> Value {
     }
 }
 static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+const LOG_MAX_BYTES: u64 = 1024 * 1024;
+const LOG_LINE_MAX: usize = 512;
+const FAILURE_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 pub fn set_log_root(path: PathBuf) {
     let _ = LOG_ROOT.set(path);
 }
-pub fn log(message: &str) {
-    use std::io::Write;
+/// Fixed failure classes; the log never carries free-form external text for these.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Failure {
+    FollowupAgentExit,
+    FollowupQuery,
+    FollowupDelivery,
+    FollowupCleanup,
+    QuotaReminder,
+    ReminderScheduler,
+    NotificationDelivery,
+}
+impl Failure {
+    fn code(self) -> &'static str {
+        match self {
+            Self::FollowupAgentExit => "followup.agent_exit",
+            Self::FollowupQuery => "followup.query",
+            Self::FollowupDelivery => "followup.delivery",
+            Self::FollowupCleanup => "followup.cleanup",
+            Self::QuotaReminder => "reminder.quota",
+            Self::ReminderScheduler => "reminder.scheduler",
+            Self::NotificationDelivery => "notification.delivery",
+        }
+    }
+}
+/// Collapses repeats of one fixed task + cause inside a window and counts what was dropped.
+/// Keys are fixed (task x cause label), so the table stays small and dynamic ids or paths
+/// in the error text never split one repeating failure into separate entries.
+#[derive(Default)]
+struct FailureThrottle {
+    seen: std::collections::HashMap<(Failure, &'static str), (std::time::Instant, u64)>,
+}
+impl FailureThrottle {
+    /// Some(n) = emit now, n repeats were suppressed since the last emit; None = suppress.
+    fn admit(
+        &mut self,
+        kind: Failure,
+        cause: &'static str,
+        now: std::time::Instant,
+    ) -> Option<u64> {
+        use std::collections::hash_map::Entry;
+        match self.seen.entry((kind, cause)) {
+            Entry::Vacant(slot) => {
+                slot.insert((now, 0));
+                Some(0)
+            }
+            Entry::Occupied(mut slot) => {
+                let (at, missed) = *slot.get();
+                if now.saturating_duration_since(at) >= FAILURE_WINDOW {
+                    slot.insert((now, 0));
+                    Some(missed)
+                } else {
+                    slot.get_mut().1 += 1;
+                    None
+                }
+            }
+        }
+    }
+    /// Takes the suppressed counts to summarize: those whose window has ended, or every
+    /// one when `all` (normal shutdown). Ended entries are forgotten.
+    fn drain(&mut self, now: std::time::Instant, all: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        self.seen.retain(|&(kind, cause), (at, missed)| {
+            let ended = now.saturating_duration_since(*at) >= FAILURE_WINDOW;
+            if *missed > 0 && (all || ended) {
+                out.push(failure_line(kind, cause, *missed, true));
+                *missed = 0;
+            }
+            !ended
+        });
+        out.sort();
+        out
+    }
+}
+static FAILURES: std::sync::Mutex<Option<FailureThrottle>> = std::sync::Mutex::new(None);
+fn with_failures<T>(f: impl FnOnce(&mut FailureThrottle) -> T) -> T {
+    let mut guard = FAILURES.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(FailureThrottle::default))
+}
+fn failure_line(kind: Failure, cause: &str, missed: u64, summary: bool) -> String {
+    let mut line = format!("fail {} cause={cause}", kind.code());
+    if missed > 0 {
+        line.push_str(&format!(" suppressed={missed}"));
+    }
+    if summary {
+        line.push_str(" summary");
+    }
+    line
+}
+/// Maps error text to a fixed, safe cause label; the text itself is never kept.
+fn failure_cause(text: &str) -> &'static str {
+    let t = text.to_ascii_lowercase();
+    if t.contains("timed out") || t.contains("timeout") {
+        "timeout"
+    } else if t.contains("permission")
+        || t.contains("access is denied")
+        || t.contains("access denied")
+    {
+        "permission"
+    } else if t.contains("database is locked") || t.contains("busy") {
+        "db_locked"
+    } else if t.contains("not found") || t.contains("no such") || t.contains("cannot find") {
+        "not_found"
+    } else if t.contains("broken pipe") || t.contains("disconnected") || t.contains("closed") {
+        "disconnected"
+    } else {
+        "unknown"
+    }
+}
+/// Logs a classified failure. Only the task class and a fixed cause label are written,
+/// never the error text itself.
+pub fn log_failure(kind: Failure, err: &dyn std::fmt::Display) {
+    let cause = failure_cause(&err.to_string());
+    let now = std::time::Instant::now();
+    if let Some(missed) = with_failures(|t| t.admit(kind, cause, now)) {
+        log(&failure_line(kind, cause, missed, false));
+    }
+}
+/// Writes every pending suppressed count; call on normal shutdown.
+pub fn flush_failures() {
     let Some(root) = LOG_ROOT.get() else {
         return;
     };
-    let _guard = LOG_LOCK.lock().unwrap();
+    let now = std::time::Instant::now();
+    let lines = with_failures(|t| t.drain(now, true));
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for line in lines {
+        write_log_line(root, &line);
+    }
+}
+fn sanitize_line(message: &str) -> String {
+    let mut out: String = message
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(LOG_LINE_MAX)
+        .collect();
+    if message.chars().count() > LOG_LINE_MAX {
+        out.push_str("...");
+    }
+    out
+}
+fn write_log_line(root: &Path, message: &str) {
+    use std::io::Write;
     let path = root.join("core.log");
-    if path.metadata().is_ok_and(|m| m.len() > 1024 * 1024) {
+    if path.metadata().is_ok_and(|m| m.len() > LOG_MAX_BYTES) {
         let _ = std::fs::rename(&path, root.join("core.previous.log"));
     }
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -363,7 +496,141 @@ pub fn log(message: &str) {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let _ = writeln!(file, "{time} {message}");
+        let _ = writeln!(file, "{time} {}", sanitize_line(message));
+    }
+}
+pub fn log(message: &str) {
+    let Some(root) = LOG_ROOT.get() else {
+        return;
+    };
+    // Counts whose window ended are summarized before the next line.
+    let now = std::time::Instant::now();
+    let summaries = with_failures(|t| t.drain(now, false));
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for line in summaries {
+        write_log_line(root, &line);
+    }
+    write_log_line(root, message);
+}
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    #[test]
+    fn throttle_collapses_repeats_and_reports_count() {
+        let mut t = FailureThrottle::default();
+        let t0 = Instant::now();
+        assert_eq!(t.admit(Failure::FollowupQuery, "timeout", t0), Some(0));
+        for i in 1..=5 {
+            assert_eq!(
+                t.admit(
+                    Failure::FollowupQuery,
+                    "timeout",
+                    t0 + Duration::from_secs(i)
+                ),
+                None
+            );
+        }
+        assert_eq!(t.admit(Failure::FollowupDelivery, "timeout", t0), Some(0));
+        assert_eq!(t.admit(Failure::FollowupQuery, "db_locked", t0), Some(0));
+        assert_eq!(
+            t.admit(
+                Failure::FollowupQuery,
+                "timeout",
+                t0 + FAILURE_WINDOW + Duration::from_secs(1)
+            ),
+            Some(5)
+        );
+    }
+    #[test]
+    fn dynamic_ids_in_text_share_one_key() {
+        let mut t = FailureThrottle::default();
+        let t0 = Instant::now();
+        let mut emitted = 0;
+        for i in 0..50 {
+            let text = format!("followup {i} at C:\\Users\\u{i}\\db timed out token=s{i}");
+            if t.admit(Failure::FollowupQuery, failure_cause(&text), t0)
+                .is_some()
+            {
+                emitted += 1;
+            }
+        }
+        assert_eq!(emitted, 1);
+        assert_eq!(t.seen.len(), 1);
+        assert_eq!(
+            t.drain(t0, true),
+            vec!["fail followup.query cause=timeout suppressed=49 summary".to_string()]
+        );
+    }
+    #[test]
+    fn drain_reports_ended_windows_and_all_on_shutdown() {
+        let mut t = FailureThrottle::default();
+        let t0 = Instant::now();
+        t.admit(Failure::QuotaReminder, "unknown", t0);
+        t.admit(Failure::QuotaReminder, "unknown", t0);
+        t.admit(
+            Failure::FollowupCleanup,
+            "permission",
+            t0 + Duration::from_secs(30),
+        );
+        t.admit(
+            Failure::FollowupCleanup,
+            "permission",
+            t0 + Duration::from_secs(31),
+        );
+        // Next log after the first window: only the ended entry is summarized and forgotten.
+        let later = t0 + FAILURE_WINDOW;
+        assert_eq!(
+            t.drain(later, false),
+            vec!["fail reminder.quota cause=unknown suppressed=1 summary".to_string()]
+        );
+        assert!(!t.seen.contains_key(&(Failure::QuotaReminder, "unknown")));
+        assert!(t.drain(later, false).is_empty());
+        // Shutdown: the open window is summarized once, and nothing is reported twice.
+        assert_eq!(
+            t.drain(later, true),
+            vec!["fail followup.cleanup cause=permission suppressed=1 summary".to_string()]
+        );
+        assert!(t.drain(later, true).is_empty());
+        // A failure after its summary starts a fresh count.
+        assert_eq!(t.admit(Failure::FollowupCleanup, "permission", later), None);
+        assert_eq!(
+            t.drain(later + FAILURE_WINDOW, false),
+            vec!["fail followup.cleanup cause=permission suppressed=1 summary".to_string()]
+        );
+    }
+    #[test]
+    fn cause_is_fixed_label_without_text() {
+        assert_eq!(failure_cause("database is locked: C:\\secret"), "db_locked");
+        assert_eq!(failure_cause("Operation TIMED OUT token=abc"), "timeout");
+        assert_eq!(failure_cause("token=abc"), "unknown");
+        let line = failure_line(
+            Failure::NotificationDelivery,
+            failure_cause("token=abc C:\\secret"),
+            3,
+            false,
+        );
+        assert_eq!(
+            line,
+            "fail notification.delivery cause=unknown suppressed=3"
+        );
+    }
+    #[test]
+    fn sanitize_strips_control_and_truncates() {
+        assert_eq!(sanitize_line("a\r\nb\x1b[0m"), "a  b [0m");
+        assert!(sanitize_line(&"x".repeat(2000)).len() <= LOG_LINE_MAX + 3);
+    }
+    #[test]
+    fn write_survives_missing_dir_and_rotates() {
+        write_log_line(Path::new("Z:\\no\\such\\dir"), "ignored");
+        let dir = std::env::temp_dir().join(format!("wincmux-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("core.log"), vec![b'x'; LOG_MAX_BYTES as usize + 1]).unwrap();
+        write_log_line(&dir, "hello");
+        assert!(dir.join("core.previous.log").exists());
+        let fresh = std::fs::read_to_string(dir.join("core.log")).unwrap();
+        assert!(fresh.trim_end().ends_with("hello"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

@@ -2,130 +2,65 @@ use crate::ssh_terminal::{quote, WorkspaceHost};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-const EVENTS: &[(&str, &[&str])] = &[
-    (
-        "codex",
-        &[
-            "SessionStart",
-            "UserPromptSubmit",
-            "PermissionRequest",
-            "PostToolUse",
-            "Stop",
-            "SessionEnd",
-        ],
-    ),
-    (
-        "claude",
-        &[
-            "SessionStart",
-            "UserPromptSubmit",
-            "PermissionRequest",
-            "Notification",
-            "PostToolUse",
-            "Stop",
-            "StopFailure",
-            "SessionEnd",
-        ],
-    ),
-];
+use wincmux_runtime::providers::{events, relative};
 const MARKER: &[u8] = b"\x1b]7502;";
-
-fn events(provider: &str) -> Result<&'static [&'static str], String> {
-    EVENTS
-        .iter()
-        .find(|(name, _)| *name == provider)
-        .map(|(_, events)| *events)
-        .ok_or_else(|| "Claude Code 또는 Codex를 선택하세요.".into())
-}
-
-fn relative(provider: &str) -> Result<&'static str, String> {
-    match provider {
-        "claude" => Ok(".claude/settings.local.json"),
-        "codex" => Ok(".codex/hooks.json"),
-        _ => Err("Claude Code 또는 Codex를 선택하세요.".into()),
-    }
-}
 
 fn hook_command(provider: &str, event: &str) -> Value {
     // The hook subprocess inherits the PTY's controlling terminal. Its stdout stays empty
     // so the agent never receives status bytes as a tool result.
-    let field = match event {
-        "UserPromptSubmit" => Some("prompt"),
-        "Stop" => Some("last_assistant_message"),
-        _ => None,
+    if event == "Notification" {
+        // Carry the actual JSON subtype in the hex field, never the notification text.
+        // Missing Python, invalid input and legacy untyped frames must not imply approval.
+        let reader = r#"import json,sys
+data=sys.stdin.buffer.read(1048577)
+if len(data)>1048576: sys.exit(1)
+p=json.loads(data)
+kind=p.get('notification_type')
+if p.get('hook_event_name')!='Notification' or not isinstance(kind,str) or not 0<len(kind)<=80: sys.exit(1)
+print(kind.encode().hex())"#;
+        let script=format!("if [ -n \"$WINCMUX_HOOK_TOKEN\" ]; then kind=$(python3 -I -S -c {} 2>/dev/null) && printf '\\033]7502;%s;{provider};Notification;%s\\007' \"$WINCMUX_HOOK_TOKEN\" \"$kind\" > /dev/tty 2>/dev/null || :; fi",quote(reader));
+        return json!({"type":"command","command":format!("sh -c {}",quote(&script)),"timeout":wincmux_runtime::providers::hook_timeout(provider)});
+    }
+    let field = if provider == "cursor-agent" && event == "stop" {
+        Some("status")
+    } else {
+        wincmux_runtime::providers::excerpt_field(event)
     };
     let excerpt = field.map(|field| {
-        let script = format!("import json,sys; p=json.loads(sys.stdin.buffer.read(1048577)); v=p.get('{field}'); i=p.get('session_id') or p.get('thread_id') or p.get('thread-id'); import re; print((v.strip().splitlines()[0][:160].encode().hex() if isinstance(v,str) and v.strip() else '') + ';' + (i if isinstance(i,str) and re.fullmatch(r'[0-9a-fA-F-]{{36}}',i) else ''))");
+        let script = format!("import json,sys; p=json.loads(sys.stdin.buffer.read(1048577)); v=p.get('{field}'); i=p.get('session_id') or p.get('conversation_id') or p.get('thread_id') or p.get('thread-id'); import re; print((v.strip().splitlines()[0][:160].encode().hex() if isinstance(v,str) and v.strip() else '') + ';' + (i if isinstance(i,str) and re.fullmatch(r'[0-9a-fA-F-]{{36}}',i) else ''))");
         format!("excerpt=$(python3 -c {} 2>/dev/null) || excerpt=; ", quote(&script))
     }).unwrap_or_default();
     let suffix = if field.is_some() { ";%s" } else { "" };
     let arg = if field.is_some() { " \"$excerpt\"" } else { "" };
     let script = format!("if [ -n \"$WINCMUX_HOOK_TOKEN\" ]; then {excerpt}printf '\\033]7502;%s;{provider};{event}{suffix}\\007' \"$WINCMUX_HOOK_TOKEN\"{arg} > /dev/tty 2>/dev/null || :; fi");
     let command = format!("sh -c {}", quote(&script));
-    json!({"type":"command","command":command,"timeout":3})
+    if provider == "cursor-agent" {
+        return json!({"command":command,"timeout":5});
+    }
+    json!({"type":"command","command":command,"timeout":wincmux_runtime::providers::hook_timeout(provider)})
 }
 
 fn owned(value: &Value, provider: &str, event: &str) -> bool {
     value["command"].as_str().is_some_and(|command| {
-        command.contains("WINCMUX_HOOK_TOKEN")
+        command.starts_with("sh -c 'if [ -n \"$WINCMUX_HOOK_TOKEN\" ]; then ")
             && command.contains(&format!("7502;%s;{provider};{event}"))
     })
 }
 
+fn spec(provider: &str) -> wincmux_runtime::hook_config::HookSpec<'_> {
+    wincmux_runtime::hook_config::HookSpec {
+        provider,
+        command: &hook_command,
+        owned,
+    }
+}
+
 fn count(value: &Value, provider: &str) -> usize {
-    events(provider)
-        .unwrap_or(&[])
-        .iter()
-        .filter(|event| {
-            value["hooks"][**event].as_array().is_some_and(|groups| {
-                groups.iter().any(|group| {
-                    group["hooks"].as_array().is_some_and(|hooks| {
-                        hooks
-                            .iter()
-                            .any(|hook| hook == &hook_command(provider, event))
-                    })
-                })
-            })
-        })
-        .count()
+    spec(provider).count(value)
 }
 
 fn merge(value: &mut Value, provider: &str) -> Result<bool, String> {
-    let hooks = value
-        .as_object_mut()
-        .ok_or("훅 설정은 JSON 객체여야 합니다.")?
-        .entry("hooks")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or("hooks 값은 JSON 객체여야 합니다.")?;
-    let mut changed = false;
-    for event in events(provider)? {
-        let groups = hooks
-            .entry(*event)
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .ok_or("훅 이벤트 값은 배열이어야 합니다.")?;
-        if let Some(existing) = groups
-            .iter_mut()
-            .filter_map(|group| group["hooks"].as_array_mut())
-            .flat_map(|items| items.iter_mut())
-            .find(|item| owned(item, provider, event))
-        {
-            let desired = hook_command(provider, event);
-            if *existing != desired {
-                *existing = desired;
-                changed = true;
-            }
-            continue;
-        }
-        groups.push(if *event == "Notification" {
-            json!({"matcher":"permission_prompt","hooks":[hook_command(provider, event)]})
-        } else {
-            json!({"hooks":[hook_command(provider, event)]})
-        });
-        changed = true;
-    }
-    Ok(changed)
+    spec(provider).merge(value)
 }
 
 async fn read(
@@ -275,12 +210,20 @@ impl HookStream {
                         .filter_map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
                         .collect();
                     let excerpt = String::from_utf8(bytes).ok().filter(|s| !s.is_empty());
-                    let event = if event == "Notification" {
-                        "PermissionRequest"
+                    let (notification, excerpt) = if event == "Notification"
+                        || (provider == "cursor-agent" && event == "stop")
+                    {
+                        (excerpt, None)
                     } else {
-                        event
+                        (None, excerpt)
                     };
-                    events.push((event.to_string(), excerpt, id.map(|id| id.to_string())));
+                    if let Some(event) = wincmux_runtime::providers::hook_signal(
+                        provider,
+                        event,
+                        notification.as_deref(),
+                    ) {
+                        events.push((event.to_string(), excerpt, id.map(|id| id.to_string())));
+                    }
                 }
             }
             self.pending.drain(..=end);
@@ -323,5 +266,60 @@ mod tests {
         assert!(stream
             .feed(b"\x1b]7502;secret;codex;Unknown\x07")
             .is_empty());
+    }
+
+    #[test]
+    fn notification_requires_matching_subtype_and_never_becomes_work_text() {
+        for (provider, kind) in [
+            ("gemini", "ToolPermission"),
+            ("claude", "permission_prompt"),
+        ] {
+            let mut stream = HookStream::new("t".into(), provider.into());
+            let frame = |kind: &str| {
+                let hex = kind.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+                format!("\x1b]7502;t;{provider};Notification;{hex}\x07")
+            };
+            for invalid in [
+                "",
+                "idle_prompt",
+                "unknown",
+                "ToolPermission ",
+                "permission_prompt\n",
+            ] {
+                assert!(stream.feed(frame(invalid).as_bytes()).is_empty());
+            }
+            assert!(stream
+                .feed(format!("\x1b]7502;t;{provider};Notification\x07").as_bytes())
+                .is_empty());
+            let valid = frame(kind);
+            assert!(stream.feed(&valid.as_bytes()[..15]).is_empty());
+            assert_eq!(
+                stream.feed(&valid.as_bytes()[15..]),
+                vec![("PermissionRequest".into(), None, None)]
+            );
+        }
+    }
+
+    #[test]
+    fn remote_registration_repairs_only_our_notification() {
+        for provider in ["claude", "gemini"] {
+            let mut v = json!({});
+            merge(&mut v, provider).unwrap();
+            let n = &mut v["hooks"]["Notification"][0];
+            n["matcher"] = json!("idle_prompt");
+            n["hooks"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"command":"echo keep"}));
+            let total = events(provider).unwrap().len();
+            assert_eq!(count(&v, provider), total - 1);
+            assert!(merge(&mut v, provider).unwrap());
+            assert_eq!(
+                v["hooks"]["Notification"][0],
+                json!({"matcher":"idle_prompt","hooks":[{"command":"echo keep"}]})
+            );
+            assert_eq!(count(&v, provider), total);
+            assert!(!merge(&mut v, provider).unwrap());
+        }
     }
 }

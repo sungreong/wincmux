@@ -206,15 +206,11 @@
 
   async function loadSetup(panel) {
     setupPromise ??= rpc('agent.hook_setup');
-    const { core_path: corePath } = await setupPromise;
+    const { configs } = await setupPromise;
     if (!panel.isConnected) return;
-    const makeHooks = (provider, events) => Object.fromEntries(events.map(event => [event, [{ hooks: [{ type: 'command', ...(provider === 'codex'
-      ? { command: `& '${corePath.replaceAll("'", "''")}' --agent-hook codex ${event}` }
-      : { command: corePath, args: ['--agent-hook', 'claude', event] }), timeout: 3 }] }]]));
-    panel.querySelector('[data-setup="codex"]').value = JSON.stringify({ hooks: makeHooks('codex', ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd']) }, null, 2);
-    const claudeHooks = makeHooks('claude', ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'Stop', 'StopFailure', 'SessionEnd']);
-    claudeHooks.Notification = [{ matcher: 'permission_prompt', hooks: [{ type: 'command', command: corePath, args: ['--agent-hook', 'claude', 'Notification'], timeout: 3 }] }];
-    panel.querySelector('[data-setup="claude"]').value = JSON.stringify({ hooks: claudeHooks }, null, 2);
+    for (const field of panel.querySelectorAll('[data-setup]')) {
+      field.value = JSON.stringify(configs[field.dataset.setup], null, 2);
+    }
   }
 
   function createPanel(card, paneId, sessionId) {
@@ -234,12 +230,10 @@
       <section class="followup-list" aria-label="이 터미널의 예약 목록"></section>
       <details class="followup-setup"><summary>선택 사항 · Codex·Claude 훅 연결 방법</summary>
         <p>이 워크스페이스 폴더에 바로 등록할 수 있습니다. 기존 훅은 유지됩니다.</p>
-        <button type="button" data-register="claude">Claude Hook 등록</button>
-        <button type="button" data-register="codex">Codex Hook 등록</button>
+        ${window.wincmuxProviders.filter(p => p.hookPath && p.uiEnabled !== false).map(p => `<button type="button" data-register="${p.id}">${p.label} Hook 등록</button>`).join("")}
         <span class="followup-hook-status" aria-live="polite"></span>
         <p>실행 중인 코어의 경로가 들어간 hooks 값을 기존 설정에 병합하세요. 설정 파일 전체를 덮어쓰지 마세요. Codex 훅은 실행 전 신뢰 승인이 필요합니다.</p>
-        <label>Codex · ~/.codex/hooks.json<textarea data-setup="codex" readonly rows="9"></textarea></label><button type="button" data-copy="codex">Codex 설정 복사</button>
-        <label>Claude · ~/.claude/settings.json<textarea data-setup="claude" readonly rows="9"></textarea></label><button type="button" data-copy="claude">Claude 설정 복사</button>
+        ${window.wincmuxProviders.filter(p => p.hookPath && p.uiEnabled !== false).map(p => `<label>${p.label} · ${p.hookPath}<textarea data-setup="${p.id}" readonly rows="9"></textarea></label><button type="button" data-copy="${p.id}">${p.label} 설정 복사</button>`).join("")}
         <p>설정 후 새 터미널에서 에이전트를 실행하세요. 훅 수신 횟수가 표시되면 연결된 것입니다.</p>
       </details>`;
     card.append(panel);

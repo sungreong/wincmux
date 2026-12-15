@@ -5,16 +5,27 @@
   const previewLimit = $v("viewerPreviewLimit");
   previewLimit.value = ["8", "16", "32", "64"].includes(localStorage.getItem(previewLimitKey)) ? localStorage.getItem(previewLimitKey) : "8";
   const maxPreviewBytes = () => Number(previewLimit.value) * 1024 * 1024;
-  let pathRevealRequest = 0;
-  const viewer = { open: false, tab: "files", workspaceId: null, selected: null, copied: null, previewText: null, markdownText: null, markdownSource: false, generation: 0, listGeneration: 0, highlightGeneration: 0, gitPage: 0, codeLines: [], findMatches: [], findIndex: -1, expandedByWorkspace: new Map(), agentCollapsedByWorkspace: new Map(), searchFolder: null, focusFolder: "" };
+  const beginReveal = window.wincmuxViewerPanel.revealGate();
+  const viewer = { open: false, tab: "files", workspaceId: null, selected: null, copied: null, previewText: null, markdownText: null, markdownSource: false, generation: 0, listGeneration: 0, highlightGeneration: 0, gitPage: 0, codeLines: [], findMatches: [], findIndex: -1, expandedByWorkspace: new Map(), agentCollapsedByWorkspace: new Map(), searchFolder: null, focusFolder: "", listMode: "tree", previewKind: null };
   const extensionFilter = window.wincmuxViewerExtensions($v("viewerSearchExtensions"), () => { updateSearchOptionsLabel(); if (viewer.open && viewer.tab === "files") void loadFiles(); });
   const savedFolderKey = () => `wincmux.viewer.savedFolders.${JSON.stringify(["local", typeof selectedWorkspace === "function" ? selectedWorkspace()?.path || "" : ""])}`;
-  const savedFolders = () => {
-    try {
-      const value = JSON.parse(localStorage.getItem(savedFolderKey()) || "[]");
-      return Array.isArray(value) ? value.filter(path => typeof path === "string" && path && !path.startsWith("/") && !path.split("/").some(part => part === "." || part === "..")).slice(0, 20) : [];
-    } catch { return []; }
+  // Parsed once per stored value: tree rows ask for this on every folder, so avoid repeated JSON.parse.
+  let savedCache = { key: null, raw: null, list: [], set: new Set() };
+  const readSavedFolders = () => {
+    const key = savedFolderKey();
+    const raw = localStorage.getItem(key);
+    if (savedCache.key !== key || savedCache.raw !== raw) {
+      let list = [];
+      try {
+        const value = JSON.parse(raw || "[]");
+        if (Array.isArray(value)) list = value.filter(path => typeof path === "string" && path && !path.startsWith("/") && !path.split("/").some(part => part === "." || part === "..")).slice(0, 20);
+      } catch { list = []; }
+      savedCache = { key, raw, list, set: new Set(list) };
+    }
+    return savedCache;
   };
+  const savedFolders = () => readSavedFolders().list.slice();
+  const savedFolderSet = () => readSavedFolders().set;
   const hiddenFolders = window.wincmuxHiddenFolders({
     trigger: $v("manageHiddenFolders"), getKey: () => JSON.stringify(["local", viewer.workspaceId]),
     absolutePath: path => fullPath(path), writeText: text => window.wincmux.clipboardWrite(text),
@@ -63,9 +74,31 @@
     if (!viewer.agentCollapsedByWorkspace.has(viewer.workspaceId)) viewer.agentCollapsedByWorkspace.set(viewer.workspaceId, new Set());
     return viewer.agentCollapsedByWorkspace.get(viewer.workspaceId);
   };
-  const agentTab = () => ["agents", "codex", "claude"].includes(viewer.tab);
-  const hookProvider = () => ["codex", "claude"].includes(viewer.tab) ? viewer.tab : null;
+  // Agent Assets filter tabs, normalized once. `tab` is the provider catalog id; `asset` is the
+  // provider tag the workspace asset scanner puts on files (.cursor/* is tagged "cursor").
+  // Only entries with `hooks` have the hook setup bar, so other providers keep their own controls.
+  const agentProviders = [
+    { tab: "codex", asset: "codex", label: "Codex", hooks: true },
+    { tab: "claude", asset: "claude", label: "Claude", hooks: true },
+    { tab: "cursor-agent", asset: "cursor", label: "Cursor" }
+  ];
+  const agentProvider = () => agentProviders.find((entry) => entry.tab === viewer.tab) ?? null;
+  const agentTab = () => viewer.tab === "agents" || Boolean(agentProvider());
+  const hookProvider = () => agentProvider()?.hooks ? viewer.tab : null;
   const activeList = () => $v(viewer.tab === "git" ? "viewerGitList" : agentTab() ? "viewerAgentList" : "viewerTree");
+  // Visible navigable rows are cached until the lists change, so selection and arrow keys do not rescan the tree.
+  const navSelector = ".workspace-viewer-row, .viewer-saved-toggle, .workspace-viewer-agent-group-toggle";
+  let rowsCache = null;
+  const rowsObserver = new MutationObserver(() => { rowsCache = null; });
+  const navRows = () => {
+    if (rowsObserver.takeRecords().length) rowsCache = null;
+    const list = activeList();
+    if (rowsCache?.list !== list) {
+      const rows = [...list.querySelectorAll(navSelector)].filter((row) => (row.viewerItem || row.viewerToggle) && !row.parentElement.closest("[hidden]") && !row.hidden);
+      rowsCache = { list, rows, items: rows.filter((row) => row.viewerItem) };
+    }
+    return rowsCache;
+  };
   const identity = (item) => `${item?.section || viewer.tab}:${item?.relativePath ?? ""}`;
   const restoreSelection = (previous, list) => {
     if (!previous) return;
@@ -228,13 +261,26 @@
     if (!result.cancelled) message(`다운로드 완료: ${result.path}`);
   }
 
+  const previewLineLimit = 5000;
+  // Splits only the displayed head of a large file instead of the whole (up to 64MB) text.
+  function firstLines(value, limit = previewLineLimit) {
+    let cut = -1;
+    for (let count = 0; count < limit; count++) {
+      cut = value.indexOf("\n", cut + 1);
+      if (cut < 0) break;
+    }
+    const head = cut < 0 ? value : value.slice(0, value[cut - 1] === "\r" ? cut - 1 : cut);
+    const lines = head.replace(/\r\n?/g, "\n").split("\n");
+    return { lines: lines.length > limit ? lines.slice(0, limit) : lines, more: cut >= 0 || lines.length > limit };
+  }
+
   function renderDiff(body, value) {
     if (!value) { body.textContent = "표시할 diff가 없습니다."; return; }
-    const lines = value.split("\n");
+    const { lines, more } = firstLines(value);
     const fragment = document.createDocumentFragment();
     const diff = document.createElement("div");
     diff.className = "workspace-viewer-diff";
-    for (const line of lines.slice(0, 5000)) {
+    for (const line of lines) {
       const row = document.createElement("div");
       row.className = "workspace-viewer-diff-line";
       if (line.startsWith("+") && !line.startsWith("+++")) row.classList.add("added");
@@ -248,7 +294,7 @@
     }
     diff.append(fragment);
     body.append(diff);
-    if (lines.length > 5000) {
+    if (more) {
       const note = document.createElement("div");
       note.className = "workspace-viewer-note";
       note.textContent = "처음 5,000줄만 표시합니다.";
@@ -258,64 +304,86 @@
 
   const paintCode = (code, text, tokens, active) => window.wincmuxViewerHighlighter.paint(code, text, tokens, active);
 
-  function showFindMatch() {
+  // A match keeps its line entry, so tokens that arrive later are used without remapping every match.
+  const clearFindMark = (match) => { if (match) paintCode(match.entry.code, match.entry.text, match.entry.tokens); };
+
+  function showFindMatch(scroll = true) {
     const { findMatches, findIndex } = viewer;
     $v("viewerFindCount").textContent = findMatches.length ? `${findIndex + 1}/${findMatches.length}` : "0/0";
     const match = findMatches[findIndex];
     if (!match) return;
-    const { code, text, tokens, start, length, row } = match;
-    paintCode(code, text, tokens, { start, length });
-    row.scrollIntoView({ block: "center", inline: "nearest" });
+    const { entry, start, length } = match;
+    paintCode(entry.code, entry.text, entry.tokens, { start, length });
+    if (scroll) entry.row.scrollIntoView({ block: "center", inline: "nearest" });
   }
 
-  function findInPreview(preferredLine) {
-    const previous = viewer.findMatches[viewer.findIndex];
-    if (previous) paintCode(previous.code, previous.text, previous.tokens);
+  // options.start keeps the same match on a live refresh; options.scroll=false leaves the view where it is.
+  function findInPreview(preferredLine, options = {}) {
+    clearFindMark(viewer.findMatches[viewer.findIndex]);
     viewer.findMatches = [];
     viewer.findIndex = -1;
     const needle = $v("viewerFindInput").value.toLocaleLowerCase();
     if (!needle) { $v("viewerFindCount").textContent = "0/0"; return; }
-    for (const { row, code, text, line, tokens } of viewer.codeLines) {
-      const lower = text.toLocaleLowerCase();
+    const matches = viewer.findMatches;
+    for (const entry of viewer.codeLines) {
+      const lower = entry.lower ??= entry.text.toLocaleLowerCase();
       let from = 0;
       while (from < lower.length) {
         const start = lower.indexOf(needle, from);
         if (start < 0) break;
-        viewer.findMatches.push({ row, code, text, line, tokens, start, length: needle.length });
+        matches.push({ entry, line: entry.line, start, length: needle.length });
         from = start + Math.max(needle.length, 1);
-        if (viewer.findMatches.length >= 10000) break;
+        if (matches.length >= 10000) break;
       }
-      if (viewer.findMatches.length >= 10000) break;
+      if (matches.length >= 10000) break;
     }
-    if (viewer.findMatches.length) {
-      viewer.findIndex = Math.max(0, viewer.findMatches.findIndex((match) => match.line >= (preferredLine || 1)));
+    if (matches.length) {
+      const same = options.start == null ? -1 : matches.findIndex((match) => match.line === preferredLine && match.start === options.start);
+      viewer.findIndex = same >= 0 ? same : Math.max(0, matches.findIndex((match) => match.line >= (preferredLine || 1)));
     }
-    showFindMatch();
+    showFindMatch(options.scroll !== false);
   }
 
   function moveFind(delta) {
-    const previous = viewer.findMatches[viewer.findIndex];
-    if (previous) paintCode(previous.code, previous.text, previous.tokens);
+    clearFindMark(viewer.findMatches[viewer.findIndex]);
     if (!viewer.findMatches.length) return;
     viewer.findIndex = (viewer.findIndex + delta + viewer.findMatches.length) % viewer.findMatches.length;
     showFindMatch();
   }
 
-  function highlightCode(value, path, entries) {
+  // Lines whose tokens did not change are not repainted (a live refresh repaints only edited lines).
+  const sameTokens = (a, b) => a === b || Boolean(a && b && a.length === b.length && a.every((token, index) =>
+    token.text === b[index].text && String(token.classes) === String(b[index].classes)));
+
+  function highlightCode(path, entries) {
     const request = ++viewer.highlightGeneration;
-    const source = value.replace(/\r\n?/g, "\n").split("\n").slice(0, entries.length).join("\n");
+    const source = entries.map((entry) => entry.text).join("\n");
     window.wincmuxViewerHighlighter.highlight(source, path, $v("viewerLanguageSelect").value || null).then(({ language, lines }) => {
       if (request !== viewer.highlightGeneration || viewer.codeLines !== entries) return;
       $v("viewerLanguageSelect").options[0].textContent = `언어 자동 · ${language || "일반 텍스트"}`;
       $v("viewerLanguageSelect").title = language ? `자동 감지: ${language} · 내장 강조` : "자동 감지: 일반 텍스트";
+      const repaint = [];
       for (const [index, entry] of entries.entries()) {
+        const before = entry.tokens;
         entry.tokens = lines?.[index] || null;
-        const current = viewer.findMatches[viewer.findIndex];
-        const active = current?.code === entry.code ? { start: current.start, length: current.length } : undefined;
-        paintCode(entry.code, entry.text, entry.tokens, active);
+        if (!sameTokens(before, entry.tokens)) repaint.push(entry);
       }
-      const tokensByCode = new Map(entries.map((entry) => [entry.code, entry.tokens]));
-      viewer.findMatches.forEach((match) => { match.tokens = tokensByCode.get(match.code); });
+      // Paint visible lines first, then the rest in frame-sized chunks so a 5,000-line file stays responsive.
+      const view = entries[0]?.row.parentElement?.parentElement;
+      const first = view ? Math.max(0, Math.floor(view.scrollTop / Math.max(1, entries[0].row.offsetHeight || 18)) - 20) : 0;
+      const ordered = first ? [...repaint.filter((entry) => entry.line > first), ...repaint.filter((entry) => entry.line <= first)] : repaint;
+      const paintChunk = (start) => {
+        if (request !== viewer.highlightGeneration || viewer.codeLines !== entries) return;
+        const current = viewer.findMatches[viewer.findIndex];
+        const end = Math.min(ordered.length, start + 300);
+        for (let index = start; index < end; index++) {
+          const entry = ordered[index];
+          const active = current?.entry === entry ? { start: current.start, length: current.length } : undefined;
+          paintCode(entry.code, entry.text, entry.tokens, active);
+        }
+        if (end < ordered.length) requestAnimationFrame(() => paintChunk(end));
+      };
+      paintChunk(0);
     }).catch((error) => {
       if (request !== viewer.highlightGeneration) return;
       $v("viewerLanguageSelect").options[0].textContent = "언어 자동 · 강조 불가";
@@ -324,43 +392,77 @@
     });
   }
 
+  // Clone one prepared row: cheaper than building three elements per line. Tokens are painted later.
+  const codeRowTemplate = document.createElement("div");
+  codeRowTemplate.className = "workspace-viewer-code-line";
+  codeRowTemplate.append(Object.assign(document.createElement("span"), { className: "workspace-viewer-line-number" }), Object.assign(document.createElement("span"), { className: "workspace-viewer-code-text" }));
+  function appendCodeRows(parent, entries, lines, from, line) {
+    for (let index = from; index < lines.length; index++) {
+      const text = lines[index];
+      const row = codeRowTemplate.cloneNode(true);
+      if (line === index + 1) row.classList.add("target");
+      row.firstChild.textContent = String(index + 1);
+      const code = row.lastChild;
+      code.textContent = text || " ";
+      parent.append(row);
+      entries.push({ row, code, text, line: index + 1, tokens: null, lower: null });
+    }
+  }
+  const codeLimitNote = () => Object.assign(document.createElement("div"), { className: "workspace-viewer-note", textContent: "처음 5,000줄만 표시합니다." });
+
+  // Live refresh of the shown code: only edited, added or removed lines change, so scroll position,
+  // focus and unchanged rows stay as they are; the current find match is kept and not scrolled to.
+  function updateCodeInPlace(value) {
+    const entries = viewer.codeLines;
+    const codeView = entries[0]?.row.parentElement;
+    if (!codeView?.isConnected) return false;
+    const { lines, more } = firstLines(value);
+    const active = viewer.findMatches[viewer.findIndex];
+    const keep = active ? { line: active.line, start: active.start } : null;
+    const shared = Math.min(lines.length, entries.length);
+    for (let index = 0; index < shared; index++) {
+      const entry = entries[index];
+      if (entry.text === lines[index]) continue;
+      entry.text = lines[index];
+      entry.lower = null;
+      entry.tokens = null;
+      entry.code.textContent = lines[index] || " ";
+    }
+    if (lines.length < entries.length) {
+      if (keep?.line > lines.length) viewer.findIndex = -1;
+      for (const entry of entries.splice(lines.length)) entry.row.remove();
+    } else if (lines.length > entries.length) {
+      const fragment = document.createDocumentFragment();
+      appendCodeRows(fragment, entries, lines, entries.length, viewer.selected?.line);
+      codeView.append(fragment);
+    }
+    const note = codeView.nextElementSibling?.classList.contains("workspace-viewer-note") ? codeView.nextElementSibling : null;
+    if (more && !note) codeView.after(codeLimitNote());
+    else if (!more && note) note.remove();
+    if ($v("viewerFindInput").value || viewer.findMatches.length) findInPreview(keep?.line, { scroll: false, start: keep?.start });
+    highlightCode(viewer.selected?.relativePath, entries);
+    return true;
+  }
+
   function renderCode(body, value, line, preserveFind = false) {
     const codeView = document.createElement("div");
     codeView.className = "workspace-viewer-code";
     viewer.codeLines = [];
     const fragment = document.createDocumentFragment();
-    const lines = value.replace(/\r\n?/g, "\n").split("\n");
+    const { lines, more } = firstLines(value);
     const entries = viewer.codeLines;
     const path = viewer.selected?.relativePath;
-    for (const [index, text] of lines.slice(0, 5000).entries()) {
-      const row = document.createElement("div");
-      row.className = "workspace-viewer-code-line";
-      if (line === index + 1) row.classList.add("target");
-      const number = document.createElement("span");
-      number.className = "workspace-viewer-line-number";
-      number.textContent = String(index + 1);
-      const code = document.createElement("span");
-      code.className = "workspace-viewer-code-text";
-      paintCode(code, text);
-      row.append(number, code);
-      fragment.append(row);
-      entries.push({ row, code, text, line: index + 1, tokens: null });
-    }
+    appendCodeRows(fragment, entries, lines, 0, line);
     codeView.append(fragment);
     body.append(codeView);
-    if (lines.length > 5000) {
-      const note = document.createElement("div");
-      note.className = "workspace-viewer-note";
-      note.textContent = "처음 5,000줄만 표시합니다.";
-      body.append(note);
-    }
+    if (more) body.append(codeLimitNote());
     $v("viewerFindBar").hidden = false;
     $v("viewerLanguageSelect").hidden = false;
     $v("viewerLanguageSearchBtn").hidden = false;
     if (!preserveFind) $v("viewerFindInput").value = viewer.tab === "files" && line ? $v("viewerContentInput").value.trim() : "";
     findInPreview(line);
     if (line && !viewer.findMatches.length) viewer.codeLines[line - 1]?.row.scrollIntoView({ block: "center" });
-    highlightCode(value, path, entries);
+    highlightCode(path, entries);
   }
 
   function addAgentEditor(body, item, content) {
@@ -413,29 +515,85 @@
   function updateActions() {
     const selected = viewer.selected;
     updateFolderBar();
+    const path = selected ? fullPath(selected.relativePath) : "";
+    $v("viewerPreviewTitle").title = path;
+    $v("viewerCopyPathText").textContent = path;
+    $v("viewerCopyOptions").disabled = !selected;
+    if (!selected) $v("viewerCopyMenu").hidePopover();
     $v("viewerCopyPath").disabled = !selected;
     $v("viewerDownload").disabled = !selected || selected.directory;
     $v("viewerCopyContent").disabled = viewer.previewText == null;
-    $v("viewerCopyContent").hidden = viewer.previewText == null;
     $v("viewerCopyFile").disabled = !selected || selected.directory;
     $v("viewerPasteFile").disabled = !viewer.copied || !selected?.directory;
-    const rows = [...activeList().querySelectorAll(".workspace-viewer-row")].filter((row) => row.viewerItem && row.getClientRects().length);
+    const rows = navRows().items;
     const index = rows.findIndex((row) => row.viewerItem === selected);
     $v("viewerPrevious").disabled = index <= 0;
     $v("viewerNext").disabled = index < 0 || index >= rows.length - 1;
   }
 
   function navigate(delta) {
-    const rows = [...activeList().querySelectorAll(".workspace-viewer-row")].filter((row) => row.viewerItem && row.getClientRects().length);
+    const rows = navRows().items;
     const index = rows.findIndex((row) => row.viewerItem === viewer.selected);
     const next = rows[index + delta];
     if (next) { select(next.viewerItem); next.focus(); next.scrollIntoView({ block: "nearest" }); }
   }
 
-  function select(item) {
+  // VS Code-style list keys: arrows move and preview (deferred), Right/Left expand, enter or leave folders,
+  // Home/End jump, and typed letters find a row by name. Enter/Space keep the native button click.
+  let typeahead = { text: "", at: 0 };
+  const parentRow = (row) => {
+    const owner = row.parentElement?.closest("[data-viewer-children]")?.viewerOwner;
+    if (owner) return owner;
+    const root = activeList().querySelector(":scope > .workspace-viewer-root");
+    return root && root !== row ? root : null;
+  };
+  function focusRow(row) {
+    if (!row) return;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (row.viewerItem && row.viewerItem !== viewer.selected) select(row.viewerItem, { defer: true });
+  }
+  function onListKey(event) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const { rows } = navRows();
+    if (!rows.length) return;
+    const current = event.target.closest?.(navSelector);
+    const from = current && rows.includes(current) ? current : viewer.selected?.element;
+    const index = rows.indexOf(from);
+    const expandedState = from?.getAttribute("aria-expanded");
+    let target = null;
+    if (event.key === "ArrowDown") target = rows[index < 0 ? 0 : Math.min(rows.length - 1, index + 1)];
+    else if (event.key === "ArrowUp") target = rows[index < 0 ? 0 : Math.max(0, index - 1)];
+    else if (event.key === "Home") target = rows[0];
+    else if (event.key === "End") target = rows[rows.length - 1];
+    else if (event.key === "ArrowRight") {
+      if (!from?.viewerToggle) return;
+      if (expandedState === "false") from.viewerToggle(true);
+      else if (rows[index + 1] && parentRow(rows[index + 1]) === from) target = rows[index + 1];
+      else { event.preventDefault(); return; }
+    } else if (event.key === "ArrowLeft") {
+      if (!from) return;
+      if (from.viewerToggle && expandedState === "true") from.viewerToggle(false);
+      else target = parentRow(from);
+    } else if (event.key.length === 1 && event.key !== " ") {
+      const now = Date.now();
+      typeahead = { text: (now - typeahead.at < 700 ? typeahead.text : "") + event.key.toLocaleLowerCase(), at: now };
+      const label = (row) => (row.viewerItem?.name || row.textContent || "").trim().toLocaleLowerCase();
+      const start = typeahead.text.length > 1 ? Math.max(index, 0) : index + 1;
+      target = [...rows.slice(start), ...rows.slice(0, start)].find((row) => label(row).startsWith(typeahead.text));
+      if (!target) return;
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+    focusRow(target);
+  }
+
+  function select(item, options = {}) {
     ++viewer.generation;
+    $v("viewerCopyMenu").hidePopover();
     viewer.selected = item;
     viewer.previewText = null;
+    viewer.previewKind = null;
     viewer.markdownText = null;
     $v("viewerLanguageSelect").value = "";
     $v("viewerLanguageSelect").options[0].textContent = "언어 자동 · 확인 중";
@@ -450,8 +608,13 @@
     $v("viewerPreviewTitle").textContent = [item.relativePath || workspace()?.path, ({staged:"스테이징됨",unstaged:"작업 트리",untracked:"추적되지 않음"})[item.section]].filter(Boolean).join(" · ");
     $v("viewerPreview").replaceChildren();
     $v("viewerPreview").removeAttribute("aria-busy");
-    document.querySelectorAll(".workspace-viewer-row.selected").forEach((el) => el.classList.remove("selected"));
+    if (viewer.selectedElement !== item.element) {
+      viewer.selectedElement?.classList.remove("selected");
+      viewer.selectedElement?.removeAttribute("aria-selected");
+    }
+    viewer.selectedElement = item.element || null;
     item.element?.classList.add("selected");
+    item.element?.setAttribute("aria-selected", "true");
     if (viewer.tab === "files" && item.directory) { viewer.searchFolder = item.relativePath || null; updateScope(); }
     updateActions();
     if (item.directory) {
@@ -465,11 +628,21 @@
     loading.textContent = "미리보기 불러오는 중…";
     $v("viewerPreview").append(loading);
     $v("viewerPreview").setAttribute("aria-busy", "true");
-    const task = viewer.tab === "git"
-      ? (item.section === "untracked" ? call("viewer-preview", { relativePath: item.relativePath, maxPreviewBytes: maxPreviewBytes() }) : call("viewer-git-diff", { relativePath: item.relativePath, section: item.section }))
-      : agentTab() ? window.wincmux.agentAssetRead(workspace().path, item.relativePath).then((result) => ({ kind: "text", text: result.content ?? "" }))
-      : call("viewer-preview", { relativePath: item.relativePath, maxPreviewBytes: maxPreviewBytes() });
-    task.then((result) => {
+    // Arrow-key browsing shows the selection and loading state now but waits briefly before reading,
+    // so passing over files does not queue one read per row. Older replies are dropped by generation.
+    const start = () => {
+      if (generation !== viewer.generation || !viewer.open) return;
+      try { return viewer.tab === "git"
+        ? (item.section === "untracked" ? call("viewer-preview", { relativePath: item.relativePath, maxPreviewBytes: maxPreviewBytes() }) : call("viewer-git-diff", { relativePath: item.relativePath, section: item.section }))
+        : agentTab() ? window.wincmux.agentAssetRead(workspace().path, item.relativePath).then((result) => ({ kind: "text", text: result.content ?? "" }))
+        : call("viewer-preview", { relativePath: item.relativePath, maxPreviewBytes: maxPreviewBytes() });
+      } catch (error) { return Promise.reject(error); }
+    };
+    const task = options.defer
+      ? new Promise((resolve) => setTimeout(resolve, 120)).then(start)
+      : start();
+    Promise.resolve(task).then((result) => {
+      if (!result) return;
       if (generation !== viewer.generation || !viewer.open) return;
       const body = $v("viewerPreview");
       body.removeAttribute("aria-busy");
@@ -501,6 +674,7 @@
         body.textContent = result.kind === "large" ? `미리보기 크기 제한(${previewLimit.value}MB)을 넘었습니다. 위에서 한도를 높이거나 다운로드하세요.` : "이 파일은 미리보기를 지원하지 않습니다.";
       }
       if (result.kind === "large") previewLimit.closest("details").open = true;
+      viewer.previewKind = result.kind;
       updateActions();
     }).catch((error) => {
       if (generation !== viewer.generation) return;
@@ -518,12 +692,28 @@
     return loading;
   }
 
-  function makeRow(item, depth, reveal) {
+  // Builds a level in one fragment, then opens remembered subfolders in parallel instead of one by one.
+  async function appendItems(container, items, depth, reveal) {
+    const visible = hiddenFolders.visible();
+    const saved = savedFolderSet();
+    const fragment = document.createDocumentFragment();
+    const pending = [];
+    for (const child of items) {
+      if (!visible(child.relativePath, child.directory)) continue;
+      fragment.append(makeRow(child, depth, reveal, saved));
+      if (child.directory && expanded().has(child.relativePath)) pending.push(child);
+    }
+    container.append(fragment);
+    await Promise.all(pending.map((child) => child.expand()));
+  }
+
+  function makeRow(item, depth, reveal, saved = savedFolderSet()) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "workspace-viewer-row";
-    if (item.directory) button.classList.toggle("is-saved", savedFolders().includes(item.relativePath));
+    if (item.directory) button.classList.toggle("is-saved", saved.has(item.relativePath));
     button.style.paddingLeft = `${8 + depth * 15}px`;
+    button.style.setProperty("--tree-depth", String(depth));
     button.classList.add("file-tree-entry");
     button.dataset.kind = item.directory ? "folder" : item.symlink ? "link" : "file";
     button.textContent = item.name;
@@ -540,55 +730,66 @@
     }
     const wrap = document.createElement("div");
     const children = document.createElement("div");
+    children.setAttribute("role", "group");
+    children.dataset.viewerChildren = "";
+    children.viewerOwner = button;
+    children.hidden = true;
     wrap.append(button, children);
     let isExpanded = false;
+    let loading = null;
     let loaded = false;
-    const toggle = async (force = false) => {
-      if (!force) select(item);
-      isExpanded = force ? true : !isExpanded;
-      if (isExpanded) expanded().add(item.relativePath); else expanded().delete(item.relativePath);
-      button.setAttribute("aria-expanded",String(isExpanded));
-      children.hidden = !isExpanded;
-      if (!isExpanded || loaded) return;
-      const wsId = viewer.workspaceId;
-      button.disabled = true;
-      button.setAttribute("aria-busy","true");
-      children.replaceChildren(treeLoading(`${item.name} 폴더 읽는 중…`));
-      children.setAttribute("aria-busy", "true");
-      try {
-        const result = await listFolder(item.relativePath, reveal);
-        if (viewer.workspaceId !== wsId) return;
-        children.replaceChildren();
-        const visible = hiddenFolders.visible();
-        for (const child of result.items) {
-          if (!visible(child.relativePath, child.directory)) continue;
-          children.append(makeRow(child, depth + 1, reveal));
-          if (child.directory && expanded().has(child.relativePath)) await child.expand();
+    // The row stays enabled while reading so keyboard focus is never lost; one read is shared by repeated toggles.
+    const setExpanded = (open) => {
+      isExpanded = open;
+      if (open) expanded().add(item.relativePath); else expanded().delete(item.relativePath);
+      button.setAttribute("aria-expanded", String(open));
+      children.hidden = !open;
+      if (!open || loaded) return Promise.resolve();
+      return loading ??= (async () => {
+        const wsId = viewer.workspaceId;
+        const listGeneration = viewer.listGeneration;
+        button.setAttribute("aria-busy", "true");
+        children.replaceChildren(treeLoading(`${item.name} 폴더 읽는 중…`));
+        children.setAttribute("aria-busy", "true");
+        try {
+          const result = await listFolder(item.relativePath, reveal);
+          if (viewer.workspaceId !== wsId) return;
+          children.replaceChildren();
+          registerFolder(item.relativePath, children, depth + 1, reveal, listGeneration);
+          await appendItems(children, result.items, depth + 1, reveal);
+          if (result.truncated) {
+            const note = document.createElement("div");
+            note.className = "workspace-viewer-note";
+            note.textContent = "처음 500개 항목만 표시합니다.";
+            children.append(note);
+          }
+          loaded = true;
+        } catch (error) {
+          showError(error);
+          children.replaceChildren();
+          isExpanded = false;
+          expanded().delete(item.relativePath);
+          children.hidden = true;
+        } finally {
+          loading = null;
+          children.removeAttribute("aria-busy");
+          button.removeAttribute("aria-busy");
+          button.setAttribute("aria-expanded", String(isExpanded));
         }
-        if (result.truncated) {
-          const note = document.createElement("div");
-          note.className = "workspace-viewer-note";
-          note.textContent = "처음 500개 항목만 표시합니다.";
-          children.append(note);
-        }
-        loaded = true;
-      } catch (error) {
-        showError(error);
-        isExpanded = false;
-        children.hidden = true;
-      } finally {
-        children.removeAttribute("aria-busy");
-        button.disabled = false;
-        button.removeAttribute("aria-busy");
-        button.setAttribute("aria-expanded",String(isExpanded));
-      }
+      })();
     };
+    const toggle = (force = false) => {
+      if (!force) select(item);
+      return setExpanded(force ? true : !isExpanded);
+    };
+    button.viewerToggle = (open) => { if (open !== isExpanded) void setExpanded(open); };
     item.expand = () => toggle(true);
     button.addEventListener("click", () => void toggle());
     return wrap;
   }
 
   async function searchFiles(pattern) {
+    viewer.listMode = "search";
     const tree = $v("viewerTree");
     const previous = viewer.selected && identity(viewer.selected);
     const scroll = tree.scrollTop;
@@ -667,12 +868,165 @@
     });
   }
 
+  // ---- Live refresh (files tab only). viewer-live.js probes the shown folders and the selected file and
+  // calls back only for those whose stamp changed. Folders are patched by diff; nothing is rebuilt. ----
+  // The first update for a newly shown path re-reads it once and diffs: anything created or saved since
+  // it was shown appears, and an unchanged folder/file causes no DOM change.
+  const liveFolders = new Set();
+  // listGeneration is the list render the read started in. A reply from an older render (closed viewer,
+  // other tab, re-render) is dropped here, so detached containers are never re-registered. isConnected
+  // cannot be used: the root and saved containers register before they are attached.
+  function registerFolder(path, container, depth, reveal, listGeneration) {
+    if (listGeneration !== viewer.listGeneration) return;
+    for (const record of liveFolders) if (record.container === container) liveFolders.delete(record);
+    liveFolders.add({ path, container, depth, includeName: reveal?.next.get(path), listGeneration });
+  }
+  const liveRecordShown = (record) => record.listGeneration === viewer.listGeneration && record.container.isConnected && !record.container.closest("[hidden]");
+  function liveSnapshot() {
+    const ws = workspace();
+    if (!viewer.open || viewer.tab !== "files" || !ws || viewer.workspaceId !== ws.id) return null;
+    const key = JSON.stringify([ws.id, viewer.listMode, viewer.focusFolder, savedMode(), savedMode() ? folderPicker.activePaths() : [], extensionFilter.values(), hiddenFolders.searchRules()]);
+    const dirs = [];
+    if (viewer.listMode === "tree") {
+      for (const record of liveFolders) {
+        if (!record.container.isConnected || record.listGeneration !== viewer.listGeneration) liveFolders.delete(record);
+        else if (!record.container.closest("[hidden]")) dirs.push(record.path);
+      }
+    }
+    const item = viewer.selected;
+    // Rust preview kinds: text, html, binary, large, image, pdf. Only plain text is refreshed in place.
+    const file = item && !item.directory && viewer.previewKind === "text" ? item.relativePath : null;
+    return { key, dirs, file };
+  }
+
+  const rowOfNode = (node) => {
+    const row = node.classList?.contains("workspace-viewer-row") ? node : node.firstElementChild?.classList?.contains("workspace-viewer-row") ? node.firstElementChild : null;
+    return row?.viewerItem && !row.classList.contains("workspace-viewer-root") ? row : null;
+  };
+  // Reuses existing row nodes by path and kind, inserts new ones and removes missing ones. With no
+  // difference it touches nothing; selection, focus, scroll and expanded subfolders are kept.
+  function patchFolder(record, result) {
+    const { container } = record;
+    const existing = new Map();
+    const current = [];
+    for (const node of container.children) {
+      const row = rowOfNode(node);
+      if (!row) continue;
+      existing.set(`${row.viewerItem.directory ? "d" : "f"}:${row.viewerItem.relativePath}`, node);
+      current.push(node);
+    }
+    const visible = hiddenFolders.visible();
+    const saved = savedFolderSet();
+    const desired = [];
+    const created = [];
+    for (const item of result.items) {
+      if (!visible(item.relativePath, item.directory)) continue;
+      const id = `${item.directory ? "d" : "f"}:${item.relativePath}`;
+      let node = existing.get(id);
+      if (node) existing.delete(id);
+      else { node = makeRow(item, record.depth, undefined, saved); created.push(item); }
+      desired.push(node);
+    }
+    // A truncated listing may omit the selected row (it was included by name); keep it rather than drop it.
+    if (result.truncated) {
+      for (const [id, node] of existing) if (viewer.selected?.element && node.contains(viewer.selected.element)) { desired.push(node); existing.delete(id); }
+    }
+    if (!created.length && !existing.size && desired.every((node, index) => node === current[index])) return false;
+    const active = document.activeElement;
+    let focusIndex = -1;
+    for (const node of existing.values()) {
+      if (node.contains(active)) focusIndex = current.indexOf(node);
+      node.remove();
+    }
+    const remaining = current.filter((node) => node.parentNode === container);
+    const tail = remaining.length ? remaining[remaining.length - 1].nextSibling : container.querySelector(":scope > .workspace-viewer-note");
+    let cursor = 0;
+    for (const node of desired) {
+      if (remaining[cursor] === node) { cursor++; continue; }
+      container.insertBefore(node, remaining[cursor] || tail);
+      const at = remaining.indexOf(node, cursor);
+      if (at >= 0) remaining.splice(at, 1);
+    }
+    if (focusIndex >= 0) {
+      const next = desired[Math.min(focusIndex, desired.length - 1)];
+      (next && (rowOfNode(next) || next) || container.closest("[data-viewer-children]")?.viewerOwner)?.focus({ preventScroll: true });
+    }
+    for (const item of created) if (item.directory && expanded().has(item.relativePath)) void item.expand();
+    return true;
+  }
+
+  async function liveRefreshFolder(record, valid) {
+    const generation = viewer.listGeneration;
+    const result = await call("viewer-list", { relativePath: record.path, extensions: extensionFilter.values(), includeName: record.includeName });
+    if (!valid() || generation !== viewer.listGeneration || !liveFolders.has(record) || !liveRecordShown(record)) return false;
+    return patchFolder(record, result);
+  }
+
+  // The selected file is re-read in the background; only a different text is applied, in place.
+  async function liveRefreshFile(path, valid) {
+    const item = viewer.selected;
+    if (!item || item.directory || item.relativePath !== path || viewer.previewKind !== "text") return;
+    const generation = viewer.generation;
+    const result = await call("viewer-preview", { relativePath: path, maxPreviewBytes: maxPreviewBytes() });
+    if (!valid() || generation !== viewer.generation || viewer.selected !== item || viewer.previewKind !== "text") return;
+    if (result.kind !== "text" || result.text === viewer.previewText) return;
+    const body = $v("viewerPreview");
+    if (body.querySelector("textarea")) return;
+    viewer.previewText = result.text;
+    if (viewer.markdownText !== null) viewer.markdownText = result.text;
+    if (viewer.codeLines.length && updateCodeInPlace(result.text)) return;
+    if (viewer.markdownText !== null && !viewer.markdownSource) {
+      const { scrollTop, scrollLeft } = body;
+      showMarkdownPreview(false);
+      body.scrollTop = scrollTop;
+      body.scrollLeft = scrollLeft;
+    }
+  }
+
+  // missing: paths the probe reported as gone (null stamp). Their rows/preview stay as shown and are not
+  // re-read; the scheduler records the null stamp, so nothing retries until the path reappears.
+  // Other read failures are thrown so the scheduler retries; a path deleted between probe and read is
+  // reported as missing on that retry.
+  async function liveUpdate({ dirs, file, valid, missing = new Set() }) {
+    const failures = [];
+    const records = [];
+    for (const dir of dirs) {
+      if (missing.has(dir)) continue;
+      for (const record of liveFolders) {
+        if (record.path === dir && liveRecordShown(record)) records.push(record);
+      }
+    }
+    let changed = false;
+    // A few folders at a time: bounded by the folders the user has open, never the whole tree.
+    for (let index = 0; index < records.length; index += 4) {
+      const results = await Promise.allSettled(records.slice(index, index + 4).map((record) => liveRefreshFolder(record, valid)));
+      for (const result of results) {
+        if (result.status === "rejected") failures.push(result.reason);
+        else if (result.value) changed = true;
+      }
+      if (!valid()) return;
+    }
+    if (changed) updateActions();
+    if (file !== null && !missing.has(file)) await liveRefreshFile(file, valid).catch((error) => failures.push(error));
+    // Deleted or unreadable paths keep what is shown; throwing makes the scheduler retry later.
+    if (failures.length) throw failures[0];
+  }
+
+  let live = null;
+  const liveControl = () => live ??= window.wincmuxViewerLive?.({
+    remote: false,
+    snapshot: liveSnapshot,
+    probe: (paths) => call("viewer-probe", { paths }),
+    update: liveUpdate
+  }) ?? null;
+
   async function loadFiles(reveal) {
     const ws = workspace();
     if (!ws) { message("워크스페이스를 선택하세요."); return; }
     const pattern = $v("viewerSearchInput").value.trim();
     if (savedMode() && !folderPicker.activePaths().length) { $v("viewerTree").textContent = "등록한 폴더가 없습니다. 전체 폴더에서 폴더를 선택해 등록하세요."; return; }
     if (pattern || $v("viewerContentInput").value.trim()) { await searchFiles(pattern); return; }
+    viewer.listMode = "tree";
     const tree = $v("viewerTree");
     const previous = viewer.selected && identity(viewer.selected);
     const scroll = tree.scrollTop;
@@ -689,11 +1043,17 @@
       tree.removeAttribute("aria-busy");
       tree.replaceChildren();
       const visible = hiddenFolders.visible();
+      // Rows become clickable before remembered subfolders finish loading. If the user selects
+      // something in that window, keep their choice instead of restoring the pre-refresh selection.
+      const selectionGeneration = viewer.generation;
+      const restoreIfUntouched = () => { if (viewer.generation === selectionGeneration) restoreSelection(previous, tree); };
       if (savedMode()) {
         const paths = folderPicker.activePaths().filter(path => visible(path));
         if (!paths.length) tree.textContent = "선택한 폴더가 모두 숨겨져 있습니다.";
+        // Every heading renders at once; only open groups are read (in parallel), collapsed ones on first open.
+        const fragment = document.createDocumentFragment();
+        const reads = [];
         for (const path of paths) {
-          if (viewer.listGeneration !== listGeneration) return;
           const group = document.createElement("div");
           group.className = "workspace-viewer-saved-group";
           const heading = document.createElement("div");
@@ -713,14 +1073,32 @@
             toggle.viewerItem = { directory: true, relativePath: path, element: toggle };
             groupReveal.row = toggle;
           }
+          children.dataset.viewerChildren = "";
+          children.viewerOwner = toggle;
           const updateToggle = () => { toggle.textContent = `${children.hidden ? "▸" : "▾"} 📁 ${path}`; };
           updateToggle();
-          toggle.addEventListener("click", () => {
-            children.hidden = !children.hidden;
-            if (children.hidden) collapsedSaved().add(path); else collapsedSaved().delete(path);
-            toggle.setAttribute("aria-expanded", String(!children.hidden));
+          let read = null;
+          const readGroup = () => read ??= (async () => {
+            children.replaceChildren(treeLoading(`${path} 폴더 읽는 중…`));
+            children.setAttribute("aria-busy", "true");
+            try {
+              const result = await listFolder(path, groupReveal);
+              if (viewer.listGeneration !== listGeneration) return;
+              children.replaceChildren();
+              registerFolder(path, children, 1, groupReveal, listGeneration);
+              await appendItems(children, result.items, 1, groupReveal);
+            } catch { children.replaceChildren(Object.assign(document.createElement("div"), { className: "workspace-viewer-note", textContent: "폴더를 읽을 수 없습니다." })); }
+            finally { children.removeAttribute("aria-busy"); }
+          })();
+          const setGroupOpen = (open) => {
+            children.hidden = !open;
+            if (open) collapsedSaved().delete(path); else collapsedSaved().add(path);
+            toggle.setAttribute("aria-expanded", String(open));
             updateToggle();
-          });
+            if (open) void readGroup();
+          };
+          toggle.viewerToggle = (open) => { if (open === children.hidden) setGroupOpen(open); };
+          toggle.addEventListener("click", () => setGroupOpen(children.hidden));
           const remove = document.createElement("button");
           remove.type = "button";
           remove.className = "viewer-saved-remove";
@@ -737,21 +1115,13 @@
           });
           heading.append(toggle, remove);
           group.append(heading, children);
-          tree.append(group);
-          children.append(treeLoading(`${path} 폴더 읽는 중…`));
-          children.setAttribute("aria-busy", "true");
-          try {
-            const result = await listFolder(path, groupReveal);
-            if (viewer.listGeneration !== listGeneration) return;
-            children.replaceChildren();
-            for (const item of result.items) {
-              if (!visible(item.relativePath, item.directory)) continue;
-              children.append(makeRow(item, 1, groupReveal));
-              if (item.directory && expanded().has(item.relativePath)) await item.expand();
-            }
-          } catch { children.replaceChildren(Object.assign(document.createElement("div"), { className: "workspace-viewer-note", textContent: "폴더를 읽을 수 없습니다." })); }
-          finally { children.removeAttribute("aria-busy"); }
+          fragment.append(group);
+          if (!children.hidden) reads.push(readGroup());
         }
+        tree.append(fragment);
+        await Promise.all(reads);
+        if (viewer.listGeneration !== listGeneration) return;
+        restoreIfUntouched();
         tree.scrollTop = scroll;
         return;
       }
@@ -765,14 +1135,13 @@
       root.element = rootRow;
       rootRow.viewerItem = root;
       if (root.relativePath === reveal?.relativePath) reveal.row = rootRow;
-      rootRow.addEventListener("click", () => select({ ...root, element: rootRow }));
+      rootRow.type = "button";
+      rootRow.addEventListener("click", () => select(root));
       tree.append(rootRow);
-      for (const item of result.items) {
-        if (!visible(item.relativePath, item.directory)) continue;
-        tree.append(makeRow(item, 1, reveal));
-        if (item.directory && expanded().has(item.relativePath)) await item.expand();
-      }
-      restoreSelection(previous, tree);
+      registerFolder(folder, tree, 1, reveal, listGeneration);
+      await appendItems(tree, result.items, 1, reveal);
+      if (viewer.listGeneration !== listGeneration) return;
+      restoreIfUntouched();
       tree.scrollTop = scroll;
       if (result.truncated) message("루트의 처음 500개 항목만 표시합니다.");
     } catch (error) { tree.removeAttribute("aria-busy"); tree.replaceChildren(); showError(error); }
@@ -859,18 +1228,18 @@
     const list = $v("viewerAgentList");
     const previous = viewer.selected && identity(viewer.selected);
     const scroll = list.scrollTop;
-    list.textContent = `${hookProvider() || "Agent"} 파일을 찾는 중…`;
+    list.textContent = `${agentProvider()?.label || "Agent"} 파일을 찾는 중…`;
     const wsId = viewer.workspaceId;
     const listGeneration = ++viewer.listGeneration;
     try {
       const result = await window.wincmux.agentAssetsScan(workspace().path);
       if (viewer.workspaceId !== wsId || !agentTab() || !viewer.open || viewer.listGeneration !== listGeneration) return;
       list.replaceChildren();
-      const provider = hookProvider();
-      const items = (result.items || []).filter((item) => item.exists && (!provider || item.providers?.includes(provider) || (item.providers?.includes("shared") && item.category === "mcp")));
+      const provider = agentProvider();
+      const items = (result.items || []).filter((item) => item.exists && (!provider || item.providers?.includes(provider.asset) || (item.providers?.includes("shared") && item.category === "mcp")));
       const summary = document.createElement("div");
       summary.className = "workspace-viewer-note";
-      summary.textContent = `${provider ? provider === "codex" ? "Codex" : "Claude" : "에이전트"} 관련 파일 ${items.length}개`;
+      summary.textContent = `${provider?.label ?? "에이전트"} 관련 파일 ${items.length}개`;
       list.append(summary);
       if (!items.length) {
         const empty = document.createElement("div");
@@ -893,22 +1262,35 @@
         const header = document.createElement("button");
         header.type = "button";
         header.className = "workspace-viewer-agent-group-toggle";
+        const glyph = document.createElement("span");
+        glyph.className = "viewer-agent-folder-icon";
+        glyph.innerHTML = paneIcon.folder;
+        glyph.setAttribute("aria-hidden", "true");
+        const groupLabel = document.createElement("span");
+        groupLabel.className = "workspace-viewer-git-name";
+        groupLabel.textContent = group || "워크스페이스 루트";
+        const count = document.createElement("span");
+        count.className = "viewer-agent-file-count";
+        count.textContent = groupItems.length;
+        header.append(glyph, groupLabel, count);
         const children = document.createElement("div");
         children.className = "workspace-viewer-agent-group-items";
         const setOpen = (open) => {
           children.hidden = !open;
           header.setAttribute("aria-expanded", String(open));
-          header.textContent = `${open ? "▾" : "▸"} 📁 ${group || "워크스페이스 루트"} (${groupItems.length})`;
           if (open) collapsedAgentGroups().delete(group); else collapsedAgentGroups().add(group);
           updateActions();
         };
         header.addEventListener("click", () => setOpen(children.hidden));
+        header.viewerToggle = (open) => { if (open === children.hidden) setOpen(open); };
+        children.dataset.viewerChildren = "";
+        children.viewerOwner = header;
         section.append(header, children);
         list.append(section);
         for (const item of groupItems) {
           const button = document.createElement("button");
           button.type = "button";
-          button.className = "workspace-viewer-row workspace-viewer-search-result";
+          button.className = "workspace-viewer-row workspace-viewer-search-result viewer-agent-file";
           button.title = item.relativePath;
           const name = document.createElement("span");
           name.className = "workspace-viewer-git-name";
@@ -958,6 +1340,7 @@
 
   function setTab(tab, reveal) {
     viewer.tab = tab;
+    liveFolders.clear();
     const listTitle = tab === "files" ? "파일 목록" : tab === "git" ? "Git 목록" : "Agent 목록";
     $v("viewerListTitle").textContent = listTitle;
     viewer.selected = null;
@@ -969,8 +1352,7 @@
     $v("viewerAgentsTab").classList.toggle("active", agentTab());
     $v("viewerProviders").hidden = !agentTab();
     $v("viewerAllAgents").classList.toggle("active",tab === "agents");
-    $v("viewerCodexTab").classList.toggle("active", tab === "codex");
-    $v("viewerClaudeTab").classList.toggle("active", tab === "claude");
+    for (const button of $v("viewerProviders").querySelectorAll("[data-agent-tab]")) button.classList.toggle("active", button.dataset.agentTab === tab);
     $v("viewerAgentSetup").hidden = !hookProvider();
     $v("workspaceViewer").classList.toggle("has-agent-setup", Boolean(hookProvider()));
     $v("viewerTree").hidden = tab !== "files";
@@ -1003,7 +1385,10 @@
       viewer.workspaceId = workspace()?.id ?? null;
       $v("viewerRootName").textContent = workspace()?.name ?? "";
       loading = setTab(viewer.tab, reveal);
+      liveControl()?.start();
     } else {
+      live?.stop();
+      liveFolders.clear();
       ++viewer.generation;
       ++viewer.listGeneration;
       $v("viewerTree").replaceChildren();
@@ -1024,7 +1409,7 @@
       $v("viewerLanguageOptions").append(option.cloneNode(true));
     }
     $v("viewerLanguageSelect").addEventListener("change", () => {
-      if (viewer.previewText !== null && viewer.codeLines.length) highlightCode(viewer.previewText, viewer.selected?.relativePath, viewer.codeLines);
+      if (viewer.previewText !== null && viewer.codeLines.length) highlightCode(viewer.selected?.relativePath, viewer.codeLines);
     });
     const languageSearch = $v("viewerLanguageSearch");
     const commitLanguageSearch = () => {
@@ -1062,8 +1447,9 @@
     $v("viewerGitTab").addEventListener("click", () => setTab("git"));
     $v("viewerAgentsTab").addEventListener("click", () => setTab("agents"));
     $v("viewerAllAgents").addEventListener("click", () => setTab("agents"));
-    $v("viewerCodexTab").addEventListener("click", () => setTab("codex"));
-    $v("viewerClaudeTab").addEventListener("click", () => setTab("claude"));
+    for (const button of $v("viewerProviders").querySelectorAll("[data-agent-tab]")) {
+      if (agentProviders.some((entry) => entry.tab === button.dataset.agentTab)) button.addEventListener("click", () => setTab(button.dataset.agentTab));
+    }
     $v("viewerAgentHookRegister").addEventListener("click", async () => {
       const provider = hookProvider();
       const wsId = viewer.workspaceId;
@@ -1082,22 +1468,32 @@
     $v("viewerNext").addEventListener("click", () => navigate(1));
     $v("viewerGitPrevPage").addEventListener("click", () => changeGitPage(-1));
     $v("viewerGitNextPage").addEventListener("click", () => changeGitPage(1));
+    let findTimer;
     $v("viewerFindInput").addEventListener("input", () => {
+      clearTimeout(findTimer);
       if (viewer.markdownText !== null && !viewer.markdownSource) showMarkdownPreview(true);
+      // Long files wait for a short typing pause instead of rescanning on every key.
+      else if (viewer.codeLines.length > 1500) findTimer = setTimeout(() => { findTimer = null; findInPreview(); }, 90);
       else findInPreview();
     });
     $v("viewerMarkdownToggle").addEventListener("click", () => showMarkdownPreview(!viewer.markdownSource));
     $v("viewerFindInput").addEventListener("keydown", (event) => {
       event.stopPropagation();
-      if (event.key === "Enter") { event.preventDefault(); moveFind(event.shiftKey ? -1 : 1); }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (findTimer) { clearTimeout(findTimer); findTimer = null; findInPreview(); return; }
+        moveFind(event.shiftKey ? -1 : 1);
+      }
     });
     $v("viewerFindPrevious").addEventListener("click", () => moveFind(-1));
     $v("viewerFindNext").addEventListener("click", () => moveFind(1));
     for (const listId of ["viewerTree", "viewerGitList", "viewerAgentList"]) {
-      $v(listId).addEventListener("keydown", (event) => {
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); event.stopPropagation(); navigate(event.key === "ArrowDown" ? 1 : -1); }
-      });
+      $v(listId).addEventListener("keydown", onListKey);
+      rowsObserver.observe($v(listId), { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+      // Scroll-to-top/bottom for this left list only; the preview and terminal are not touched.
+      window.wincmuxViewerScrollJump($v(listId));
     }
+    window.wincmuxViewerScrollJump($v("viewerPreview"), true);
     $v("workspaceViewer").addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && !$v("viewerFindBar").hidden) {
         event.preventDefault(); event.stopPropagation(); $v("viewerFindInput").focus(); $v("viewerFindInput").select();
@@ -1207,16 +1603,22 @@
   async function revealPath(absolutePath, workspaceId, line) {
     const ws = workspace();
     if (!ws || workspaceId !== ws.id) return;
-    const request = ++pathRevealRequest;
+    const panel = window.wincmuxViewerPanel;
+    // Intent: a newer click, closing, another workspace/tab or a direct pick cancels; refreshes do not.
+    const ticket = beginReveal(() => ({ ws: workspace()?.id, open: viewer.open, tab: viewer.tab, pick: viewer.selected ? identity(viewer.selected) : null }));
     const t = window.wincmuxI18n.t;
-    const within = (path, folder) => !folder || path === folder || path.startsWith(folder + "/");
     const normalize = path => path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
-    if (!within(normalize(absolutePath), normalize(ws.path))) {
+    if (!panel.within(normalize(absolutePath), normalize(ws.path))) {
       throw Object.assign(Error(t("The terminal path is outside this workspace.")), { code: "outside" });
     }
-    const generation = viewer.listGeneration;
-    const result = await call("viewer-locate-path", { absolutePath, extensions: extensionFilter.values() });
-    if (request !== pathRevealRequest || workspace()?.id !== workspaceId || generation !== viewer.listGeneration) return;
+    let result;
+    try {
+      result = await call("viewer-locate-path", { absolutePath, extensions: extensionFilter.values() });
+    } catch (error) {
+      if (ticket.current()) throw error;
+      return;
+    }
+    if (!ticket.current()) return;
     const errors = {
       outside: "The terminal path is outside this workspace.",
       unsupported: "The file tree does not support this type of path.",
@@ -1231,35 +1633,32 @@
       throw Object.assign(Error(t(errors.hidden)), { code: "hidden" });
     }
 
-    const savedRoot = folderPicker.activePaths().filter(folder => within(relativePath, folder))
-      .sort((a, b) => b.length - a.length)[0];
-    if (savedRoot) collapsedSaved().delete(savedRoot);
+    const plan = panel.planReveal(relativePath, kind === "directory", folderPicker.activePaths(), viewer.focusFolder);
+    if (plan.savedRoot !== undefined) collapsedSaved().delete(plan.savedRoot);
     else if (savedMode()) folderPicker.showAll();
-    if (!within(relativePath, viewer.focusFolder)) viewer.focusFolder = "";
+    viewer.focusFolder = plan.focusRoot;
     $v("viewerSearchInput").value = "";
     $v("viewerContentInput").value = "";
     updateScope();
-    const root = savedRoot ?? viewer.focusFolder;
-    const reveal = { relativePath, savedRoot, next: new Map(), row: null };
-    if (kind === "directory" && relativePath !== root) expanded().add(relativePath);
-    for (let target = relativePath; target !== root;) {
-      const slash = target.lastIndexOf("/");
-      const parent = slash < 0 ? "" : target.slice(0, slash);
-      reveal.next.set(parent, target.slice(slash + 1));
-      if (parent !== root) expanded().add(parent);
-      target = parent;
-    }
+    for (const folder of plan.open) expanded().add(folder);
+    const next = new Map(plan.steps.map(([parent, child]) => [parent, child.slice(parent ? parent.length + 1 : 0)]));
+    const reveal = { relativePath, savedRoot: plan.savedRoot, next, row: null };
     viewer.tab = "files";
-    const loading = setOpen(true, reveal);
-    const rendered = viewer.listGeneration;
-    await loading;
-    if (request !== pathRevealRequest || workspace()?.id !== workspaceId ||
-        viewer.listGeneration !== rendered || viewer.tab !== "files") return;
-    if (!reveal.row?.getClientRects().length) throw Error(t("The terminal path could not be shown in the file tree."));
-    if (line) reveal.row.viewerItem.line = line;
-    select(reveal.row.viewerItem);
-    reveal.row.focus({ preventScroll: true });
-    reveal.row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const row = await panel.renderReveal(ticket, async first => {
+      reveal.row = null;
+      const loading = first ? setOpen(true, reveal) : loadFiles(reveal);
+      const rendered = viewer.listGeneration;
+      if (first) ticket.rebase();
+      await loading;
+      const stale = viewer.listGeneration !== rendered;
+      return { stale, row: !stale && reveal.row?.isConnected && reveal.row.getClientRects().length ? reveal.row : null };
+    }, t("The terminal path could not be shown in the file tree."));
+    if (!row) return;
+    // Always reselect so the same file opened at a different line moves to that line.
+    row.viewerItem.line = line || undefined;
+    select(row.viewerItem);
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   async function findTerminalPaths(name, workspaceId) {
     if (workspace()?.id !== workspaceId) return { paths: [], truncated: false };

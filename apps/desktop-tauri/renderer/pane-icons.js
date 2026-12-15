@@ -1,42 +1,113 @@
+// WinCMux 공통 아이콘: 20단위 그리드, 둥근 선 끝/모서리.
+// 평행선 중심 간격은 3.5 이상으로 유지해 16~18px에서도 선이 뭉치지 않게 한다.
+// 기본 선 두께(1.7)는 속성이라 CSS(.pane-btn-icon-svg, .icon-control, .viewer-icon-button 등)가 있으면 CSS가 우선한다.
+const paneSvgAttrs = `viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"`;
+const paneSvg = body => `<svg ${paneSvgAttrs}>${body}</svg>`;
+const paneFill = `fill="currentColor" stroke="none"`;
+
+const paneDetachSvg = paneSvg(`<path d="M8 6.5H6a3.5 3.5 0 0 0 0 7h2M12 6.5h2a3.5 3.5 0 0 1 0 7h-2"/>`);
+
 const paneIcon = Object.freeze({
-  sidebar: `<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3" width="15" height="14" rx="2"/><path d="M7.5 3v14"/></svg>`,
-  fontDown: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 15l4.5-10 4.5 10"/><path d="M5.5 11h6"/><path d="M14.5 13h3"/></svg>`,
-  fontUp: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 15l4.5-10 4.5 10"/><path d="M5.5 11h6"/><path d="M16 10v6"/><path d="M13 13h6"/></svg>`,
-  splitRight: `<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M10 4v12"/><path d="M13.5 10h2.5"/><path d="M14.75 8.75v2.5"/></svg>`,
-  splitDown: `<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M3 10h14"/><path d="M8.75 13h2.5"/><path d="M10 11.75v2.5"/></svg>`,
-  start: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5.5v9l7-4.5-7-4.5z" fill="currentColor" stroke="none"/></svg>`,
-  restart: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 9.5a5.5 5.5 0 1 1-1.7-4"/><path d="M14 2.5v3.5h3.5"/></svg>`,
-  restore: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 11a5 5 0 1 0 1.4-4.2"/><path d="M3.5 7h3.8v-3.8"/></svg>`,
-  sessions: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5.5h10"/><path d="M5 10h10"/><path d="M5 14.5h6"/><circle cx="3" cy="5.5" r=".7" fill="currentColor" stroke="none"/><circle cx="3" cy="10" r=".7" fill="currentColor" stroke="none"/><circle cx="3" cy="14.5" r=".7" fill="currentColor" stroke="none"/></svg>`,
-  closeSession: `<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="5" width="12" height="10" rx="2"/><path d="M8 8.5l4 3"/><path d="M12 8.5l-4 3"/></svg>`,
-  closePane: `<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="2"/><path d="M7.5 7.5l5 5"/><path d="M12.5 7.5l-5 5"/></svg>`,
-  hidePane: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 10s2.8-4.5 7.5-4.5 7.5 4.5 7.5 4.5-2.8 4.5-7.5 4.5S2.5 10 2.5 10z"/><path d="M3.5 3.5l13 13"/></svg>`,
-  movePane: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14"/><path d="M7.5 5.5L10 3l2.5 2.5"/><path d="M7.5 14.5L10 17l2.5-2.5"/><path d="M3 10h14"/><path d="M5.5 7.5L3 10l2.5 2.5"/><path d="M14.5 7.5L17 10l-2.5 2.5"/></svg>`,
-  quick: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 2.5l-6 8h5l-1 7 6-8h-5l1-7z" fill="currentColor" stroke="none"/><circle cx="15.5" cy="4.5" r="1.2" fill="currentColor" stroke="none"/></svg>`,
-  auto: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5h10v10H5z"/><path d="M8 3h4"/><path d="M8 17h4"/><path d="M3 8v4"/><path d="M17 8v4"/></svg>`,
-  group: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4.5h8l2.5 2.5v8.5h-13v-11z"/><path d="M6 4.5v3h10.5"/><path d="M7 11h6"/><path d="M7 14h4"/></svg>`,
-  more: `<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="10" r="1.2" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1.2" fill="currentColor" stroke="none"/></svg>`,
-  link: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 12 4-4m-5.5 1-2 2a3.2 3.2 0 1 0 4.5 4.5l2-2M9 6.5l2-2a3.2 3.2 0 1 1 4.5 4.5l-2 2"/></svg>`,
-  files: `<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="1.5"/><path d="M7 7h6m-6 3h6m-6 3h6"/></svg>`,
-  trash: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5h13M7.5 5.5V3.5h5v2M5 5.5l1 11h8l1-11M8.5 8v5.5m3-5.5v5.5"/></svg>`,
-  expand: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg>`,
-  search: `<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5"/><path d="m12.2 12.2 4.2 4.2"/></svg>`,
-  folder: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h4l2 2h6a1 1 0 0 1 1 1v7H3z"/></svg>`,
-  skills: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v13H5.5A1.5 1.5 0 0 1 4 15V3.5Zm0 11.5c0-.9.7-1.5 1.5-1.5H16M9 3.5v6l2-1.5 2 1.5v-6"/></svg>`,
-  save: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4h10l2 2v10H4zM7 4v4h6V4M7 16v-5h6v5"/></svg>`,
-  code: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5-5 5 5 5m6-10 5 5-5 5m-4 2 2-14"/></svg>`,
-  claude: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4m0 10v4M3 12h4m10 0h4M5.6 5.6l2.8 2.8m7.2 7.2 2.8 2.8M5.6 18.4l2.8-2.8m7.2-7.2 2.8-2.8"/><circle cx="12" cy="12" r="3"/></svg>`,
-  bothAgents: `<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="6" r="2.5"/><path d="M2.5 16v-1.5a4.5 4.5 0 0 1 9 0V16m2-12a2.5 2.5 0 0 1 0 5m1 2a4 4 0 0 1 3 4v1"/></svg>`,
-  edit: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 13-1 4 4-1L16.5 6.5 13.5 3.5 4 13Zm8-8 3 3"/></svg>`,
-  add: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>`,
-  install: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.5v9m-3-3 3 3 3-3M4 12v4.5h12V12"/></svg>`,
-  back: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15 10H5m4-4-4 4 4 4"/></svg>`,
-  subtract: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg>`,
-  container: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14v10H3zM6.5 8v4m3.5-4v4m3.5-4v4"/></svg>`,
-  equalize: `<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="1.5"/><path d="M10 4v12m0-6h7.5"/></svg>`,
-  bell: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 14h12l-1.5-2.5V8a4.5 4.5 0 0 0-9 0v3.5zM8.5 16.5h3"/></svg>`,
-  display: `<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3" width="15" height="11" rx="1.5"/><path d="M6.5 17h7M10 14v3"/></svg>`,
-  unplugged: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 17 3-3m-2-4 6 6m-5-5 3-3m1 5 3-3m0-5 4 4m-2-6 3-2M3 3l14 14"/></svg>`,
-  power: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v8M5.4 5.3a7 7 0 1 0 9.2 0"/></svg>`,
-  clock: `<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/></svg>`
+  // 스크롤·레이아웃
+  scrollTop: paneSvg(`<path d="M5 4h10M10 16V7.5M6.5 11 10 7.5l3.5 3.5"/>`),
+  scrollBottom: paneSvg(`<path d="M5 16h10M10 4v8.5M6.5 9 10 12.5 13.5 9"/>`),
+  sidebar: paneSvg(`<rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M8 4v12"/>`),
+  fontDown: paneSvg(`<path d="M3.5 15 8 5l4.5 10M5.3 11.2h5.4M13 13h5"/>`),
+  fontUp: paneSvg(`<path d="M3.5 15 8 5l4.5 10M5.3 11.2h5.4M15.5 10.5v5M13 13h5"/>`),
+  splitRight: paneSvg(`<rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M10 4v12M13.5 8v4M11.5 10h4"/>`),
+  splitDown: paneSvg(`<rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M3 10h14M10 11.4v3.2M8.4 13h3.2"/>`),
+  equalize: paneSvg(`<rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M10 4v12M10 10h7"/>`),
+  movePane: paneSvg(`<path d="M10 3v14M3 10h14M7.5 5.5 10 3l2.5 2.5M7.5 14.5 10 17l2.5-2.5M5.5 7.5 3 10l2.5 2.5M14.5 7.5 17 10l-2.5 2.5"/>`),
+  auto: paneSvg(`<path d="M3 7V5.5A2.5 2.5 0 0 1 5.5 3H7M13 3h1.5A2.5 2.5 0 0 1 17 5.5V7M17 13v1.5a2.5 2.5 0 0 1-2.5 2.5H13M7 17H5.5A2.5 2.5 0 0 1 3 14.5V13"/><rect x="7.5" y="7.5" width="5" height="5" rx="1.2"/>`),
+  expand: paneSvg(`<path d="m5.5 8 4.5 4.5L14.5 8"/>`),
+  expandInput: paneSvg(`<path d="M12 4h4v4m0-4-5 5M8 16H4v-4m0 4 5-5"/>`),
+
+  // 세션 상태·정지/닫기
+  start: paneSvg(`<path d="M7 5.4c0-.8.9-1.3 1.6-.8l6.2 4.1c.6.4.6 1.2 0 1.6l-6.2 4.1c-.7.5-1.6 0-1.6-.8z" ${paneFill}/>`),
+  pause: paneSvg(`<path d="M7 5v10m6-10v10"/>`),
+  restart: paneSvg(`<path d="M15.5 9.5a5.5 5.5 0 1 1-1.7-4"/><path d="M14 2.5v3.5h3.5"/>`),
+  restore: paneSvg(`<path d="M4.5 9.5a5.5 5.5 0 1 0 1.7-4"/><path d="M6 2.5V6H2.5M10 7v3.2l2 1.3"/>`),
+  sessions: paneSvg(`<path d="M8 5.5h8.5M8 10h8.5M8 14.5h5.5"/><circle cx="4.5" cy="5.5" r="1" ${paneFill}/><circle cx="4.5" cy="10" r="1" ${paneFill}/><circle cx="4.5" cy="14.5" r="1" ${paneFill}/>`),
+  closeSession: paneSvg(`<rect x="3" y="4" width="14" height="12" rx="2.5"/><rect x="7.5" y="8" width="5" height="4" rx="1" ${paneFill}/>`),
+  closePane: paneSvg(`<rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="m7.8 7.8 4.4 4.4m0-4.4-4.4 4.4"/>`),
+  close: paneSvg(`<path d="m6 6 8 8m0-8-8 8"/>`),
+  hidePane: paneSvg(`<path d="M2.5 10S5.3 5 10 5s7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z"/><path d="m4 4 12 12"/>`),
+  quick: paneSvg(`<path d="M11.5 3 5 11h5l-1 6 6.5-8h-5z"/>`),
+  more: paneSvg(`<circle cx="4.8" cy="10" r="1.3" ${paneFill}/><circle cx="10" cy="10" r="1.3" ${paneFill}/><circle cx="15.2" cy="10" r="1.3" ${paneFill}/>`),
+
+  // 폴더·파일·그룹
+  folder: paneSvg(`<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h3.2c.4 0 .8.2 1.1.5L10 7h5.5A1.5 1.5 0 0 1 17 8.5v6a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"/>`),
+  folderAdd: paneSvg(`<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h3.2c.4 0 .8.2 1.1.5L10 7h5.5A1.5 1.5 0 0 1 17 8.5v6a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"/><path d="M10 9.7v4.6M7.7 12h4.6"/>`),
+  files: paneSvg(`<path d="M5.5 3h5.8L16 7.7v7.8a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3z"/><path d="M11 3.2V7.5h4.5M7.5 11.5h5"/>`),
+  group: paneSvg(`<path d="M10 2.8 17 6.3l-7 3.5-7-3.5z"/><path d="m3 10.3 7 3.5 7-3.5M3 14l7 3.5 7-3.5"/>`),
+  container: paneSvg(`<rect x="3" y="5" width="14" height="10" rx="2"/><path d="M7.7 5v10M12.3 5v10"/>`),
+  trash: paneSvg(`<path d="M4 5.5h12M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M5.6 5.5l.8 10a1.5 1.5 0 0 0 1.5 1.5h4.2a1.5 1.5 0 0 0 1.5-1.5l.8-10M8.5 9v4.5m3-4.5v4.5"/>`),
+  save: paneSvg(`<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H13l3 3v8.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 4 15.5z"/><path d="M7 4v3.5h5.5V4M7 17v-5h6v5"/>`),
+  skills: paneSvg(`<path d="M4 3.5h12v13H5.5A1.5 1.5 0 0 1 4 15z"/><path d="M4 15a1.5 1.5 0 0 1 1.5-1.5H16M9 3.5v6l2-1.5 2 1.5v-6"/>`),
+
+  // 연결 대상: SSH · Docker · MCP
+  ssh: paneSvg(`<rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="m6 8 2.5 2L6 12m4.5.5H14"/>`),
+  docker: paneSvg(`<path d="M2.5 11.5h15a6.5 6.5 0 0 1-6.5 5H9a6.5 6.5 0 0 1-6.5-5z"/><path d="M4.5 11.5V8H15v3.5M8 8v3.5m3.5-3.5v3.5M8 4.5h3.5V8"/>`),
+  mcp: paneSvg(`<circle cx="4.5" cy="10" r="1.8"/><circle cx="15.5" cy="4.8" r="1.8"/><circle cx="15.5" cy="15.2" r="1.8"/><path d="m6.2 9.2 7.6-3.5m-7.6 5.1 7.6 3.5"/>`),
+  unplugged: paneSvg(`<path d="M7 3v3m6-3v3M5.5 6.5h9V10a4.5 4.5 0 0 1-9 0z"/><path d="M10 14.5V17"/><path d="m3.5 3.5 13 13"/>`),
+  detach: paneDetachSvg,
+  power: paneDetachSvg,
+  link: paneSvg(`<path d="m7.8 12.2 4.4-4.4"/><path d="m8.8 5.6 1.2-1.2a3 3 0 0 1 4.2 4.2L13 9.8m-7 .4-1.2 1.2a3 3 0 0 0 4.2 4.2l1.2-1.2"/>`),
+
+  // 대화·계정·설정·키보드
+  conversation: paneSvg(`<path d="M5.5 4h9A2.5 2.5 0 0 1 17 6.5v5a2.5 2.5 0 0 1-2.5 2.5H10l-3.5 3v-3h-1A2.5 2.5 0 0 1 3 11.5v-5A2.5 2.5 0 0 1 5.5 4z"/><path d="M6.5 7.3h7m-7 3.2h4"/>`),
+  account: paneSvg(`<circle cx="10" cy="6" r="3"/><path d="M3.5 17c0-3 2.9-5 6.5-5s6.5 2 6.5 5"/>`),
+  settings: paneSvg(`<path d="M4 6h5.5m4.5 0h2M4 14h2m4.5 0H16"/><circle cx="11.7" cy="6" r="2.2"/><circle cx="8.3" cy="14" r="2.2"/>`),
+  keyboard: paneSvg(`<rect x="2.5" y="4.5" width="15" height="11" rx="2.5"/><path d="M5.5 8h.01M8.5 8h.01M11.5 8h.01M14.5 8h.01M6.5 12h7"/>`),
+  display: paneSvg(`<rect x="2.5" y="3.5" width="15" height="10" rx="2"/><path d="M10 13.5V17m-3-.01h6"/>`),
+  bell: paneSvg(`<path d="M4.5 13.5h11l-1.3-2V8.3a4.2 4.2 0 0 0-8.4 0v3.2z"/><path d="M8.2 17h3.6"/>`),
+  clock: paneSvg(`<circle cx="10" cy="10" r="7"/><path d="M10 6.3V10l2.5 1.8"/>`),
+  bothAgents: paneSvg(`<circle cx="7" cy="6" r="2.5"/><path d="M2.5 16v-1.5a4.5 4.5 0 0 1 9 0V16m2-12a2.5 2.5 0 0 1 0 5m1 2a4 4 0 0 1 3 4v1"/>`),
+  claude: paneSvg(`<path d="M10 3v3.5m0 7V17M3 10h3.5m7 0H17M5.1 5.1l2.4 2.4m5 5 2.4 2.4M5.1 14.9l2.4-2.4m5-5 2.4-2.4"/><circle cx="10" cy="10" r="2.2"/>`),
+  cursorAgent: paneSvg(`<path d="m4 3 13 8-6 1-3 5z"/>`),
+  codex: paneSvg(`<path d="m4.5 6 5 4-5 4M11 14.5h4.5"/>`),
+  code: paneSvg(`<path d="m7 5-5 5 5 5m6-10 5 5-5 5m-4 2 2-14"/>`),
+
+  // 입력·복사·검색·편집
+  search: paneSvg(`<circle cx="8.5" cy="8.5" r="5.2"/><path d="m12.4 12.4 4.1 4.1"/>`),
+  filter: paneSvg(`<path d="M3.5 4.5h13L11.5 10.5V16L8.5 17.5v-7z"/>`),
+  copy: paneSvg(`<rect x="7" y="7" width="9.5" height="10" rx="2"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v7A1.5 1.5 0 0 0 5.5 14H7"/>`),
+  send: paneSvg(`<path d="M10 16V4.5M5.5 9 10 4.5 14.5 9"/>`),
+  insert: paneSvg(`<path d="M10 3v10m-4-4 4 4 4-4M4.5 16.5h11"/>`),
+  install: paneSvg(`<path d="M10 3.5v9m-3-3 3 3 3-3M4 12.5v4h12v-4"/>`),
+  edit: paneSvg(`<path d="m4 16 .7-3.6 8.7-8.7a1.6 1.6 0 0 1 2.2 0l.7.7a1.6 1.6 0 0 1 0 2.2L7.6 15.3z"/><path d="m11.8 5.4 2.8 2.8"/>`),
+  add: paneSvg(`<path d="M10 4v12M4 10h12"/>`),
+  addCircle: paneSvg(`<circle cx="10" cy="10" r="7"/><path d="M10 6.8v6.4M6.8 10h6.4"/>`),
+  subtract: paneSvg(`<path d="M4 10h12"/>`),
+  back: paneSvg(`<path d="M15 10H5m4-4-4 4 4 4"/>`),
+  readAll: paneSvg(`<path d="m2.5 10.5 3.5 3.5 7-8"/><path d="m9.5 14.3 1 1.2 6.5-8"/>`),
+  modeTerminal: paneSvg(`<rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="m6 8 2.5 2L6 12m4.5.5H14"/>`),
+  modeTeam: paneSvg(`<circle cx="7" cy="7" r="2.8"/><path d="M2.5 16.5c0-3 2-4.8 4.5-4.8s4.5 1.8 4.5 4.8M12.6 4.4a2.8 2.8 0 0 1 0 5.2M14 12c1.9.4 3.5 1.9 3.5 4.5"/>`),
+  refresh: paneSvg(`<path d="M15.5 9.5a5.5 5.5 0 1 1-1.7-4"/><path d="M14 2.5v3.5h3.5"/>`),
+  // 기본 지정·로그인(프로필 관리)
+  star: paneSvg(`<path d="M10 3.2 11.9 8h5.1l-4.1 3.1 1.5 4.9L10 13.2 5.6 16l1.5-4.9L3 8h5.1z"/>`),
+  login: paneSvg(`<circle cx="8" cy="7" r="2.6"/><path d="M3.5 15.5c0-2.6 2-4.2 4.5-4.2"/><path d="M12.2 9.2h5.3m-2.1-2.1 2.1 2.1-2.1 2.1"/>`),
+
+  // 목록 보기 밀도
+  viewSimple: paneSvg(`<path d="M4 10h12"/>`),
+  viewCompact: paneSvg(`<path d="M4 7h12M4 13h8"/>`),
+  viewDetail: paneSvg(`<path d="M4 5h12M4 10h9M4 15h6"/>`)
 });
+
+const paneIconMarkup = name => paneIcon[name];
+
+for (const button of document.querySelectorAll("[data-viewer-icon], [data-composer-icon]")) {
+  button.insertAdjacentHTML("afterbegin", paneIconMarkup(button.dataset.viewerIcon ?? button.dataset.composerIcon));
+}
+
+// 로컬 상단 툴바·사이드바의 직접 삽입 SVG는 data-pane-icon으로 선언한다. svg 자리표시자는 class를 유지한 채 교체한다.
+for (const node of document.querySelectorAll("[data-pane-icon]")) {
+  const markup = paneIconMarkup(node.dataset.paneIcon);
+  if (!markup) continue;
+  if (node.localName !== "svg") { node.insertAdjacentHTML("afterbegin", markup); continue; }
+  const template = document.createElement("template");
+  template.innerHTML = markup;
+  const icon = template.content.firstElementChild;
+  if (node.getAttribute("class")) icon.setAttribute("class", node.getAttribute("class"));
+  node.replaceWith(icon);
+}

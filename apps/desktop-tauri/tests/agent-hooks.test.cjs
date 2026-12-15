@@ -8,7 +8,7 @@ const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: sleep } = require('node:timers/promises');
 
-const exe = path.resolve(__dirname, '../src-tauri/target/release/wincmux-core.exe');
+const exe = path.resolve(process.env.WINCMUX_HOOK_CORE_EXE || path.join(__dirname, '../src-tauri/target/release/wincmux-core.exe'));
 async function until(fn, label, timeout = 12000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) { const result = await fn(); if (result) return result; await sleep(60); }
@@ -56,6 +56,22 @@ test('workspace hook registration merges existing settings and avoids duplicates
     assert.deepEqual(saved.permissions.allow, ['Bash(ls)']);
     assert.equal(saved.hooks.Stop.length, 2);
     assert.equal(JSON.parse(fs.readFileSync(path.join(root, '.codex', 'hooks.json'), 'utf8')).hooks.Stop.length, 1);
+    const params = { workspace_id:id, provider:'claude' };
+    const note = saved.hooks.Notification[0];
+    note.matcher = 'idle_prompt';
+    const user = { type:'command', command:'echo keep' };
+    note.hooks.push(user);
+    saved.hooks.Stop[1].hooks[0].command = path.join(root, 'old', 'wincmux-core.exe');
+    fs.writeFileSync(claude,JSON.stringify(saved));
+    const stale = await client.rpc('workspace.hooks.status',params);
+    assert.equal(stale.registered,false);
+    assert.equal(stale.events,6);
+    assert.equal((await client.rpc('workspace.hooks.ensure',params)).registered,true);
+    const fixed = JSON.parse(fs.readFileSync(claude,'utf8'));
+    assert.deepEqual(fixed.hooks.Notification[0],{matcher:'idle_prompt', hooks:[user]});
+    assert.equal(fixed.hooks.Notification[1].matcher,'permission_prompt');
+    assert.equal(fixed.hooks.Stop[1].hooks[0].command.toLowerCase(),exe.toLowerCase());
+    assert.equal((await client.rpc('workspace.hooks.ensure',params)).changed,false);
     await client.rpc('runtime.shutdown');
   } finally {
     client?.close();
@@ -68,23 +84,26 @@ test('workspace hook registration merges existing settings and avoids duplicates
   }
 });
 
-test('registered Codex PowerShell command delivers both work excerpts', { timeout: 30000 }, async () => {
+for (const provider of ['codex', 'gemini']) test(provider + ' hook delivers both work excerpts', { timeout: 30000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wincmux-codex-report-'));
   const pipe = '\\\\.\\pipe\\wincmux-report-' + randomUUID();
-  const core = spawn(exe, ['--data-dir', root, '--pipe', pipe, '--no-tray'], { windowsHide: true, stdio: 'ignore' });
+  const core = spawn(exe, ['--data-dir', root, '--pipe', pipe, '--no-tray'], { windowsHide: true, stdio: 'ignore', env: { ...process.env, WINCMUX_TEST_CORE_EXE:exe, WINCMUX_TEST_CONVERSATION_ID:'5aa68522-d211-4803-b291-357338a846ad' } });
   let client;
   try {
     client = await until(() => connect(pipe).catch(() => null), 'core');
     const workspace = (await client.rpc('workspace.create', { name: 'Report', path: root, backend: 'custom' })).workspace;
-    await client.rpc('workspace.hooks.ensure', { workspace_id: workspace.id, provider: 'codex' });
+    if (provider === 'gemini') {
+      await assert.rejects(client.rpc('workspace.hooks.ensure',{workspace_id:workspace.id,provider}),/disabled/);
+    } else await client.rpc('workspace.hooks.ensure', { workspace_id: workspace.id, provider });
     const session = (await client.rpc('session.run', {
       workspace_id: workspace.id, cmd: process.execPath, cwd: root,
-      args: [path.resolve(__dirname, 'agent-fixture.cjs'), '--work-report', '--registered-command']
+      args: [path.resolve(__dirname, 'agent-fixture.cjs'), '--work-report', ...(provider === 'gemini' ? [] : ['--registered-command']), '--' + provider]
     })).session.session_id;
     const rpc = (method, params = {}) => client.rpc(method, { session_id: session, ...params });
     await until(async () => (await rpc('session.tail')).output.includes('AGENT_FIXTURE_READY'), 'terminal fixture');
     for (const [event, excerpt] of [['UserPromptSubmit', 'Run checks'], ['Stop', 'All checks passed']]) {
-      await rpc('session.write', { data: '#hook:' + event + '#' });
+      const raw = provider === 'gemini' ? ({ UserPromptSubmit: 'BeforeAgent', Stop: 'AfterAgent' })[event] : event;
+      await rpc('session.write', { data: '#hook:' + raw + '#' });
       await until(async () => (await client.rpc('agent.list')).items.some(
         item => item.session_id === session && item.hook.last_event === event && item.work_excerpt === excerpt
           && item.conversation_id === '5aa68522-d211-4803-b291-357338a846ad'

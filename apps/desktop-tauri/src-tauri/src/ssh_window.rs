@@ -77,6 +77,7 @@ pub struct SshWindow {
     profiles: PathBuf,
     connections: Arc<Mutex<Connections>>,
     pub(super) file_gate: Semaphore,
+    pub(super) user_files: std::sync::atomic::AtomicUsize,
     opening: Mutex<()>,
     pending_alert: Mutex<Option<Value>>,
 }
@@ -139,6 +140,7 @@ impl SshWindow {
             profiles: root.join("ssh-profiles.json"),
             connections: Default::default(),
             file_gate: Semaphore::new(1),
+            user_files: std::sync::atomic::AtomicUsize::new(0),
             opening: Mutex::default(),
             pending_alert: Mutex::default(),
         }
@@ -411,13 +413,14 @@ async fn open_workspace(app: AppHandle, local: bool) -> Result<(), String> {
     };
     let window = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
         .title(title)
-        .visible(!hidden)
-        .focused(!hidden)
+        .visible(false)
+        .focused(false)
         .background_color(tauri::window::Color(17, 21, 28, 255))
         .inner_size(1180.0, 740.0)
         .min_inner_size(780.0, 530.0)
         .build()
         .map_err(|err| err.to_string())?;
+    crate::desktop::set_taskbar_icon(&window).map_err(|err| err.to_string())?;
     let roster_core = app.state::<Arc<Remote>>().inner().clone();
     window.on_window_event(move |event| {
         if let WindowEvent::Destroyed = event {
@@ -438,6 +441,12 @@ async fn open_workspace(app: AppHandle, local: bool) -> Result<(), String> {
             });
         }
     });
+    if !hidden {
+        window
+            .show()
+            .and_then(|_| window.set_focus())
+            .map_err(|err| err.to_string())?;
+    }
     Ok(())
 }
 
@@ -604,13 +613,25 @@ pub async fn ssh_workspace(
         }
         "account-status" => {
             let (host, project) = state.project(params["source_terminal_id"].as_str()).await?;
+            let prefix =
+                wincmux_runtime::account_profiles::shell_prefix(&params["account_profiles"])?;
+            if params["tool"] == "cursor-agent" {
+                if params["usage"] == true {
+                    return Ok(json!({"state":"dashboard"}));
+                }
+                let script = format!("{prefix}export PATH=\"$HOME/.local/bin:$PATH\"; if command -v cursor-agent >/dev/null 2>&1; then NO_COLOR=1 cursor-agent status 2>&1 || true; else echo wincmux-cursor-cli-missing; fi");
+                let output = host
+                    .exec(&project.path, project.container.as_deref(), &script, 4096)
+                    .await?;
+                return Ok(wincmux_runtime::providers::cursor::account_status(
+                    &String::from_utf8_lossy(&output),
+                ));
+            }
             let cmd = match params["tool"].as_str() {
                 Some("claude") => "claude auth status",
                 Some("codex") => "codex login status",
                 _ => return Err("Unknown profile provider".into()),
             };
-            let prefix =
-                wincmux_runtime::account_profiles::shell_prefix(&params["account_profiles"])?;
             let tool = params["tool"].as_str().unwrap();
             if params["usage"].as_bool() == Some(true) {
                 let script = format!("{prefix}if command -v python3 >/dev/null; then python3 - {tool} <<'WINCMUX_USAGE'\n{}\nWINCMUX_USAGE\nelse echo '{{\"state\":\"python\",\"windows\":[]}}'; fi", include_str!("account_usage.py"));
@@ -667,9 +688,11 @@ pub async fn ssh_workspace(
             }
             "browse" | "agent-skills" | "hooks-status" | "hooks-ensure" | "terminal-input"
             | "terminal-resize" | "terminal-close" | "files" | "preview" | "search"
-            | "search-names" | "locate-path" | "git-status" | "git-diff" | "agent-submit"
-            | "agent-command" | "agent-insert" | "agent-cancel" | "agent-toggle"
-            | "agent-send-now" => super::ssh_terminal::action(state, &action, &params).await,
+            | "search-names" | "locate-path" | "viewer-probe" | "git-status" | "git-diff"
+            | "agent-submit" | "agent-command" | "agent-insert" | "agent-cancel"
+            | "agent-toggle" | "agent-send-now" => {
+                super::ssh_terminal::action(state, &action, &params).await
+            }
             _ => Err("로컬 Docker에서 지원하지 않는 작업입니다.".into()),
         };
     }

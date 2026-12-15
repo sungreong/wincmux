@@ -9,7 +9,7 @@ function harness(store = new Map(), run = async () => 'new-session') {
   const calls = [];
   const view = { paneId: 'pane', sessionId: null };
   const context = {
-    window: {}, console, crypto,
+    window: { wincmuxProviders: require("../src-tauri/runtime/src/providers/catalog.json") }, console, crypto,
     localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) },
     document: { getElementById: () => null },
     state: { paneViews: new Map([['pane', view]]), workspacePaneViewCache: new Map(), runningSessionIds: new Set(), selectedWorkspaceId: 'workspace' },
@@ -24,11 +24,46 @@ function harness(store = new Map(), run = async () => 'new-session') {
 }
 const plain = value => JSON.parse(JSON.stringify(value));
 
-test('first launch supplies three tools with editable plain commands', () => {
+test('first launch supplies four tools with editable plain commands', () => {
   const h = harness();
-  assert.deepEqual(plain(h.api.getAll()).items.map(p => p.command), ['claude', 'codex', 'powershell.exe']);
+  assert.deepEqual(plain(h.api.getAll()).items.map(p => p.command), ['claude', 'codex', 'cursor-agent', 'powershell.exe']);
   assert.equal(h.api.getDefault().id, 'powershell');
   assert.equal(h.store.size, 0, 'opening does not overwrite stored preferences');
+});
+
+test('Cursor upgrades the old default label and preserves custom names', () => {
+  const saved = harness().api.getAll();
+  const item = saved.items.find(p=>p.id==='cursor-agent');
+  for (const [name, expected] of [['Cursor'+' CLI','Cursor'],['내 Cursor','내 Cursor']]) {
+    item.name = name;
+    const store = new Map([['wincmux.launchProfiles.v1',JSON.stringify(saved)]]);
+    assert.equal(harness(store).api.getAll().items.find(p=>p.id===item.id).name,expected);
+  }
+});
+
+test('legacy launchers keep user items without enabling Gemini', () => {
+  const h = harness();
+  const old = h.api.getAll();
+  old.items[0].name = 'custom';
+  h.api.save(old);
+  h.store.set([...h.store.keys()][0], JSON.stringify({ ...old, version: 1 }));
+  const migrated = harness(h.store).api;
+  assert.deepEqual(plain(migrated.getAll()), plain(old));
+  migrated.save(old);
+  assert.equal(harness(h.store).api.getAll().items.some(p => p.id === 'gemini'), false);
+});
+
+test('version two profiles acquire Cursor once and respect a later deletion', () => {
+  const h = harness();
+  const old = h.api.getAll();
+  old.version = 2;
+  old.items = old.items.filter(p => p.id !== 'cursor-agent');
+  h.store.set('wincmux.launchProfiles.v1', JSON.stringify(old));
+  const migrated = harness(h.store);
+  assert.equal(migrated.api.getAll().items.at(-1).command, 'cursor-agent');
+  assert.equal(migrated.context.workspaceHookProvider("agent --mode ask"), 'cursor-agent');
+  migrated.api.save(old);
+  assert.equal(harness(h.store).api.getAll().items.some(p => p.id === 'cursor-agent'), false);
 });
 
 test('create, update, reorder and delete survive reloading the profile store', () => {
@@ -45,11 +80,11 @@ test('create, update, reorder and delete survive reloading the profile store', (
   next.items = next.items.filter(p => p.id !== 'claude');
   loaded.save(next);
   loaded = harness(h.store).api;
-  assert.equal(loaded.getAll().items.length, 3);
+  assert.equal(loaded.getAll().items.length, 4);
   assert.equal(loaded.getDefault().name, '새 이름');
   assert.equal(loaded.getDefault().command, 'claude --model sonnet');
   const copy = loaded.getAll(); copy.items.length = 0;
-  assert.equal(loaded.getAll().items.length, 3, 'reading does not expose mutable settings');
+  assert.equal(loaded.getAll().items.length, 4, 'reading does not expose mutable settings');
 });
 
 test('removing every tool remains empty after reload; removed defaults fall back', () => {
@@ -101,4 +136,28 @@ test('PowerShell starts directly, and a live pane cannot be replaced by a launch
   h.view.sessionId = 'live'; h.context.state.runningSessionIds.add('live');
   await assert.rejects(h.api.launch(h.view, 'codex'), /이미 실행/);
   assert.equal(h.calls.length, 1);
+});
+
+test('disabled launcher and default survive editing another profile', () => {
+  const h = harness();
+  const saved = h.api.save(h.api.getAll());
+  const key = [...h.store.keys()][0];
+  const gemini = {id:'gemini',name:'Personal',command:'gemini --debug',icon:'gemini'};
+  saved.items.unshift(gemini);
+  saved.defaultId = gemini.id;
+  h.store.set(key, JSON.stringify(saved));
+  const api = harness(h.store).api;
+  const draft = api.getAll();
+  assert.equal(api.getDefault(),null);
+  assert.equal(draft.items.some(p => p.id === gemini.id),false);
+  draft.items[0].name = 'custom';
+  api.save(draft);
+  const stored = JSON.parse(h.store.get(key));
+  assert.equal(stored.defaultId,gemini.id);
+  assert.deepEqual(stored.items[0],gemini);
+  assert.equal(stored.items[1].name,'custom');
+  for (const command of ['Gemini.cmd --debug', '& "C:\\my cli\\gemini.exe"']) {
+    draft.items[0].command = command;
+    assert.throws(() => api.save(draft), /disabled/);
+  }
 });

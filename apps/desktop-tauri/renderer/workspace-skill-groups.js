@@ -1,6 +1,40 @@
 "use strict";
 
-window.wincmuxSkillGroups = function(dialog, { center, work, status, library, showView, applied, rowIcon, readLibraryDocument, confirmSize }) {
+// Shared skill target metadata. Single targets come from window.wincmuxProviders (skillProvider),
+// falling back to Claude/Codex. "both" is the legacy Claude+Codex value and is never extended.
+window.wincmuxSkillTargets = window.wincmuxSkillTargets || (() => {
+  const fallback = { claude:"Claude Code", codex:"Codex", cursor:"Cursor" };
+  const npx = { claude:"claude-code", codex:"codex", cursor:"cursor" };
+  const list = () => {
+    const seen = new Map();
+    for (const p of window.wincmuxProviders || []) {
+      const id = typeof p.skillProvider === "string" ? p.skillProvider.trim() : "";
+      if (id && id !== "both" && p.uiEnabled !== false && !seen.has(id)) seen.set(id, p.label || fallback[id] || id);
+    }
+    if (!seen.size) for (const id of ["claude", "codex"]) seen.set(id, fallback[id]);
+    return [...seen].map(([id, label]) => ({ id, label }));
+  };
+  const label = id => id === "both" ? label("claude") + " + " + label("codex")
+    : list().find(item => item.id === id)?.label || fallback[id] || id || "";
+  const hasBoth = () => list().some(item => item.id === "claude") && list().some(item => item.id === "codex");
+  // Fill a <select> with single targets (+ legacy both when requested and available), keeping the value if possible.
+  const fill = (select, withBoth = true) => {
+    const previous = select.value;
+    const options = list().map(item => new Option(item.label, item.id));
+    if (withBoth && hasBoth()) options.push(new Option(label("both"), "both"));
+    select.replaceChildren(...options);
+    select.value = [...select.options].some(option => option.value === previous) ? previous : select.options[0].value;
+  };
+  const npxAgent = value => {
+    const key = String(value || "").toLowerCase();
+    if (key === "cursor-agent") return "cursor";
+    if (key === "claude-code") return "claude";
+    return list().some(item => item.id === key) ? key : "";
+  };
+  return { list, label, fill, npxAgent, npx };
+})();
+
+window.wincmuxSkillGroups =function(dialog, { center, work, status, library, showView, applied, rowIcon, readLibraryDocument, confirmSize }) {
   const t = key => window.wincmuxI18n.t(key);
   const panel = dialog.querySelector("[data-skill-panel=groups]");
   panel.innerHTML = `
@@ -49,7 +83,7 @@ window.wincmuxSkillGroups = function(dialog, { center, work, status, library, sh
       <p data-group-placement-note role="status"></p>
       <div class="workspace-skill-group-table-scroll">
       <table class="workspace-skill-members workspace-skill-placement-table" aria-label="Installation status">
-        <thead><tr><th scope="col">No.</th><th scope="col">Workspace</th><th scope="col">Claude Code</th><th scope="col">Codex</th></tr></thead>
+        <thead><tr><th scope="col">No.</th><th scope="col">Workspace</th></tr></thead>
         <tbody data-group-placements></tbody>
       </table>
       </div>
@@ -58,11 +92,18 @@ window.wincmuxSkillGroups = function(dialog, { center, work, status, library, sh
     <form data-group-apply data-group-panel="install" hidden>
       <label class="workspace-skill-group-field"><span>Workspace for sharing or installing</span><select data-group-target required></select></label>
       <div class="workspace-skill-group-actions">
-        <label><span>Install for</span> <select data-group-provider><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="both">Claude Code and Codex</option></select></label>
+        <label><span>Install for</span> <select data-group-provider></select></label>
         <button type="submit">Install group</button>
       </div>
     </form>
     </section>`;
+  window.wincmuxSkillTargets.fill(panel.querySelector("[data-group-provider]"));
+  panel.querySelector(".workspace-skill-placement-table thead tr").append(...window.wincmuxSkillTargets.list().map(({ label }) => {
+    const heading = document.createElement("th");
+    heading.scope = "col";
+    heading.textContent = label;
+    return heading;
+  }));
   const modal = document.createElement("dialog");
   modal.className = "workspace-skill-subdialog";
   modal.setAttribute("aria-labelledby", "workspaceSkillCaptureTitle");
@@ -277,7 +318,7 @@ window.wincmuxSkillGroups = function(dialog, { center, work, status, library, sh
       path.textContent = segments.length > 2 ? "…/" + segments.slice(-2).join("/") : placement.path;
       path.title = placement.path;
       location.append(label, path);
-      for (const [agent, label] of [["claude","Claude Code"],["codex","Codex"]]) {
+      for (const { id:agent, label } of window.wincmuxSkillTargets.list()) {
         const cell = row.insertCell();
         const key = placementKey(placement.id, agent);
         const error = placementErrors.get(key);
@@ -607,7 +648,7 @@ window.wincmuxSkillGroups = function(dialog, { center, work, status, library, sh
       await loadInventory();
       if (direct) {
         if (!errors.length) {
-          window.wincmuxToast.show([`✓ ${message}`, workspaceName, provider === "claude" ? "Claude Code" : "Codex"].join(" · "), "info", dialog);
+          window.wincmuxToast.show([`✓ ${message}`, workspaceName, window.wincmuxSkillTargets.label(provider)].join(" · "), "info", dialog);
         }
         if (restoreFocus) {
           const row = [...get("[data-group-placements]").rows].find(row => row.dataset.workspaceId === workspace_id);

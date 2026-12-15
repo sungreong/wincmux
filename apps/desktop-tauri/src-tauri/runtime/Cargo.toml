@@ -1,6 +1,6 @@
 [package]
 name = "wincmux-runtime"
-version = "0.2.233"
+version = "0.2.248"
 edition = "2021"
 
 [[bin]]

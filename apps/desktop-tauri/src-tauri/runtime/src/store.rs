@@ -377,18 +377,33 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
         }
         "session.group.set" => {
             let ws = text(p, "workspace_id")?;
-            let sid = text(p, "session_id")?;
             let gid = text(p, "group_id")?;
-            let count: i64 = db.query_row("SELECT count(*) FROM sessions s JOIN pane_groups g ON s.workspace_id=g.workspace_id WHERE s.workspace_id=? AND s.id=? AND g.id=?",params![ws,sid,gid], |r| r.get(0))?;
-            if count != 1 {
-                return Err("session or group not found in workspace".into());
+            let sessions = if let Some(ids) = p.get("session_ids") {
+                ids.as_array()
+                    .filter(|ids| !ids.is_empty())
+                    .ok_or("session_ids must be a nonempty array")?
+                    .iter()
+                    .map(|id| id.as_str().ok_or("session_ids must contain strings"))
+                    .collect::<std::result::Result<Vec<_>, _>>()?
+            } else {
+                vec![text(p, "session_id")?]
+            };
+            let tx = db.unchecked_transaction()?;
+            for sid in sessions {
+                let changed = tx.execute(
+                    &format!("INSERT INTO session_group_bindings(workspace_id,session_id,group_id,updated_at)
+                              SELECT s.workspace_id,s.id,g.id,{NOW} FROM sessions s
+                              JOIN pane_groups g ON g.workspace_id=s.workspace_id
+                              WHERE s.workspace_id=? AND s.id=? AND g.id=?
+                              ON CONFLICT(workspace_id,session_id)
+                              DO UPDATE SET group_id=excluded.group_id,updated_at=excluded.updated_at"),
+                    params![ws,sid,gid],
+                )?;
+                if changed != 1 {
+                    return Err("session or group not found in workspace".into());
+                }
             }
-            db.execute(
-                &format!("INSERT INTO session_group_bindings(workspace_id,session_id,group_id,updated_at)
-                          VALUES(?,?,?,{NOW}) ON CONFLICT(workspace_id,session_id)
-                          DO UPDATE SET group_id=excluded.group_id,updated_at=excluded.updated_at"),
-                params![ws,sid,gid],
-            )?;
+            tx.commit()?;
             Ok(ok)
         }
         "session.group.list" => {
@@ -443,9 +458,17 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
             json!({"bindings":rows(db,"SELECT b.pane_id,b.session_id,s.spawn_cmd,s.spawn_args,s.spawn_cwd
                 FROM pane_session_bindings b LEFT JOIN sessions s ON s.id=b.session_id WHERE b.workspace_id=?",[text(p,"workspace_id")?])?}),
         ),
-        "ai.sessions" => Ok(
-            json!({"sessions":rows(db,"SELECT * FROM ai_sessions WHERE workspace_id=? ORDER BY detected_at DESC LIMIT 50",[text(p,"workspace_id")?])?}),
-        ),
+        "ai.sessions" => {
+            let mut sessions = rows(
+                db,
+                "SELECT * FROM ai_sessions WHERE workspace_id=? ORDER BY detected_at DESC LIMIT 50",
+                [text(p, "workspace_id")?],
+            )?;
+            sessions.retain(|row| {
+                crate::providers::require_enabled(row["tool"].as_str().unwrap_or("")).is_ok()
+            });
+            Ok(json!({"sessions":sessions}))
+        }
         "ai.session.delete" => Ok(
             json!({"ok":true,"deleted":db.execute("DELETE FROM ai_sessions WHERE id=?",[text(p,"ai_session_id")?])?}),
         ),
@@ -585,7 +608,7 @@ fn notification(db: &Connection, id: &str) -> Result<Value> {
 pub fn resume_context(provider: &Value, conversation: &Value, profile: &Value) -> Option<Value> {
     let tool = provider
         .as_str()
-        .filter(|tool| matches!(*tool, "claude" | "codex"))?;
+        .filter(|tool| crate::providers::get(tool).and_then(|p| p.resume).is_some())?;
     let id = Uuid::parse_str(conversation.as_str()?).ok()?;
     let profile = match profile {
         Value::Null => None,
@@ -616,11 +639,13 @@ fn notice_resume_target(db: &Connection, notice: &Value) -> Result<Value> {
         .unwrap_or_default()
         .split_ascii_whitespace()
         .collect();
-    let (tool, id) = match command.as_slice() {
-        ["claude", "--resume", id] => ("claude", id),
-        ["codex", "resume", id] => ("codex", id),
-        _ => return Ok(Value::Null),
+    let [tool, flag, id] = command.as_slice() else {
+        return Ok(Value::Null);
     };
+    if crate::providers::get(tool).and_then(|p| p.resume) != Some(*flag) {
+        return Ok(Value::Null);
+    }
+    let tool = *tool;
     if entry["tool"] != tool {
         return Ok(Value::Null);
     }
@@ -664,6 +689,58 @@ pub fn add_notification(db: &Connection, p: &Value) -> Result<(Value, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_group_batch_moves_atomically() -> Result<()> {
+        let db = open(Path::new(":memory:"))?;
+        let ws = dispatch(
+            &db,
+            "workspace.create",
+            &json!({"name":"Move terminals","path":std::env::temp_dir()}),
+        )?;
+        let workspace = text(&ws["workspace"], "id")?;
+        let destination = dispatch(
+            &db,
+            "group.create",
+            &json!({"workspace_id":workspace,"name":"Destination"}),
+        )?;
+        let group = text(&destination["group"], "id")?;
+        let original = default_group(&db, workspace)?;
+        let first = id();
+        let second = id();
+        for session in [&first, &second] {
+            db.execute(
+                &format!("INSERT INTO sessions(id,workspace_id,pid,status,started_at) VALUES(?,?,1,'running',{NOW})"),
+                params![session, workspace],
+            )?;
+        }
+        let bindings = || {
+            dispatch(
+                &db,
+                "session.group.list",
+                &json!({"workspace_id":workspace}),
+            )
+        };
+        let move_sessions = |sessions: Value| {
+            dispatch(
+                &db,
+                "session.group.set",
+                &json!({"workspace_id":workspace,"group_id":group,"session_ids":sessions}),
+            )
+        };
+        assert!(move_sessions(json!([first, "missing"])).is_err());
+        assert!(bindings()?["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["group_id"] == original));
+        move_sessions(json!([first, second]))?;
+        let bindings = bindings()?;
+        let rows = bindings["bindings"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row["group_id"] == group));
+        Ok(())
+    }
 
     #[test]
     fn notification_recovers_only_one_valid_target_for_its_terminal() -> Result<()> {

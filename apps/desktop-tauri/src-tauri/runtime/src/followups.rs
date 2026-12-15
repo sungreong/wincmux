@@ -82,7 +82,7 @@ pub(crate) fn prune_completed(db: &Connection, keep: Option<&str>) {
                                ORDER BY updated_at DESC,rowid DESC LIMIT 100)",
         [keep],
     ) {
-        crate::platform::log(&format!("completed follow-up cleanup failed: {err}"));
+        crate::platform::log_failure(crate::platform::Failure::FollowupCleanup, &err);
     }
 }
 pub fn pause(db: &Connection, id: &str, now: i64) -> Result<Value> {
@@ -117,7 +117,16 @@ fn status_result(db: &Connection, id: &str, next: &str) -> Result<Value> {
 }
 
 pub fn due(db: &Connection, now: i64) -> Result<Vec<Value>> {
-    store::rows(db, "SELECT * FROM agent_followups WHERE status='pending' AND due_at<=? ORDER BY rowid LIMIT 20", [now])
+    // Readiness may change while processing a batch. Only try the first due
+    // item per queue so a later paste cannot overtake a blocked one.
+    store::rows(
+        db,
+        "SELECT * FROM agent_followups WHERE rowid IN (
+        SELECT MIN(rowid) FROM agent_followups WHERE status='pending' AND due_at<=?
+        GROUP BY session_id, delivery_mode
+    ) ORDER BY rowid LIMIT 20",
+        [now],
+    )
 }
 
 pub fn pending_by_id(db: &Connection, id: &str) -> Result<Value> {
@@ -180,6 +189,33 @@ pub fn fail_agent(db: &Connection, sid: &str, now: i64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn due_keeps_fifo_when_a_composer_becomes_ready_mid_batch() -> Result<()> {
+        let db = store::open(std::path::Path::new(":memory:"))?;
+        for (sid, prompt) in [("a", "first"), ("a", "second"), ("b", "other pane")] {
+            schedule(
+                &db,
+                sid,
+                "w",
+                "terminal",
+                "a",
+                (1, 1),
+                prompt,
+                1,
+                1,
+                "when_ready",
+                0,
+            )?;
+        }
+        let batch = due(&db, 1)?;
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0]["prompt"], "first");
+        assert_eq!(batch[1]["prompt"], "other pane");
+        pause(&db, batch[0]["id"].as_str().unwrap(), 1)?;
+        assert_eq!(due(&db, 1)?[0]["prompt"], "second");
+        Ok(())
+    }
 
     #[test]
     fn completed_followups_leave_the_queue_and_history_is_bounded() -> Result<()> {

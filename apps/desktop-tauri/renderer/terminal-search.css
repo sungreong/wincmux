@@ -5,6 +5,49 @@
 .terminal-search button { min-width: 25px; padding: 3px 5px; border: 1px solid #4c607c; border-radius: 4px; background: #243449; color: #e6ecf5; cursor: pointer; }
 .terminal-search label { display: flex; align-items: center; gap: 2px; white-space: nowrap; }
 .terminal-search label input { margin: 0; }
-.terminal-copy-button { flex: none; min-width: 32px; padding: 3px 6px; border: 1px solid var(--border-default,#40516a); border-radius: 4px; color: var(--text-primary,#edf2f8); background: var(--surface-input,#18212e); white-space: nowrap; cursor: pointer; }
+.terminal-copy-button { flex: none; display: inline-grid; place-items: center; width: 28px; min-width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 6px; color: var(--text-secondary,#b9c7dc); background: transparent; cursor: pointer; }
+.terminal-copy-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.terminal-copy-button:hover { color: var(--text-primary,#edf2f8); background: var(--surface-hover,#25354d); }
+.terminal-copy-button:focus-visible { outline: 2px solid var(--accent,#6ea8fe); outline-offset: 1px; }
 .terminal-selection-copy { position: fixed; inset: auto; margin: 0; padding: 5px 12px; border: 1px solid #7896ba; border-radius: 5px; background: #25354a; color: #edf4ff; box-shadow: 0 3px 12px #0006; font: 12px system-ui,sans-serif; cursor: pointer; }
 .terminal-copy-notice { position: absolute; z-index: 8; right: 8px; bottom: 8px; max-width: calc(100% - 16px); box-sizing: border-box; padding: 6px 9px; border: 1px solid #526b91; border-radius: 5px; background: #18212e; color: #e9f0fa; font: 12px/1.45 system-ui,sans-serif; pointer-events: none; }
+.terminal-scroll-jump:not([hidden]) {
+  position: absolute;
+  z-index: 4;
+  inset-block: 0;
+  inset-inline-end: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  block-size: min(62px, 100%);
+  margin-block: auto;
+}
+.terminal-scroll-jump button {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  flex: 1 1 0;
+  inline-size: 30px;
+  min-block-size: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-panel);
+  cursor: pointer;
+}
+.terminal-scroll-jump button:hover, .terminal-scroll-jump button:focus-visible {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+.terminal-scroll-jump button:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.terminal-scroll-jump svg {
+  inline-size: 16px;
+  max-block-size: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

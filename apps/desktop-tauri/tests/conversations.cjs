@@ -155,6 +155,26 @@ async function run() {
     await cdp.eval(`(()=>{const f=document.getElementById('conversationFavorites');f.checked=true;f.dispatchEvent(new Event('change'));})()`);
     assert.equal(await cdp.eval('document.querySelector(".conversation-row").dataset.provider'),'codex','favorite persists');
     assert.equal(fs.readFileSync(original.file,'utf8'),original.body,'original Claude transcript untouched');
+    const cursorId=randomUUID();
+    await cdp.eval(`(()=>{
+      const originalRpc=rpc;
+      rpc=async(method,params)=>{
+        const result=await originalRpc(method,params);
+        if(method==='conversation.list') result.items.push({...result.items[0],id:'${cursorId}',provider:'cursor-agent',title:'Cursor 대화 이어하기'});
+        return result;
+      };
+      document.getElementById('conversationFavorites').click();
+      const filter=document.getElementById('conversationProvider');
+      filter.value='cursor-agent';
+      filter.dispatchEvent(new Event('change'));
+      document.querySelector('#conversationDialog [data-action="refresh"]').click();
+    })()`);
+    await until(()=>cdp.eval(`document.querySelector('.conversation-row')?.dataset.id==='${cursorId}'`),'Cursor project history');
+    assert.equal(await cdp.eval('document.querySelectorAll(".conversation-row").length'),1);
+    assert.equal(await cdp.eval(`document.querySelector('[data-picker="cursor-agent"]').title`),'cursor-agent --resume');
+    assert.ok(await cdp.eval(`document.querySelector('.conversation-list').textContent.includes('Cursor 대화 이어하기')`));
+    const cursorShot=await cdp.request('Page.captureScreenshot',{format:'png',fromSurface:true});
+    fs.writeFileSync(path.join(artifacts,'cursor-history.png'),Buffer.from(cursorShot.data,'base64'));
     console.log(JSON.stringify({projectScope:true,childScope:true,search:true,providerFilter:true,escapedTitle:true,refresh:true,claudeResume:true,codexResume:true,exactWorkingDirectory:true,doubleClickGuard:true,liveSessionPreserved:true,hidden:true,favorite:true,dateFilter:true,timeSort:true,fileSizeSort:true,pagination:true,compact:true,originalUnchanged:true,artifacts},null,2));
   } finally {
     if(cdp){await cdp.eval("rpc('runtime.shutdown_all',{confirmed:true})").catch(()=>{});cdp.close();}

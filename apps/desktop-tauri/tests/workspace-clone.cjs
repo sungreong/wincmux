@@ -73,20 +73,34 @@ module.exports = async function verifyClone(cdp,temp) {
         api.save({...saved,items:[...saved.items,...extra]});
         const strip=[...document.querySelectorAll(".launch-tool-strip")].find(el=>el.offsetWidth);
         const cards=[...strip.querySelectorAll("button[data-profile-id]")];
-        const wide=cards.map(card=>card.getBoundingClientRect());
-        const fourPerRow=wide.every((r,i)=>i%4===0 ? !i || r.top>wide[i-1].top : r.top===wide[i-1].top);
+        // Greedy wrap expected from measured widths (8px gap, strip padding excluded), compared with the real rows.
+        const rows=()=>{
+          const style=getComputedStyle(strip),avail=strip.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+          const rects=[...strip.children].map(item=>item.getBoundingClientRect());
+          let x=0,row=0;const expected=rects.map((r,i)=>{if(i&&x+8+r.width>avail+.5){row++;x=0}else if(i)x+=8;x+=r.width;return row});
+          const actual=[];rects.forEach((r,i)=>actual.push(i?(r.top<=rects[i-1].top+1?actual[i-1]:actual[i-1]+1):0));
+          return {ok:JSON.stringify(expected)===JSON.stringify(actual),perRow:Math.max(...expected)>=0?expected.filter(n=>n===0).length:0,rects};
+        };
+        const sized=cards.every(card=>{const r=card.getBoundingClientRect(),compact=card.dataset.compact==="true";
+          return compact?(r.width===44&&r.height===44):(r.width===76&&r.height===76)});
+        const compactCount=cards.filter(card=>card.dataset.compact==="true").length;
+        const wide=rows();
+        const wideOk=wide.ok&&wide.perRow>=4&&sized&&compactCount===4;
         strip.style.width="240px";
-        const rects=cards.map(card=>card.getBoundingClientRect());
+        const narrow=rows();
         cards.at(-1).focus();
         const claudeName=strip.querySelector('[data-profile-id="claude"] .launch-profile-name');
         const last=cards.at(-1).getBoundingClientRect();
         const edge=strip.getBoundingClientRect();
-        return fourPerRow && claudeName.scrollWidth<=claudeName.clientWidth && cards.length===40
-          && rects.every((r,i)=>r.width===76 && r.height===76 && (i%2 ? r.top===rects[i-1].top : !i || r.top>rects[i-1].top))
+        const custom=cards.filter(card=>card.dataset.compact!=="true");
+        const customNames=custom.every(card=>card.querySelector(".launch-profile-name").getBoundingClientRect().width>1);
+        return wideOk && narrow.ok && narrow.perRow<=wide.perRow && sized && cards.length===40 && custom.length===36 && customNames
+          && narrow.rects.every(r=>r.right<=edge.right+1)
+          && claudeName.getBoundingClientRect().width<=1 && claudeName.textContent.includes("Claude")
           && strip.scrollWidth<=strip.clientWidth && document.activeElement===cards.at(-1) && last.right<=edge.right+1;
       } finally { api.save(saved); }
     })()`);
-    assert.ok(stripResult,"40 square launchers wrap four per row, or two at 240px, with keyboard access");
+    assert.ok(stripResult,"4 icon-only 44px built-ins plus 76px custom launchers wrap by width, with keyboard access");
     const original=await ev("wincmuxLaunchProfiles.getAll()");
     try {
       const examples=[{id:"qa-review",name:"Review",icon:"terminal",command:"qa-review"},{id:"qa-build",name:"Build",icon:"bolt",command:"qa-build"}];

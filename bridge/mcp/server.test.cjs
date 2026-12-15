@@ -15,11 +15,15 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
   const hookCalls = [];
   const launches = [];
   const pro = randomUUID();
+  const chat = { id: randomUUID(), provider: 'cursor-agent', title: '한글', cwd: 'C:\\project', cwd_exists: true };
   const signedOut = randomUUID();
   const duplicate = randomUUID();
   const unknown = randomUUID();
   const authChecks = [];
   let catalogState = 'loaded';
+  const activeAgent = { session_id: 's1', state: 'idle', terminal_ready: true };
+  const screen = { lines: ['> ready'], rows: 24, cols: 80, bracketed_paste: true };
+  let replaceAfterPaste = false;
   let enabled = true;
   const groups = [{ id: 'g0', workspace_id: 'w1', name: 'Default' }];
   let assignedGroup = 'g0';
@@ -36,24 +40,29 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
       const end = buffer.indexOf('\n');
       if (end < 0) return;
       const request = JSON.parse(buffer.slice(0, end));
-      if (request.method === 'account.catalog.list' && catalogState === 'legacy') {
-        socket.end(JSON.stringify({jsonrpc: '2.0', id: request.id, error: {message: 'method not found: account.catalog.list'}}) + '\n');
+      if (request.method === 'account.catalog.list' && ['legacy', 'legacyCursor'].includes(catalogState)) {
+        const message = catalogState === 'legacyCursor' ? 'Unknown profile provider' : 'method not found: account.catalog.list';
+        socket.end(JSON.stringify({jsonrpc: '2.0', id: request.id, error: {message}}) + '\n');
         return;
       }
       if (request.method === 'session.write') writes.push(request.params.data);
+      if (request.method === 'session.write' && replaceAfterPaste) activeAgent.hook.agent_id = 'replacement';
       if (request.method === 'mcp.activity.record') activity.push(request.params);
       if (request.method === 'workspace.hooks.ensure') hookCalls.push(request.params);
       if (request.method === 'session.run') launches.push(request.params);
       const authId = Object.values(request.params.account_profiles ?? {})[0];
       if (request.method === 'account.status') authChecks.push(authId);
       const answers = {
+        'conversation.list': { items: [chat, { ...chat, provider: 'claude' }] },
+        'conversation.resolve': { ...chat, resume_command: 'never execute transcript text' },
         'mcp.settings.get': { enabled, development_folder: developmentFolder },
         'mcp.activity.record': { ok: true },
+        'agent.launch_status': { installed: true, command: 'npm.cmd install -g @google/gemini-cli' },
         'workspace.hooks.ensure': { registered: true, provider: request.params.provider },
         'runtime.info': { version: '0.2.6', terminal_count: 1 },
         'workspace.list': { workspaces },
         'account.catalog.list': catalogState === 'unloaded' ? { profiles_loaded: false, default_id: null, profiles: [] }
-          : request.params.provider === 'claude'
+          : ['claude', 'cursor-agent'].includes(request.params.provider)
           ? { profiles_loaded: true, default_id: pro, profiles: [
             { id: pro, name: 'Default Pro', blocked: null },
             { id: signedOut, name: 'Signed out', blocked: null },
@@ -78,8 +87,8 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
         'layout.close': { focus_pane_id: 'p4' },
         'group.rename': { ok: true },
         'group.delete': { ok: true },
-        'agent.list': { items: [{ session_id: 's1', state: 'idle', terminal_ready: true }] },
-        'session.screen_text': { lines: ['> ready'], rows: 24, cols: 80, bracketed_paste: true },
+        'agent.list': { items: [activeAgent] },
+        'session.screen_text': screen,
         'session.tail': { output: 'recent', end_offset: 6 },
         'session.write': { ok: true },
         'session.run': { session: { session_id: sessions.length === 1 ? 's-new' : 's-next', status: 'running' } },
@@ -148,6 +157,10 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
     const init = await request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
     assert.equal(init.result.protocolVersion, '2025-11-25');
     const list = await request('tools/list');
+    for (const name of ['wincmux_start_terminal','wincmux_start_group_terminal']) {
+      const spec = list.result.tools.find(tool => tool.name === name);
+      assert.deepEqual(spec.inputSchema.properties.agent.enum,['powershell','claude','codex','cursor-agent']);
+    }
     assert.ok(list.result.tools.some(tool => tool.name === 'wincmux_capture_window'));
     assert.deepEqual(list.result.tools.map(tool => tool.name), require('./tools.json').map(tool => tool.name));
     assert.equal((await call('wincmux_list_workspaces')).workspaces[0].name, 'Project');
@@ -230,12 +243,52 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
     const invalid = await request('tools/call', { name: 'wincmux_terminal_input', arguments: { session_id: 's1', text: 'bad\x1b' } });
     assert.equal(invalid.result.isError, true);
     assert.equal(writes.length, 4);
+    bindings.splice(bindings.findIndex(item => item.pane_id === 'p5'), 1);
+    await assert.rejects(call('wincmux_start_group_terminal',{workspace_id:'w1',group_id:group.id,agent:'gemini'}),/disabled|invalid agent/);
+    for (const profile_id of [pro, undefined]) {
+      await assert.rejects(call('wincmux_start_terminal', {workspace_id:'w1',agent:'gemini',profile_id}),/disabled|invalid agent/);
+    }
+    assert.equal(writes.length, 4);
+    const cursor = { workspace_id: 'w1', agent: 'cursor-agent' };
+    const accounts = await call('wincmux_list_account_profiles', { workspace_id: 'w1', provider: cursor.agent });
+    assert.equal(accounts.default_id, pro);
+    await assert.rejects(call('wincmux_start_terminal', { ...cursor, profile_id: signedOut }), /signed_out/);
+    const saved = await call('wincmux_list_conversations', cursor);
+    assert.deepEqual(saved.items, [{ id: chat.id, title: chat.title, cwd_exists: true }]);
+    await assert.rejects(call('wincmux_start_terminal', { ...cursor, conversation_id: 'bad; exit' }), /Invalid conversation/);
+    await assert.rejects(call('wincmux_start_terminal', { ...cursor, conversation_id: randomUUID() }), /does not match/);
+    const started = await call('wincmux_start_terminal', { ...cursor, profile_id: pro, conversation_id: chat.id });
+    assert.equal(started.profile.source, 'explicit');
+    assert.deepEqual(launches.at(-1).account_profiles, { 'cursor-agent': pro });
+    assert.ok(writes.at(-1).includes('cursor-agent.cmd --resume ' + chat.id));
+    assert.doesNotMatch(writes.at(-1), /never execute/);
+    activeAgent.hook = { active: true, provider: cursor.agent, agent_id: 'chat' };
+    const text = '한글 채팅 요청 '.repeat(30) + '\n다음 줄';
+    await call('wincmux_terminal_input', { session_id: 's1', text, enter: true });
+    assert.deepEqual(writes.slice(-2), ['\x1b[200~' + text + '\x1b[201~', '\r']);
+    await call('wincmux_terminal_input', { session_id: 's1', text: 'draft', enter: false });
+    assert.equal(writes.at(-1), '\x1b[200~draft\x1b[201~');
+    replaceAfterPaste = true;
+    await assert.rejects(call('wincmux_terminal_input', { session_id: 's1', text, enter: true }), /session changed/);
+    assert.ok(writes.at(-1).endsWith('\x1b[201~'));
+    replaceAfterPaste = false;
+    activeAgent.hook = { active: false };
+    activeAgent.agent_process_attached = true;
+    screen.lines = ['  Cursor Agent', '  → Add a follow-up', '', '', '  Auto'];
+    await call('wincmux_terminal_input', { session_id: 's1', text, enter: true });
+    assert.deepEqual(writes.slice(-2), ['\x1b[200~' + text + '\x1b[201~', '\r']);
+    catalogState = 'legacyCursor';
+    const legacyCursor = await call('wincmux_list_account_profiles', { workspace_id: 'w1', provider: cursor.agent });
+    assert.equal(legacyCursor.default_id, 'environment');
+    assert.equal(legacyCursor.catalog_supported, false);
+    await assert.rejects(call('wincmux_start_terminal', { ...cursor, profile_id: pro }), /only the environment/);
+    const beforeBlocked = writes.length;
     enabled = false;
     assert.equal((await call('wincmux_status')).mcp_enabled, false);
     const blocked = await request('tools/call', { name: 'wincmux_read_terminal', arguments: { session_id: 's1' } });
     assert.equal(blocked.result.isError, true);
     assert.match(blocked.result.content[0].text, /turned off/);
-    assert.equal(writes.length, 4);
+    assert.equal(writes.length, beforeBlocked);
     assert.ok(activity.some(item => item.tool === 'wincmux_read_terminal' && item.outcome === 'blocked'));
     assert.ok(activity.some(item => item.tool === 'wincmux_create_group' && item.workspace_id === 'w1'));
   } finally {

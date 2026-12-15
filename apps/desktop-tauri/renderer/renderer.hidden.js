@@ -172,11 +172,15 @@ function setHiddenPaneHandlers(handlers = {}) {
   }
 }
 
-function closeHiddenPanesPopover() {
+function closeHiddenPanesPopover(restoreFocus = false) {
   if (!hiddenPanesPopover) {
     return;
   }
+  const wasOpen = hiddenPanesPopover.classList.contains("open");
+  const focusInside = hiddenPanesPopover.contains(document.activeElement);
   hiddenPanesPopover.classList.remove("open");
+  hiddenPanesBtn?.setAttribute("aria-expanded", "false");
+  if (wasOpen && (restoreFocus || focusInside)) hiddenPanesBtn?.focus();
   hiddenPanesPopover.style.left = "";
   hiddenPanesPopover.style.top = "";
   hiddenPanesPopover.style.width = "";
@@ -198,7 +202,12 @@ function toggleHiddenPanesPopover(force) {
   renderHiddenPanesPopover();
   ensureHiddenPanesPortal();
   hiddenPanesPopover.classList.add("open");
+  hiddenPanesPopover.setAttribute("role", "dialog");
+  hiddenPanesPopover.setAttribute("aria-label", "Hidden terminals");
+  hiddenPanesBtn?.setAttribute("aria-haspopup", "dialog");
+  hiddenPanesBtn?.setAttribute("aria-expanded", "true");
   positionHiddenPanesPopover();
+  hiddenPanesPopover.querySelector("button")?.focus();
 }
 
 function renderHiddenPanesPopover() {
@@ -256,10 +265,23 @@ function renderHiddenPanesPopover() {
     const actions = document.createElement("div");
     actions.className = "hidden-pane-actions";
 
+    // 공통 paneIcon + 기존 텍스트: 아이콘은 방향/종료를 구분하고 글자는 명확한 보조로 유지한다.
+    const setHiddenActionContent = (button, text, icon) => {
+      if (typeof paneIcon === "undefined" || !paneIcon[icon]) { button.textContent = text; return; }
+      const glyph = document.createElement("span");
+      glyph.className = "pane-btn-icon-svg";
+      glyph.setAttribute("aria-hidden", "true");
+      glyph.innerHTML = paneIcon[icon];
+      const label = document.createElement("span");
+      label.className = "pane-btn-label";
+      label.textContent = text;
+      button.replaceChildren(glyph, label);
+    };
     const restoreH = document.createElement("button");
     restoreH.className = "pane-btn";
     restoreH.type = "button";
-    restoreH.textContent = "Restore H";
+    setHiddenActionContent(restoreH, "Restore H", "splitRight");
+    restoreH.title = "Restore beside the current pane (split right)";
     restoreH.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -269,7 +291,8 @@ function renderHiddenPanesPopover() {
     const restoreV = document.createElement("button");
     restoreV.className = "pane-btn";
     restoreV.type = "button";
-    restoreV.textContent = "Restore V";
+    setHiddenActionContent(restoreV, "Restore V", "splitDown");
+    restoreV.title = "Restore below the current pane (split down)";
     restoreV.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -279,7 +302,8 @@ function renderHiddenPanesPopover() {
     const terminate = document.createElement("button");
     terminate.className = "pane-btn pane-btn-danger";
     terminate.type = "button";
-    terminate.textContent = "Terminate";
+    setHiddenActionContent(terminate, "Terminate", "closeSession");
+    terminate.title = "End this hidden session and discard it";
     terminate.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -335,8 +359,9 @@ function bindHiddenPaneUi() {
   });
 
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") {
-      closeHiddenPanesPopover();
+    if (ev.key === "Escape" && hiddenPanesPopover?.classList.contains("open")) {
+      ev.preventDefault();
+      closeHiddenPanesPopover(true);
     }
   });
 

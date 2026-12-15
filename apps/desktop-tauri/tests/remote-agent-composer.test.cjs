@@ -9,11 +9,13 @@ class Element {
     this.tag = tag;
     this.children = [];
     this.listeners = {};
+    this.dataset = {};
     this.value = '';
     this.classList = { add() {} };
   }
   append(...children) { this.children.push(...children); }
   focus() {}
+  hidePopover() {}
   remove() { this.removed = true; }
   setAttribute(name, value) { this[name] = value; }
   addEventListener(name, callback) { this.listeners[name] = callback; }
@@ -24,12 +26,14 @@ class Element {
 
 function composer(seed, provider = 'codex') {
   const window = { addEventListener() {} };
-  const document = { createElement: tag => new Element(tag), documentElement: { lang:'ko' } };
+  const document = { createElement: tag => new Element(tag), createTextNode: textContent => ({ textContent }),
+    querySelectorAll: () => [], documentElement: { lang:'ko' } };
   const entries = new Map();
   if (seed) entries.set('wincmux.agent-command-input.v1', JSON.stringify(seed));
   const localStorage = { getItem:key => entries.get(key) ?? null, setItem:(key,value) => entries.set(key,value) };
   const context = { window, document, localStorage, Event: class { constructor(type) { this.type = type; } } };
-  for (const file of ['agent-command-input.js', 'remote-agent-composer.js']) {
+  window.wincmuxProviders = require('../src-tauri/runtime/src/providers/catalog.json');
+  for (const file of ['pane-icons.js', 'agent-command-input.js', 'remote-agent-composer.js']) {
     vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../renderer', file), 'utf8'), context);
   }
   const calls = [];
@@ -44,6 +48,12 @@ function composer(seed, provider = 'codex') {
   return { view:window.wincmuxRemoteComposer((action, payload) => { calls.push([action,payload]); return Promise.resolve(); }, button, provider), calls, buttons, entries, commandsApi:window.wincmuxAgentCommandInput };
 }
 
+function childOf(node, className) {
+  const children = (node.children ?? []).filter(item => !item.removed);
+  return children.find(item => item.className?.split(' ').includes(className))
+    ?? children.map(item => childOf(item, className)).find(Boolean);
+}
+
 function controls(view) {
   const panel = view.panel.children.find(item => item.className === 'agent-command-tools');
   const row = panel.children.find(item => item.className === 'agent-command-row');
@@ -52,9 +62,8 @@ function controls(view) {
 
 test('switches an invalid CLI draft to a message without opening the command list', async () => {
   const { view, calls, buttons } = composer({ codex:{ mode:'command', items:[] } });
-  const input = view.panel.children.find(item => item.tag === 'textarea');
-  const actions = view.panel.children.find(item => item.className === 'remote-composer-actions');
-  const modes = actions.children.find(item => item.className === 'agent-input-modes');
+  const input = childOf(view.panel, 'composer-entry').children[0];
+  const modes = childOf(view.panel, 'agent-input-modes');
   const submit = buttons.find(item => item.label === '전송 / 대기열');
   const status = view.panel.children.find(item => item.className === 'remote-composer-message');
   input.value = '안녕';
@@ -64,7 +73,7 @@ test('switches an invalid CLI draft to a message without opening the command lis
   modes.children[0].dispatchEvent({ type:'click' });
   assert.equal(status.hidden, true);
   assert.equal(modes.children[0]['aria-pressed'], 'true');
-  assert.equal(submit.textContent, '전송 / 대기열');
+  assert.equal(childOf(submit, 'composer-submit-label').textContent, '전송 / 대기열');
   assert.equal(input.value, '안녕');
   assert.equal(calls.length, 0);
   await submit.click();
@@ -74,7 +83,7 @@ test('switches an invalid CLI draft to a message without opening the command lis
 
 test('saved slash command goes directly to ready agent in command mode', async () => {
   const { view, calls, buttons, entries } = composer();
-  const input = view.panel.children.find(item => item.tag === 'textarea');
+  const input = childOf(view.panel, 'composer-entry').children[0];
   const { mode, saved, add, remove, description } = controls(view);
   input.value = '/goal';
   description.value = '내 목표 설명';
@@ -100,7 +109,7 @@ test('saved slash command goes directly to ready agent in command mode', async (
 
 test('unknown skill remains executable and legacy favorites can receive descriptions', async () => {
   const { view, calls, buttons, entries } = composer({ codex:{ mode:'message', items:['$my-skill'] } });
-  const input = view.panel.children.find(item => item.tag === 'textarea');
+  const input = childOf(view.panel, 'composer-entry').children[0];
   const { saved, add, description } = controls(view);
   saved.value = '$my-skill';
   saved.dispatchEvent({ type:'change' });
@@ -136,7 +145,7 @@ test('workspace skill metadata becomes agent-specific commands without registrat
 
 test('slash text in message mode is marked as ordinary message', async () => {
   const { view, calls, buttons } = composer();
-  const input = view.panel.children.find(item => item.tag === 'textarea');
+  const input = childOf(view.panel, 'composer-entry').children[0];
   input.value = '/goal';
   buttons.find(item => item.label === '전송 / 대기열').click();
   await new Promise(resolve => setImmediate(resolve));
@@ -148,7 +157,7 @@ test('Gemini hides agent commands and ignores a saved CLI mode', async () => {
   const { view, calls, buttons } = composer({ codex:{ mode:'command', items:[] } }, 'gemini');
   const panel = view.panel.children.find(item => item.className === 'agent-command-tools');
   assert.equal(panel.hidden, true);
-  const input = view.panel.children.find(item => item.tag === 'textarea');
+  const input = childOf(view.panel, 'composer-entry').children[0];
   input.value = '/goal';
   buttons.find(item => item.label === '전송 / 대기열').click();
   await new Promise(resolve => setImmediate(resolve));
@@ -167,7 +176,7 @@ test('agent handoff removes empty composer and blocks future submissions', () =>
 
 test('agent handoff preserves an unsent draft for copying', () => {
   const { view } = composer();
-  const input = view.panel.children.find(item => item.tag === 'textarea');
+  const input = childOf(view.panel, 'composer-entry').children[0];
   input.value = 'unfinished question';
   view.handoff();
   assert.equal(view.panel.removed, undefined);
@@ -193,18 +202,18 @@ test('send label follows prompt readiness and waiting messages', () => {
   const submit = buttons.find(item => item.label === '전송 / 대기열');
   for (const [ready, empty, label] of [[false,false,'대기열에 추가'],[true,true,'전송'],[true,false,'대기열에 추가']]) {
     view.update({state:ready ? 'idle' : 'working', terminal_ready:ready, terminal_prompt_empty:empty, queue:[]});
-    assert.equal(submit.textContent,label);
+    assert.equal(childOf(submit, 'composer-submit-label').textContent, label);
   }
 });
 
 test('a draft asks for review only when submission is no longer pending', () => {
   const { view } = composer();
-  const queue = view.panel.children.find(item => item.className === 'remote-composer-queue');
+  const queue = childOf(view.panel, 'remote-composer-queue');
   const entry = { id: 7, preview: 'first line second line', pasted: true };
   view.update({ queue: [{ ...entry, submitting: true }] });
   assert.match(queue.children[0].children[0].textContent, /^전송 중/);
   view.update({ queue: [{ ...entry, submitting: false }] });
   assert.match(queue.children[0].children[0].textContent, /^초안 확인/);
   view.update({ queue: [] });
-  assert.equal(queue.hidden, true);
+  assert.equal(childOf(view.panel, 'composer-queue').hidden, true);
 });

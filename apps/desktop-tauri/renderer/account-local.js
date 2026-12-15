@@ -25,7 +25,7 @@
       if (!split?.second) throw new Error("새 터미널을 만들지 못했습니다.");
       paneId = split.second;
     }
-    const accountAuth = command.startsWith("claude auth login") || command === "codex login --device-auth";
+    const accountAuth = command.startsWith("claude auth login") || command === "codex login --device-auth" || command === "cursor-agent login";
     const sid = await startShellCommandForPane(paneId,command,{workspaceId:ctx.workspace,force:replace,accountAuth,accountProfiles:selected,focusTerm:true});
     if (!accountAuth || !sid) return sid;
     return {focus: async () => {
@@ -52,8 +52,12 @@
       await startSessionForPane(newPane.second,{workspaceId:ctx.workspace,force:true,cmd:argv[0],args:argv.slice(1),cwd:workspaceRowById(ctx.workspace).path,focusTerm:true});
     };
     accounts.manage(ctx, (tool,id,action,email) => {
-      const cmd = tool === "codex" ? (action === "login" ? "codex login --device-auth" : "codex login status") :
-        (action === "login" ? "claude auth login" : "claude auth status");
+      const commands = {
+        claude: { login:"claude auth login", status:"claude auth status" },
+        codex: { login:"codex login --device-auth", status:"codex login status" },
+        "cursor-agent": { login:"cursor-agent login", status:"cursor-agent status" }
+      };
+      const cmd = commands[tool][action];
       const hint = tool === "claude" && /^[a-z0-9_.+@-]+$/i.test(email || "") ? " --email " + email : "";
       return launch(ctx,state.selectedPaneId,cmd + hint,{[tool]:id},false);
     },initial,(tool,id,usage=false)=>rpc("account.status",{tool,usage,account_profiles:{[tool]:id}}));
@@ -80,7 +84,7 @@
         return launch(ctx,paneId,provider,selected,replace);
       }),true,btn,manager);
     }));
-    btn.className = "account-trigger"; btn.hidden = true;
+    btn.className = "account-trigger pane-profile-trigger"; btn.hidden = true;
     parent.append(btn); controls.set(parent,btn);
   }
   function sync(view,tool) {
@@ -92,13 +96,12 @@
     btn.dataset.provider = tool || "";
     if (!btn.hidden) {
       const current = JSON.parse(localStorage.getItem("wincmux.accounts.session."+view.sessionId) || "{}");
-      const text = tool + " · " + accounts.alias(context(),tool,current[tool]) + " ▾";
-      if (btn.textContent !== text) btn.title = btn.textContent = text;
+      accounts.renderPaneTrigger(btn, context(), tool, current[tool]);
     }
   }
   function launchChoice(view,profile,card) {
     const tool = workspaceHookProvider(profile.command);
-    if (!tool) return null;
+    if (!window.wincmuxProviders.some(p => p.id === tool && p.account)) return null;
     const pair = document.createElement("div");
     pair.className = "account-launch-pair";
     const btn = accounts.button("▾",report(() => {

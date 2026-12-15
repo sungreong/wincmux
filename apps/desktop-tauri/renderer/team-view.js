@@ -175,18 +175,36 @@ window.wincmuxTeamView = function ({ directory, inventory, scope, annotate, repo
       }
       return badges;
     }
-    function scopeButton(text, workspace, group = "", rows = []) {
-      const node = button(text, () => { selected = workspace; selectedGroup = group; detailSpace = ""; root.scrollTop = 0; render(); }, key("scope",workspace,group));
+    function scopeButton(text, workspace, group = "", rows = [], kind = "root", target = navigation) {
+      const node = button(null, () => { selected = workspace; selectedGroup = group; detailSpace = ""; root.scrollTop = 0; render(); }, key("scope",workspace,group));
+      node.classList.add("team-nav-row");
+      node.dataset.navKind = kind;
+      const name = element("span", text, "team-nav-name");
+      name.title = text;
+      node.append(name);
+      if (kind !== "root") {
+        const glyph = element("span", null, "team-nav-icon");
+        glyph.setAttribute("aria-hidden", "true");
+        const icon = kind === "group" ? "group" : "folder";
+        if (typeof paneIcon !== "undefined") glyph.innerHTML = paneIcon[icon];
+        node.append(glyph);
+      }
       if (selected === workspace && selectedGroup === group) node.setAttribute("aria-current","true");
-      if (group) node.className = "team-subgroup";
+      else if (kind === "workspace" && selected === workspace) node.classList.add("team-parent-open");
+      if (kind === "group") node.classList.add("team-subgroup");
       node.append(counters(rows,false));
-      navigation.append(node);
+      target.append(node);
     }
     const members = ws => ws.groups.flatMap(group => group.members);
     scopeButton(t("All workspaces"), "", "", spaces.flatMap(members));
     for (const ws of spaces) {
-      scopeButton(ws.name, ws.key, "", members(ws));
-      if (selected === ws.key) for (const group of ws.groups) scopeButton(group.name, ws.key, group.id, group.members);
+      scopeButton(ws.name, ws.key, "", members(ws), "workspace");
+      if (selected !== ws.key) continue;
+      const tree = element("div", null, "team-tree");
+      tree.setAttribute("role", "group");
+      tree.setAttribute("aria-label", ws.name);
+      navigation.append(tree);
+      for (const group of ws.groups) scopeButton(group.name, ws.key, group.id, group.members, "group", tree);
     }
     rail.replaceChildren(navigation);
     for (const [id,label] of [["feed","All tasks"],["cards","Workspace cards"]]) {
@@ -211,7 +229,7 @@ window.wincmuxTeamView = function ({ directory, inventory, scope, annotate, repo
       }
     }
     controls.append(choice("Task status", [["all","All statuses"],["unread","Unread results"],["working","Working"],["idle","Idle"],["completed","Completed"],["attention","Needs attention"]], queryStatus, value => { queryStatus = value; }),
-      choice("Tool", [["all","All tools"],["codex","Codex"],["claude","Claude Code"],["other","Terminal"]], queryTool, value => { queryTool = value; }),
+      choice("Tool", window.wincmuxActivity.toolChoices(), queryTool, value => { queryTool = value; }),
       choice("Sort order",sortOptions,(layout==="feed" && columnOrder) || order,value=>{
         if (value==="pane" || value==="completed") {order=value;columnOrder="";}
         else columnOrder=value;
@@ -323,9 +341,9 @@ window.wincmuxTeamView = function ({ directory, inventory, scope, annotate, repo
         time.title = date.toLocaleString(locale);
         status.append(time);
       }
-      if (row.conversationId && ["codex","claude"].includes(row.conversationProvider || row.provider)) {
-        const caption = row.remoteConversation ? "Open conversation in remote CLI" : (row.conversationProvider || row.provider) === "codex" ? "Open in Codex" : "Open in Claude Desktop";
-        const app = button(t(caption), async () => {
+      const openCaption = window.wincmuxActivity.conversationOpenLabel(row);
+      if (openCaption) {
+        const app = button(t(openCaption), async () => {
           if (opening.has(id)) return;
           opening.add(id);
           app.disabled = true;
@@ -336,7 +354,7 @@ window.wincmuxTeamView = function ({ directory, inventory, scope, annotate, repo
           finally { opening.delete(id); render(); }
         },id+"app");
         app.disabled = !row.conversationId || opening.has(id);
-        app.title = !row.conversationId ? t("No conversation ID yet. Open the terminal to continue.") : t(caption);
+        app.title = !row.conversationId ? t("No conversation ID yet. Open the terminal to continue.") : t(openCaption);
         identity.append(app);
       }
       line.append(identity);
@@ -454,11 +472,28 @@ window.wincmuxTeamView = function ({ directory, inventory, scope, annotate, repo
     }
     marker = "";
   }
+  // 터미널/팀 보기 세그먼트: 18px 공통 아이콘 + 짧은 이름. 좁은 폭에서는 CSS가 이름만 숨기고 aria-label/title이 이름을 유지한다.
+  function modeLabel(node, text, icon) {
+    node.classList.add("mode-segment");
+    node.title = node.dataset.modeTitle || text;
+    node.setAttribute("aria-label", text);
+    const label = element("span", text, "mode-label");
+    if (typeof paneIcon === "undefined" || !paneIcon[icon]) { node.replaceChildren(label); return; }
+    const glyph = element("span", null, "mode-icon");
+    glyph.setAttribute("aria-hidden", "true");
+    glyph.innerHTML = paneIcon[icon];
+    node.replaceChildren(glyph, label);
+  }
+  function modeLabels() {
+    modeLabel(toggle, t("Team view"), "modeTeam");
+    modeLabel(terminalTab, t("Terminal"), "modeTerminal");
+  }
   function labels() {
-    toggle.textContent = t("Team view");
-    terminalTab.textContent = t("Terminal");
+    modeLabels();
     render();
   }
+  // pane-icons.js는 이 파일보다 늦게 로드되므로 로드 완료 후 아이콘을 한 번 더 채운다.
+  window.addEventListener("load", modeLabels, { once: true });
   window.addEventListener("wincmux:languagechange", labels);
   window.addEventListener("storage", event => { if (event.key?.startsWith("wincmux.team.alias.")) render(); });
   labels();

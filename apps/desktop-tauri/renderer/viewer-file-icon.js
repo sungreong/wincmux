@@ -15,5 +15,9 @@
     const type = config.includes(name) || name.startsWith(".env.") ? "config"
       : name.lastIndexOf(".") > 0 ? extensions.get(name.split(".").pop()) : null;
     node.dataset.fileType = type || "generic";
+    // Extension drives per-language icon colors in viewer-layout.css; names without one keep the type icon.
+    const dot = name.lastIndexOf(".");
+    if (dot > 0 && dot < name.length - 1) node.dataset.fileExt = name.slice(dot + 1);
+    else delete node.dataset.fileExt;
   };
 })();

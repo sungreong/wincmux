@@ -19,6 +19,36 @@ use tauri::{
 };
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
+use windows::{
+    core::PCWSTR,
+    Win32::{
+        Foundation::{HINSTANCE, HWND, LPARAM, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{LoadIconW, SendMessageW, ICON_BIG, WM_SETICON},
+    },
+};
+
+pub fn set_taskbar_icon(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    // Tauri embeds the application icon at resource ID 32512.
+    const APP_ICON_RESOURCE_ID: usize = 32512;
+    let hwnd = HWND(window.hwnd()?.0);
+    unsafe {
+        if let Ok(icon) = GetModuleHandleW(PCWSTR::null()).and_then(|module| {
+            LoadIconW(
+                Some(HINSTANCE(module.0)),
+                PCWSTR(APP_ICON_RESOURCE_ID as *const u16),
+            )
+        }) {
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_BIG as usize)),
+                Some(LPARAM(icon.0 as isize)),
+            );
+        }
+    }
+    Ok(())
+}
 
 pub struct Desktop {
     pub root: PathBuf,
@@ -155,7 +185,7 @@ impl Desktop {
                         Ok(json!({"path":destination,"size":size}))
                     }
                     "viewer-list" | "viewer-locate-path" | "viewer-search" | "viewer-preview"
-                    | "viewer-copy" | "viewer-git-status" | "viewer-git-diff" => {
+                    | "viewer-copy" | "viewer-git-status" | "viewer-git-diff" | "viewer-probe" => {
                         workspace_viewer::action(action, &path, &p)
                     }
                     "open-in-explorer" => assets::reveal(&path),

@@ -20,3 +20,42 @@
 .agent-picker-results button small { color: #acbfd6; text-align: right; }
 .agent-picker-results button span { grid-column: 2; font-size: 12px; color: #c1cddd; }
 .agent-command-picker > button { align-self: flex-end; }
+
+/* Command manager dialog (local, SSH, Docker). */
+.agent-command-manager header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.agent-command-manager header h2 { margin: 0; min-width: 0; }
+.agent-command-manager { box-sizing: border-box; }
+.agent-command-manager .agent-manager-panel { margin: 0; padding: 0; border: 0; background: none; }
+.agent-command-manager .agent-manager-panel > :not(summary,[hidden]) + :not([hidden]) { margin-block-start: 12px; }
+.agent-command-manager .agent-manager-targets { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.agent-command-manager .agent-manager-select, .agent-command-manager .agent-manager-edit { display: grid; gap: 8px; min-width: 0; }
+.agent-command-manager .agent-manager-edit { padding-top: 12px; border-top: 1px solid var(--border-default, #394657); }
+.agent-command-manager .agent-manager-field { display: grid; gap: 4px; min-width: 0; font-size: 12px; }
+.agent-command-manager .agent-manager-field > span { color: var(--text-secondary, #acbfd6); }
+.agent-command-manager .agent-manager-field select, .agent-command-manager .agent-manager-field textarea { width: 100%; box-sizing: border-box; min-width: 0; font-size: 13px; }
+.agent-command-manager .agent-manager-field select { min-height: 32px; }
+.agent-command-manager .agent-manager-field textarea {
+  min-height: 32px;
+  padding: 6px 8px;
+  resize: vertical;
+  border: 1px solid var(--border-default);
+  border-radius: var(--form-control-radius);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  line-height: 1.4;
+}
+.agent-command-manager .agent-manager-field textarea:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.agent-command-manager .agent-command-scope, .agent-command-manager .agent-command-source { margin: 0; font-size: 12px; color: var(--text-secondary, #acbfd6); overflow-wrap: anywhere; }
+.agent-command-manager .agent-manager-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; }
+.agent-command-manager .agent-manager-actions button { min-height: 32px; box-sizing: border-box; }
+.agent-command-manager .agent-manager-actions .agent-manager-workspace { margin-left: auto; }
+.agent-command-manager .agent-manager-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; min-width: 32px; height: 32px; padding: 0; }
+.agent-command-manager .agent-manager-icon svg { width: 16px; height: 16px; }
+.agent-command-manager .agent-command-feedback { margin: 0; font-size: 12px; }
+.agent-command-manager .agent-manager-help { font-size: 12px; color: var(--text-secondary, #acbfd6); }
+.agent-command-manager .agent-command-tools .agent-manager-help > summary { display: list-item; cursor: pointer; min-height: 24px; }
+.agent-command-manager .agent-manager-help p { margin: 6px 0; }
+.agent-command-manager .agent-manager-help a { color: inherit; }
+@media (max-width: 480px) {
+  .agent-command-manager .agent-manager-actions .agent-manager-workspace { margin-left: 0; flex-basis: 100%; }
+}

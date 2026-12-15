@@ -1,4 +1,216 @@
 /* Shared by the main window and SSH/Docker workspaces. */
+.viewer-icon-button:not([hidden]) {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.viewer-icon-button svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.viewer-copy-menu:popover-open {
+  position: fixed;
+  position-area: block-end span-inline-start;
+  position-try-fallbacks: flip-block, flip-inline;
+  justify-self: end;
+  display: grid;
+  gap: 4px;
+  width: min(280px, calc(100vw - 24px));
+  box-sizing: border-box;
+  margin: 4px 0;
+  padding: 6px;
+  color: var(--text-primary, #e9f0fa);
+  background: var(--surface-panel, #18212e);
+  border: 1px solid var(--border-strong, #3a485e);
+  border-radius: 6px;
+  box-shadow: 0 8px 20px rgb(0 0 0 / 40%);
+}
+
+.viewer-copy-menu button { text-align: start; }
+.viewer-copy-path {
+  max-height: 6em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 4px;
+  font: 12px/1.4 monospace;
+  user-select: text;
+}
+
+:is(.pane-composer, .remote-composer) textarea {
+  box-sizing: border-box;
+  field-sizing: content;
+  min-height: 36px;
+  max-height: calc(5lh + 14px);
+  padding-block: 6px;
+  line-height: 20px;
+  overflow-y: auto;
+}
+
+:is(.pane-composer, .remote-composer) textarea:placeholder-shown {
+  /* Narrow composers wrap the hint onto a second line; grow to fit it (max two lines) instead of clipping. */
+  max-height: calc(2lh + 14px);
+  overflow-y: hidden;
+}
+
+.agent-composer-form { container-type: inline-size; }
+.composer-toolbar, .composer-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.composer-toolbar { flex-wrap: wrap; }
+.composer-toolbar-actions { margin-inline-start: auto; }
+.composer-toolbar .agent-input-modes:not([hidden]) { flex-wrap: wrap; }
+.composer-toolbar .agent-input-modes button { min-height: 26px; font-size: var(--type-label); }
+.composer-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 5px;
+}
+.composer-entry textarea { min-width: 0; }
+.agent-composer-form .composer-icon-button {
+  display: inline-grid;
+  box-sizing: border-box;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+}
+.composer-icon-button:hover:not(:disabled), .composer-icon-button[aria-pressed="true"] {
+  background: var(--surface-hover);
+  border-color: var(--border-default);
+}
+.agent-composer-form :is(.composer-icon-button,.composer-submit,.composer-options button) svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.agent-composer-form .composer-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 7px;
+  border-color: var(--accent);
+  background: var(--accent-surface);
+  color: var(--accent-hover);
+  font-size: var(--type-label);
+  white-space: nowrap;
+}
+@container (max-width: 340px) {
+  .composer-submit-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+.composer-options:popover-open {
+  position: fixed;
+  position-area: block-start span-inline-start;
+  position-try-fallbacks: flip-block, flip-inline;
+  justify-self: end;
+  display: grid;
+  gap: 3px;
+  min-width: 140px;
+  max-width: calc(100vw - 16px);
+  margin: 4px 0;
+  padding: 5px;
+  color: var(--text-primary);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 40%);
+}
+.composer-options button:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 3px 6px;
+  text-align: start;
+}
+.remote-composer-expanded .composer-entry textarea {
+  min-height: 100px;
+  max-height: min(240px, 36vh);
+}
+.composer-queue summary { color: var(--text-secondary); font-size: var(--type-caption); cursor: pointer; }
+
+.terminal-pane-frame {
+  position: relative;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+  container-type: inline-size;
+}
+.terminal-pane-frame:is(.active, .current-pane):not(.pane-move-source, .pane-drop-active, .pane-move-target) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+.terminal-pane-frame:is(.active, .current-pane) > .terminal-pane-header {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-panel));
+}
+.terminal-pane-name {
+  font-weight: var(--weight-strong);
+}
+.terminal-pane-name::before {
+  display: inline-block;
+  width: 3px;
+  height: 1em;
+  margin-inline-end: 5px;
+  border-radius: var(--radius-pill);
+  vertical-align: -0.1em;
+  content: "";
+}
+.terminal-pane-name[aria-current="true"]::before { background: var(--accent); }
+.terminal-pane-connection, .terminal-pane-header .remote-agent-state {
+  min-width: 0;
+  padding: 2px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-control);
+  color: var(--text-secondary);
+  font-size: var(--type-caption);
+}
+.terminal-pane-connection[data-connection="running"], .terminal-pane-header .remote-agent-state[data-state="done"] {
+  background: var(--success-surface);
+  color: var(--success);
+}
+.terminal-pane-connection[data-connection="dormant"], .terminal-pane-header .remote-agent-state[data-state="blocked"] {
+  background: var(--warning-surface);
+  color: var(--warning);
+}
+.terminal-pane-connection[data-connection="detached"], .terminal-pane-header .remote-agent-state[data-state="error"] {
+  background: var(--danger-surface);
+  color: var(--danger);
+}
+@media (prefers-reduced-motion: reduce) { .terminal-pane-frame { transition: none; } }
+@media (forced-colors: active) {
+  .terminal-pane-frame:is(.active, .current-pane):not(.pane-move-source, .pane-drop-active, .pane-move-target) { border-color: Highlight; }
+  .terminal-pane-name[aria-current="true"]::before { background: Highlight; forced-color-adjust: none; }
+}
+
 :root body select:not([multiple]):is(:not([size]),[size="1"]) {
   appearance:none;
   box-sizing:border-box;
@@ -62,3 +274,141 @@
   font-family:var(--font-ui);font-size:var(--type-label);
 }
 :is(#connectionForm,#authForm,#registerForm) input:is(:not([type]),[type=text],[type=password]) {height:var(--form-control-height);}
+
+/* Terminal-first layout: group bar acts as the tab strip; narrow panes keep only core tools. */
+.group-tablist { display: contents; }
+/* Local composer: the target name takes the toolbar's free left side (the old rule hid it in the pane composer). */
+:is(.pane-composer, .terminal-prompt) #terminalPromptToolbar > #terminalPromptTarget { display: block; flex: 1 1 5ch; min-width: 0; margin: 0; overflow: hidden; color: var(--text-secondary); font-size: var(--type-label); font-weight: var(--weight-strong); line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+:is(.pane-composer, .terminal-prompt) #terminalPromptToolbar > #terminalPromptTarget::before { content: "› "; color: var(--accent); }
+:is(.pane-composer, .terminal-prompt) #terminalPromptToolbar > #terminalPromptTarget:empty { display: none; }
+:is(.pane-composer, .terminal-prompt) #terminalPromptToolbar > #terminalPromptTarget[data-state="idle"] { opacity: .65; }
+.composer-target { align-self: start; justify-self: start; max-width: 100%; overflow: hidden; color: var(--text-secondary); font-size: var(--type-caption); line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.pane-shell-composer > .composer-target { flex-basis: 100%; }
+.composer-target::before { content: "› "; color: var(--accent); }
+.terminal-pane-frame:not(.active, .current-pane) .composer-target { opacity: .7; }
+/* The active pane's composer carries the same accent as its frame so the input target reads at a glance. */
+.terminal-pane-frame:is(.active, .current-pane) :is(.pane-composer, .pane-shell-composer, .remote-composer):focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.terminal-pane-frame:not(.active, .current-pane) :is(.pane-composer, .pane-shell-composer, .remote-composer) { opacity: .82; }
+.terminal-pane-frame:not(.active, .current-pane) :is(.pane-composer, .pane-shell-composer, .remote-composer):focus-within { opacity: 1; }
+.group-chip[role="tab"]:focus-visible, #hiddenPanesPopover button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.terminal-pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-pane-header > * { min-width: 0; }
+.pane-pin-popover {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  margin: 0;
+  display: grid;
+  gap: var(--space-1);
+  width: min(280px, calc(100vw - 12px));
+  height: fit-content;
+  max-width: calc(100vw - 12px);
+  max-height: calc(100vh - 12px);
+  overflow: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-container);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--surface-canvas) 45%, transparent);
+}
+.pane-pin-popover:not(:popover-open) { display: none; }
+.pane-pin-popover small { color: var(--text-secondary); font-size: var(--type-caption); line-height: 1.3; }
+/* SSH/Docker `label input { width:100%; display:block }` and padded `input` rules must not win here. */
+.pane-pin-popover label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.pane-pin-popover label:hover { background: var(--surface-hover); }
+.pane-pin-popover label > input[type="checkbox"] {
+  flex: 0 0 auto;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}
+.pane-pin-popover label > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+.pane-pin-popover .pane-pin-icon {
+  flex: 0 0 auto;
+  display: block;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+.pane-pin-popover label:hover .pane-pin-icon { color: var(--text-primary); }
+.pane-pin-popover input:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+@container (max-width: 330px) {
+  .terminal-pane-frame > .terminal-pane-header { column-gap: 4px; padding-inline: 4px; }
+  .terminal-pane-header :is(.pane-status-wrap, .pane-execution-target) { display: none; }
+}
+@container (max-width: 255px) {
+  .terminal-pane-header .pane-id-wrap > :is(.pane-group-badge, .pane-unread-badge) { display: none; }
+  .terminal-pane-header .remote-agent-state { display: none; }
+}
+@container (max-width: 420px) {
+  .terminal-pane-header .pane-btn-shortcut { display: none; }
+  .terminal-pane-header .pane-actions-primary .pane-btn-label { display: none; }
+  .pane-terminal-overlay { padding: 12px 10px; justify-content: flex-start; }
+  .pane-terminal-overlay > * { min-width: 0; max-width: 100%; }
+  .pane-terminal-overlay-detail { max-width: 100%; }
+  .pane-terminal-overlay-action { min-width: 0; padding-inline: var(--space-3); }
+  .pane-terminal-overlay-command { grid-template-columns: minmax(0, 1fr); }
+  .pane-launch-profiles, .pane-terminal-overlay[data-mode="empty"] .pane-terminal-overlay-recent { width: 100%; }
+  .launch-profile-grid, .launch-viewer-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .launch-profile-card { min-height: 48px; gap: 8px; padding: 8px 10px; }
+  .launch-profile-icon { flex-basis: 28px; width: 28px; height: 28px; }
+  .launch-profile-icon svg { width: 20px; height: 20px; }
+  .launch-profile-text { flex: 1 1 0; }
+  .launch-profile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* Mid widths: sidebars shrink with the window so the terminal area and its toolbar keep a usable width. */
+:is(#teamMode, #terminalMode) { flex: none; white-space: nowrap; }
+@media (min-width: 901px) and (max-width: 1180px) {
+  .app-grid { grid-template-columns: minmax(160px, min(var(--left-panel-width), 22vw)) 6px minmax(0, 1fr) 6px minmax(150px, min(var(--right-panel-width), 24vw)); }
+}
+@media (max-width: 1180px) {
+  .panel-center > .toolbar { flex-wrap: wrap; overflow: visible; row-gap: 2px; }
+}
+/* Before connecting the connect button leads; once working, the folder/terminal action leads and disconnect stays neutral. */
+.workspace-start .icon-control:not(:disabled) { border-color: var(--accent); color: var(--text-primary); background: var(--accent-surface); }
+#disconnect:not(:hover) { color: var(--text-secondary); }
+#disconnect:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); background: var(--danger-surface); }
+
+/* Terminal / Team view: one Mac-style two-segment control built from the two existing buttons (ids and aria-pressed unchanged). */
+button.mode-segment:is(#terminalMode, #teamMode) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-width: 32px; height: 32px; min-height: 32px; padding: 0 10px; border: 1px solid var(--border-default); border-bottom-width: 1px; background: var(--surface-control); color: var(--text-secondary); font-size: var(--type-body); white-space: nowrap; }
+button.mode-segment#terminalMode { border-radius: var(--radius-control) 0 0 var(--radius-control); }
+button.mode-segment#teamMode { margin-inline-start: -1px; border-radius: 0 var(--radius-control) var(--radius-control) 0; }
+.toolbar > button.mode-segment#teamMode { margin-inline-start: -8px; }
+.top > button.mode-segment#teamMode { margin-inline-start: calc(-1 * var(--space-2) - 1px); }
+button.mode-segment:is(#terminalMode, #teamMode):hover:not(:disabled):not([aria-pressed="true"]) { background: var(--surface-hover); color: var(--text-primary); }
+button.mode-segment:is(#terminalMode, #teamMode)[aria-pressed="true"] { position: relative; z-index: 1; border-color: var(--accent); border-bottom-width: 1px; background: var(--surface-selected); color: var(--text-primary); }
+button.mode-segment:is(#terminalMode, #teamMode):focus-visible { position: relative; z-index: 2; outline: 2px solid var(--accent); outline-offset: 1px; }
+button.mode-segment .mode-icon { display: inline-grid; flex: none; }
+button.mode-segment .mode-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+button.mode-segment .mode-label { overflow: hidden; text-overflow: ellipsis; }
+.panel-center > .toolbar > #teamMode + .toolbar-group { margin-inline-start: 2px; padding-inline-start: 6px; border-left: 1px solid var(--border-default); border-radius: 0; }
+@media (max-width: 1180px) {
+  button.mode-segment:is(#terminalMode, #teamMode) { width: 32px; padding: 0; }
+  button.mode-segment .mode-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (forced-colors: active) {
+  button.mode-segment:is(#terminalMode, #teamMode) { border-color: ButtonText; color: ButtonText; background: ButtonFace; }
+  button.mode-segment:is(#terminalMode, #teamMode)[aria-pressed="true"] { border-color: Highlight; color: HighlightText; background: Highlight; forced-color-adjust: none; }
+}

@@ -1,0 +1,414 @@
+/* SSH/Docker connection screens: #setup before connecting, the auth and alias dialogs,
+   and the .workspace-start first screen. Loaded after form-controls.css. Scoped by id so
+   the header and the container picker keep their own styles. Restrained dark surfaces,
+   neutral tools, one accent for the first action, selection and focus. */
+
+/* ---------- Shared control language inside these screens ---------- */
+:is(#setup, #authDialog, #registerDialog, .workspace-start) {
+  font-size: var(--type-body);
+  line-height: 1.45;
+}
+:is(#setup, #authDialog, #registerDialog) :is(input:not([type="checkbox"]), button, summary) {
+  min-height: var(--form-control-height);
+  border-radius: var(--form-control-radius);
+  font-size: var(--type-body);
+}
+:is(#setup, #authDialog, #registerDialog) input:not([type="checkbox"]) {
+  height: var(--form-control-height);
+  padding: 0 10px;
+  color: var(--text-primary);
+  background: var(--surface-input);
+  border: 1px solid var(--border-default);
+}
+:is(#setup, #authDialog, #registerDialog) input::placeholder { color: var(--text-tertiary); }
+:is(#setup, #authDialog, #registerDialog) input:not([type="checkbox"]):hover { border-color: var(--border-strong); }
+:is(#setup, #authDialog, #registerDialog) input:not([type="checkbox"]):focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 1px var(--accent); }
+:is(#setup, #authDialog, #registerDialog, .workspace-start) :is(input, button, summary):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+:is(#setup, #authDialog, #registerDialog) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  color: var(--text-primary);
+  background: var(--surface-control);
+  border: 1px solid var(--border-default);
+  white-space: normal; /* long Korean/English labels wrap instead of overflowing narrow widths */
+  text-align: center;
+}
+:is(#setup, #authDialog, #registerDialog) button:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
+/* The one first action per screen. */
+:is(#connect, #authSubmit, #registerSubmit, #workspaceStart) {
+  font-weight: var(--weight-strong);
+  color: var(--text-on-accent) !important;
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+}
+:is(#connect, #authSubmit, #registerSubmit, #workspaceStart):hover:not(:disabled) {
+  background: var(--accent-hover) !important;
+  border-color: var(--accent-hover) !important;
+}
+:is(#setup, #authDialog, #registerDialog) label {
+  display: block;
+  margin: 0 0 var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--type-label);
+  font-weight: var(--weight-medium);
+}
+
+/* ---------- #setup layout ---------- */
+#setup {
+  width: min(100%, 980px);
+  margin-inline: auto;
+  padding: var(--space-8) var(--space-6) var(--space-6);
+}
+#setup .setup-heading { margin-bottom: var(--space-4); }
+#setup .setup-heading h1 {
+  margin: 0;
+  font-size: var(--type-display);
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+/* One framed surface split like a Finder window: saved list on the left, form on the right. */
+#setup .setup-grid {
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  gap: 0;
+  overflow: hidden;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-container);
+}
+#setup .setup-grid > * {
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-5);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+#setup .saved-connections {
+  align-self: stretch;
+  padding: var(--space-4) var(--space-2);
+  background: color-mix(in srgb, var(--surface-canvas) 55%, var(--surface-panel));
+  border-inline-end: 1px solid var(--border-default);
+}
+#setup .setup-grid h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--type-heading);
+  font-weight: var(--weight-strong);
+}
+#setup .saved-heading { margin: 0 0 var(--space-2); padding-inline: var(--space-2); }
+#setup .saved-heading h2 { color: var(--text-secondary); font-size: var(--type-label); }
+
+/* Saved servers: flat rows, a clear selected state, neutral row tools. */
+#setup .empty-profiles {
+  margin: 0;
+  padding: var(--space-3) var(--space-2);
+  color: var(--text-tertiary);
+  background: none;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+#setup #profiles {
+  gap: 1px;
+  max-height: min(60vh, 520px);
+  padding: 0;
+  scrollbar-gutter: stable;
+}
+#setup #profiles li {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 2px;
+  border-radius: var(--form-control-radius);
+}
+#setup #profiles li:hover { background: color-mix(in srgb, var(--surface-hover) 55%, transparent); }
+#setup #profiles button[data-name] {
+  display: grid;
+  justify-items: start;
+  gap: 1px;
+  min-height: 40px;
+  padding: 5px var(--space-2);
+  text-align: start;
+  background: transparent;
+  border: 1px solid transparent;
+}
+#setup #profiles button[data-name]:hover:not(:disabled) { background: transparent; border-color: transparent; }
+#setup #profiles button[data-name] > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#setup #profiles button[data-name] strong { font-weight: var(--weight-medium); }
+#setup #profiles button[data-name] span { color: var(--text-tertiary); font-size: var(--type-label); }
+#setup #profiles li:has(> button[aria-pressed="true"]) {
+  background: var(--surface-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+#setup #profiles button[aria-pressed="true"] span { color: var(--text-secondary); }
+#setup #profiles :is(.icon-control, summary) {
+  width: var(--form-control-height);
+  min-width: var(--form-control-height);
+  height: var(--form-control-height);
+  padding: 0;
+  color: var(--text-tertiary);
+  background: transparent;
+  border: 1px solid transparent;
+}
+#setup #profiles :is(.icon-control, summary) svg { width: 16px; height: 16px; }
+#setup #profiles li:is(:hover, :focus-within) :is(.icon-control, summary),
+#setup #profiles li:has(> button[aria-pressed="true"]) :is(.icon-control, summary) { color: var(--text-secondary); }
+#setup #profiles :is(.icon-control, summary):hover { color: var(--text-primary); background: var(--surface-hover); border-color: transparent; }
+#setup #profiles summary { display: inline-flex; align-items: center; justify-content: center; }
+#setup #profiles summary::-webkit-details-marker { display: none; }
+#setup #profiles details[open] { gap: var(--space-1); padding: 0 var(--space-1) var(--space-1); }
+#setup #profiles details[open] > button {
+  min-height: 28px;
+  padding: 0 10px;
+  color: var(--danger);
+  background: transparent;
+  border-color: transparent;
+}
+#setup #profiles details[open] > button:hover:not(:disabled) { background: var(--danger-surface); border-color: transparent; }
+
+/* ---------- Connection form ---------- */
+#setup #connectionForm { padding: var(--space-5) var(--space-6); }
+#setup #connectionForm h2 { margin: 0 0 var(--space-3); }
+#setup #connectionForm fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+#setup #connectionForm input:not([type="checkbox"]) { display: block; width: 100%; min-width: 0; margin: 0 0 var(--space-3); }
+/* Segmented mode switch: neutral track, the chosen mode lifted, not tinted blue. */
+#setup .connection-modes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 100%;
+  margin: 0 0 var(--space-4);
+  padding: 2px;
+  background: var(--surface-input);
+  border: 1px solid var(--border-default);
+  border-radius: var(--form-control-radius);
+}
+#setup .connection-modes button {
+  flex: 1 1 auto;
+  min-height: 26px;
+  padding: 2px 12px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  font-size: var(--type-label);
+  font-weight: var(--weight-medium);
+}
+#setup .connection-modes button:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-hover); border: 0; }
+#setup .connection-modes button[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+#setup :is(.alias-actions, .key-picker) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+}
+#setup .key-picker { grid-template-columns: minmax(0, 1fr) auto; }
+#setup #connectionForm :is(.alias-actions, .key-picker) input { margin: 0; }
+#setup :is(.alias-actions, .key-picker) .icon-control {
+  width: var(--form-control-height);
+  min-width: var(--form-control-height);
+  height: var(--form-control-height);
+  padding: 0;
+  color: var(--text-secondary);
+  background: transparent;
+  border-color: transparent;
+}
+#setup :is(.alias-actions, .key-picker) .icon-control:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-hover); border-color: transparent; }
+#setup :is(.alias-actions, .key-picker) .icon-control svg { width: 16px; height: 16px; }
+#setup #aliasHint {
+  margin: calc(-1 * var(--space-2)) 0 var(--space-3);
+  color: var(--text-tertiary);
+  font-size: var(--type-label);
+  overflow-wrap: anywhere;
+}
+#setup #aliasHint:empty { display: none; }
+#setup .form-row { grid-template-columns: minmax(0, 1fr) minmax(88px, 120px); gap: var(--space-3); }
+#setup .form-row label { min-width: 0; }
+#setup .form-row label input { margin: var(--space-1) 0 var(--space-3); }
+
+/* Actions: primary first and widest, test next, alias save as a quiet trailing link. */
+#setup .connection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-default);
+}
+#setup #connect { min-width: 112px; }
+#setup #testConnect { color: var(--text-primary); background: var(--surface-control); border-color: var(--border-default); }
+#setup #testConnect:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
+#setup #registerAlias {
+  margin-inline-start: auto;
+  padding-inline: var(--space-2);
+  color: var(--accent);
+  background: transparent;
+  border-color: transparent;
+}
+#setup #registerAlias:hover:not(:disabled) { color: var(--accent-hover); background: var(--surface-hover); border-color: transparent; }
+#setup :is(button, input):disabled { opacity: .55; cursor: default; }
+
+/* Feedback: plain text for progress, a quiet tinted strip for errors and success. */
+#setup #connectFeedback {
+  margin: var(--space-3) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--type-body);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+#setup #connectFeedback:empty { display: none; }
+#setup #connectFeedback:is([data-tone="error"], [data-tone="success"]) {
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-inline-start: 2px solid currentColor;
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+}
+#setup #connectFeedback[data-tone="error"] { color: var(--danger); background: var(--danger-surface); }
+#setup #connectFeedback[data-tone="success"] { color: var(--success); background: var(--success-surface); }
+#setup #connectFeedback .error-next-step { color: var(--text-primary); border-top-color: color-mix(in srgb, currentColor 18%, transparent); }
+
+/* ---------- Auth and alias dialogs ---------- */
+:is(#authDialog, #registerDialog) {
+  width: min(440px, calc(100vw - 32px));
+  min-width: 0;
+  max-width: none;
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  overflow: auto;
+  color: var(--text-primary);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--shadow-menu);
+}
+:is(#authDialog, #registerDialog)::backdrop { background: var(--backdrop); }
+:is(#authForm, #registerForm) { display: grid; gap: var(--space-3); padding: var(--space-5); }
+:is(#authDialog, #registerDialog) h2 {
+  margin: 0;
+  font-size: var(--type-subtitle);
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+:is(#authDialog, #registerDialog) p {
+  margin: 0;
+  color: var(--text-secondary);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+#authMessage:empty { display: none; }
+#authFingerprint {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-primary);
+  background: var(--surface-input);
+  border: 1px solid var(--border-default);
+  border-radius: var(--form-control-radius);
+  font: var(--type-label) / 1.5 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: all;
+}
+#authFields { display: grid; gap: var(--space-3); }
+#authFields:empty { display: none; }
+#authFields label { display: grid; gap: var(--space-1); margin: 0; }
+:is(#authDialog, #registerDialog) input:not([type="checkbox"]) { display: block; width: 100%; min-width: 0; margin: 0; }
+#registerDialog label { margin: 0 0 calc(-1 * var(--space-2)); }
+#rememberLabel:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--form-control-height);
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--type-body);
+  font-weight: normal;
+  cursor: pointer;
+}
+#rememberLabel input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+#registerError { margin: 0; color: var(--danger); }
+:is(#authDialog, #registerDialog) footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin: var(--space-2) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--border-default);
+}
+:is(#authSubmit, #registerSubmit) { min-width: 88px; }
+/* A secondary escape for one key sits apart from cancel/continue. */
+#skipPassphrase { order: -1; margin-inline-end: auto; color: var(--text-secondary); background: transparent !important; border-color: transparent !important; }
+#skipPassphrase:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-hover) !important; }
+
+/* ---------- First screen of an SSH/Docker workspace ---------- */
+.workspace-shell:has(> #workArea[hidden]) > .workspace-start {
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-6);
+}
+.workspace-start h2 {
+  max-width: min(420px, 100%);
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--type-display);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.workspace-start #workspaceStart {
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: var(--form-control-height);
+  padding: 0 var(--space-4);
+  border: 1px solid;
+  border-radius: var(--form-control-radius);
+  font-size: var(--type-body);
+  white-space: normal;
+}
+.workspace-start #workspaceStart svg { width: 16px; height: 16px; }
+
+/* ---------- Narrow widths ---------- */
+@media (max-width: 720px) {
+  #setup { padding: var(--space-5) var(--space-3) var(--space-4); }
+  #setup .setup-grid { grid-template-columns: minmax(0, 1fr); }
+  #setup .saved-connections { border-inline-end: 0; border-bottom: 1px solid var(--border-default); }
+  #setup #profiles { max-height: 200px; }
+  #setup #connectionForm { padding: var(--space-4); }
+}
+@media (max-width: 420px) {
+  #setup .form-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  #setup .connection-modes { display: flex; }
+  #setup .connection-actions > button:not([hidden]) { flex: 1 1 100%; }
+  #setup #registerAlias { margin-inline-start: 0; }
+  :is(#authDialog, #registerDialog) footer > button { flex: 1 1 auto; }
+}
+
+/* ---------- Contrast ---------- */
+@media (prefers-contrast: more) {
+  :is(#setup, #authDialog, #registerDialog) {
+    --border-default: var(--border-strong);
+    --text-tertiary: var(--text-secondary);
+  }
+  #setup .connection-modes button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+  #setup #profiles li:has(> button[aria-pressed="true"]) { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--accent); }
+}
+@media (forced-colors: active) {
+  :is(#setup, #authDialog, #registerDialog, .workspace-start) :is(button, summary, input:not([type="checkbox"])) { border: 1px solid ButtonText; }
+  :is(#setup, #authDialog, #registerDialog, .workspace-start) :is(input, button, summary):focus-visible { outline: 2px solid Highlight; }
+  :is(#setup, #authDialog, #registerDialog) input:not([type="checkbox"]):focus { outline: 2px solid Highlight; outline-offset: 1px; }
+  :is(#connect, #authSubmit, #registerSubmit, #workspaceStart) { border: 2px solid ButtonText !important; forced-color-adjust: auto; }
+  #setup .connection-modes button[aria-pressed="true"] { color: HighlightText; background: Highlight; }
+  #setup #profiles li:has(> button[aria-pressed="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  #setup #profiles button[aria-pressed="true"] { color: HighlightText; background: Highlight; }
+  #setup #connectFeedback:is([data-tone="error"], [data-tone="success"]) { border-inline-start: 3px solid CanvasText; }
+  :is(#authDialog, #registerDialog) { border: 1px solid CanvasText; }
+}

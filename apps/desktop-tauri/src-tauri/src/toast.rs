@@ -8,8 +8,8 @@ use windows::{
 
 const GROUP: &str = "WinCMux";
 
-pub fn identify(app: &AppHandle) {
-    let id = HSTRING::from(&app.config().identifier);
+pub fn identify(identifier: &str) {
+    let id = HSTRING::from(identifier);
     let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(PCWSTR(id.as_ptr())) };
 }
 

@@ -3,9 +3,74 @@
   const byId = (id) => document.getElementById(id);
   let queue = Promise.resolve();
 
+  function installDialog(status) {
+    const dialog = byId('localInstallDialog');
+    const command = byId('localInstallCommand');
+    const info = byId('localInstallStatus');
+    const run = byId('localInstallRun');
+    const controller = new AbortController();
+    const { signal } = controller;
+    const cursor = status.dependency === 'cursor-agent';
+    byId('localInstallTitle').textContent = window.wincmuxI18n.t(cursor ? 'Cursor 설치' : 'Gemini CLI 설치');
+    byId('localInstallHelp').textContent = cursor
+      ? window.wincmuxI18n.t('Cursor를 설치한 뒤 추가 터미널에서 Cursor를 다시 선택하세요.')
+      : status.dependency === 'node'
+      ? 'Node.js와 npm이 필요합니다. 먼저 Node.js LTS를 설치하고 WinCMux를 다시 시작한 뒤 Gemini를 선택하세요.'
+      : 'PATH에서 Gemini CLI를 찾을 수 없습니다. npm으로 전역 설치한 뒤 Gemini를 다시 실행하세요.';
+    command.value = status.command;
+    info.textContent = status.can_run ? '' : 'WinGet을 찾지 못했습니다. nodejs.org에서 Node.js LTS를 설치하거나 WinGet이 있는 환경에서 이 명령을 실행하세요.';
+    run.disabled = !status.can_run;
+    byId('localInstallCopy').addEventListener('click', async () => {
+      try {
+        await window.wincmux.clipboardWrite(status.command);
+        if (!signal.aborted) info.textContent = '명령어를 복사했습니다.';
+      } catch {
+        if (signal.aborted) return;
+        command.select();
+        info.textContent = '복사하지 못했습니다. 명령어를 선택하고 Ctrl+C를 누르세요.';
+      }
+    }, { signal });
+    byId('localInstallCancel').addEventListener('click', () => dialog.close('cancel'), { signal });
+    run.addEventListener('click', () => dialog.close('install'), { signal });
+    dialog.returnValue = 'cancel';
+    return new Promise(resolve => {
+      dialog.addEventListener('close', () => {
+        controller.abort();
+        resolve(status.can_run && dialog.returnValue === 'install');
+      }, { once:true });
+      dialog.showModal();
+      byId('localInstallCopy').focus();
+    });
+  }
+
+  async function prepareLocal(paneId, workspace, provider, command, profiles) {
+    const tool = window.wincmuxProviders.find(p => p.id === provider && p.localInstall);
+    assertProviderEnabled(provider);
+    // Explicit paths and custom wrappers must not be rejected based on PATH.
+    if (!tool || ![provider, ...(tool.aliases || [])].includes(command.trimStart().split(/\s+/, 1)[0].toLowerCase())) return command;
+    const status = await rpc('agent.launch_status', {provider, account_profiles:profiles});
+    if (status.installed) return command.replace(/^(\s*)\S+/, (_, space) => space + status.executable);
+    const choice = queue.then(() => installDialog(status));
+    queue = choice.catch(() => {});
+    const install = await choice;
+    const view = state.paneViews.get(paneId);
+    if (!view || state.selectedWorkspaceId !== workspace.id) return null;
+    if (!install) {
+      if (!view.sessionId) setPaneOverlay(view, 'empty', '어떤 도구로 시작할까요?', '프로젝트 폴더에서 바로 실행합니다.');
+      return null;
+    }
+    if (view.sessionId || state.paneSessions[paneId]) throw new Error(window.wincmuxI18n.t('설치할 빈 터미널을 선택하세요.'));
+    // Send only once. A restored pane must never replay a global install.
+    const session = await paneHandlers.startSessionForPane(paneId, {
+      workspaceId:workspace.id, cmd:'powershell.exe', args:['-NoLogo','-NoProfile'],
+      accountProfiles:profiles, force:false, hookPromptChecked:true, focusTerm:true
+    });
+    if (session) await rpc('session.write', { session_id:session, data:status.command + '\r' });
+    return null;
+  }
+
   async function ask(workspace, provider, activity) {
-    const name = provider === 'claude' ? 'Claude Code' : 'Codex';
-    const relative = provider === 'claude' ? '.claude/settings.local.json' : '.codex/hooks.json';
+    const { label: name, hookPath: relative } = window.wincmuxProviders.find(p => p.id === provider);
     let status = null;
     let statusError = null;
     try {
@@ -79,11 +144,12 @@
   }
 
   function promptForLaunch(workspace, provider, activity = false) {
-    if (!workspace?.id || !['claude', 'codex'].includes(provider)) return Promise.resolve('fallback');
+    if (window.wincmuxProviders.some(p => p.id === provider && p.uiEnabled === false)) return Promise.resolve("cancel");
+    if (!workspace?.id || !window.wincmuxProviders.some(p => p.id === provider && p.hookPath)) return Promise.resolve('fallback');
     const task = queue.then(() => ask(workspace, provider, activity));
     queue = task.catch(() => {});
     return task;
   }
 
-  window.wincmuxHookRegistration = { promptForLaunch, forActivity: (workspace, provider) => promptForLaunch(workspace, provider, true) };
+  window.wincmuxHookRegistration = { prepareLocal, promptForLaunch, forActivity: (workspace, provider) => promptForLaunch(workspace, provider, true) };
 })();

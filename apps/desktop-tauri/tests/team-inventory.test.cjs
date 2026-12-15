@@ -1,13 +1,75 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 const { localTeamWorkspace, teamStructureCache } = require("../renderer/team-inventory.js");
 const agentReport = require("../renderer/agent-report.js");
+const catalog = require("../src-tauri/runtime/src/providers/catalog.json");
+
+function loadActivity() {
+  const context = {
+    window: { wincmuxProviders: catalog, wincmuxI18n: { t: value => value, language: "en" } },
+    document: { createElement: () => ({}) },
+    localStorage: { getItem: () => null, setItem() {} }
+  };
+  context.window.window = context.window;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../renderer/workspace-activity.js"), "utf8"), context);
+  return context.window.wincmuxActivity;
+}
 
 test("team report preserves the reported outcome and failed verification", () => {
   const reply = "작업 내역입니다.\n- 포커스 처리를 수정했습니다.\n- SSH 연결 테스트는 실패했습니다.";
   assert.equal(agentReport(reply),"포커스 처리를 수정했습니다. SSH 연결 테스트는 실패했습니다.");
   assert.equal(agentReport(""),"");
   assert.equal(Array.from(agentReport("가".repeat(180))).length,150);
+});
+
+test("cursor agent rows keep catalog tool identity for team filters and never open as Claude", () => {
+  const activity = loadActivity();
+  const tools = activity.toolChoices().map(([id]) => id);
+  assert.ok(tools.includes("cursor-agent"));
+  assert.ok(!tools.includes("gemini"));
+  assert.equal(activity.providerName("cursor-agent"), "Cursor");
+  assert.equal(activity.activityTool({ provider: "cursor-agent" }), "cursor-agent");
+  assert.equal(activity.matchesActivity({ provider: "cursor-agent", state: "working" }, { tool: "cursor-agent", status: "all" }), true);
+  assert.equal(activity.matchesActivity({ provider: "cursor-agent", state: "working" }, { tool: "other", status: "all" }), false);
+  assert.equal(activity.conversationOpenLabel({ conversationId: "c1", conversationProvider: "cursor-agent" }), null);
+  assert.equal(activity.conversationOpenLabel({ conversationId: "c1", conversationProvider: "claude" }), "Open in Claude Desktop");
+  assert.equal(activity.conversationOpenLabel({ conversationId: "c1", conversationProvider: "codex" }), "Open in Codex");
+  assert.equal(activity.conversationOpenLabel({ conversationId: "c1", conversationProvider: "cursor-agent", remoteConversation: true }), "Open conversation in remote CLI");
+});
+
+test("cursor activity metadata is preserved on team members for name and session jump", async () => {
+  const inputs = {
+    "session.list": {sessions:[{id:"cursor-sid",status:"running"}]},
+    "layout.list": {panes:[{pane_id:"p"}]},
+    "pane.session.bindings": {bindings:[{pane_id:"p",session_id:"cursor-sid"}]},
+    "group.list": {groups:[{id:"g",name:"Default"}]},
+    "session.group.list": {bindings:[{session_id:"cursor-sid",group_id:"g"}]},
+    "hidden.list": {items:[]}
+  };
+  const structure = teamStructureCache(async method => inputs[method]);
+  const ws = await localTeamWorkspace({id:"local-cursor",name:"Cursor WS"}, {
+    structure,
+    hints: {},
+    live: new Map([["p",{id:"p",version:"cursor-sid",name:"Cursor"}]]),
+    metadata: () => ({}),
+    activity: () => ({
+      state: "working",
+      provider: "cursor-agent",
+      conversationId: "cursor-chat",
+      conversationProvider: "cursor-agent",
+      message: "Editing files",
+      changedAt: 100
+    })
+  });
+  const member = ws.groups[0].members[0];
+  assert.equal(member.provider, "cursor-agent");
+  assert.equal(member.conversationProvider, "cursor-agent");
+  assert.equal(member.conversationId, "cursor-chat");
+  assert.equal(member.running, true);
+  assert.equal(member.paneId, "p");
 });
 
 test("duplicate names stay in their workspace, hidden sessions keep their group, and empty groups remain selectable", async () => {

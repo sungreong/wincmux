@@ -44,9 +44,13 @@ const PANE_FONT_LIMITS = {
   step: 1
 };
 
-const QUICK_ASSISTANTS = ["codex", "claude"];
+const QUICK_TOOLS = [
+  ...window.wincmuxProviders.filter(provider => provider.launcher),
+  { id: "powershell", label: "PowerShell" }
+];
+const QUICK_ASSISTANTS = QUICK_TOOLS.map(tool => tool.id);
 const QUICK_HISTORY_LIMIT = 24;
-const QUICK_PRESET_SEED_VERSION = 3;
+const QUICK_PRESET_SEED_VERSION = 5;
 const QUICK_LEGACY_DEFAULT_IDS = ["codex-basic", "codex-full-auto", "claude-basic", "claude-with-model"];
 const QUICK_PRESET_DEFAULTS = [
   {
@@ -108,7 +112,10 @@ const QUICK_PRESET_DEFAULTS = [
     id: "claude-dangerous",
     label: "Dangerous",
     template: "claude --dangerously-skip-permissions "
-  }
+  },
+  { assistant: "cursor-agent", id: "cursor-agent-only", label: "Cursor", template: "cursor-agent" },
+  { assistant: "gemini", id: "gemini-only", label: "Gemini CLI", template: "gemini" },
+  { assistant: "powershell", id: "powershell-only", label: "PowerShell", template: "powershell.exe" }
 ];
 const QUICK_DEFAULT_IDS = QUICK_PRESET_DEFAULTS.map((preset) => preset.id);
 const QUICK_PARAM_HINTS = {
@@ -147,6 +154,9 @@ function normalizeQuickPreset(raw) {
     return null;
   }
   const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : quickPresetId(assistant);
+  if (id === "cursor-agent-only" && template === "cursor-agent" && /^Cursor\s+CLI$/.test(label)) {
+    return { assistant, id, label: "Cursor", template };
+  }
   return { assistant, id, label, template };
 }
 
@@ -364,25 +374,63 @@ const fontScaleResetBtn = $("fontScaleResetBtn");
 
 function setStatus(message, isError = false, options = {}) {
   const now = Date.now();
-  const nextPriority = Number.isFinite(Number(options.priority))
+  const priority = Number.isFinite(Number(options.priority))
     ? Number(options.priority)
     : (isError ? 90 : 10);
   const holdMs = Number.isFinite(Number(options.holdMs))
     ? Math.max(0, Number(options.holdMs))
     : (isError ? 8000 : 1200);
-  const gate = state.statusGate ?? { priority: 0, expiresAt: 0 };
-  if (now < gate.expiresAt && nextPriority < gate.priority) {
-    return;
-  }
-
-  state.statusGate = {
-    priority: nextPriority,
-    expiresAt: now + holdMs
+  const raw = String(message ?? "");
+  const routine = !isError && raw.match(/^Session (started|closed): /);
+  const entry = {
+    shown: routine ? (routine[1] === "started" ? "터미널 시작됨" : "터미널 종료됨") : raw,
+    raw,
+    isError: Boolean(isError),
+    priority,
+    holdMs
   };
-  const routine = !isError && String(message).match(/^Session (started|closed): /);
-  statusBar.textContent = routine ? (routine[1] === "started" ? "터미널 시작됨" : "터미널 종료됨") : message;
-  statusBar.title = String(message);
-  statusBar.classList.toggle("error", isError);
+  const idle = () => ({ priority: 0, expiresAt: 0, entry: null, pending: null, timer: null });
+  const paint = (e) => {
+    if (statusBar.getAttribute("role") !== "status") statusBar.setAttribute("role", "status");
+    statusBar.setAttribute("aria-live", e.isError ? "assertive" : "polite");
+    if (statusBar.textContent !== e.shown) statusBar.textContent = e.shown;
+    statusBar.title = e.raw.slice(0, 2000);
+    statusBar.classList.toggle("error", e.isError);
+  };
+  const ready = () => paint({ shown: "Ready", raw: "", isError: false });
+  // Timers belong to one gate object; a timer whose gate was replaced does nothing.
+  const release = (g) => {
+    if (state.statusGate !== g) return;
+    state.statusGate = idle();
+    if (g.pending) hold(g.pending, Date.now());
+    else if (g.entry?.isError) ready();
+  };
+  const hold = (e, at) => {
+    clearTimeout(state.statusGate?.timer);
+    const g = { ...idle(), priority: e.priority, expiresAt: at + e.holdMs, entry: e };
+    state.statusGate = g;
+    paint(e);
+    if (e.isError || e.holdMs > 0) g.timer = setTimeout(() => release(g), e.holdMs);
+  };
+
+  const gate = state.statusGate ?? idle();
+  if (options.clear === true) {
+    if (raw) return hold(entry, now);
+    clearTimeout(gate.timer);
+    state.statusGate = idle();
+    return ready();
+  }
+  if (now < gate.expiresAt) {
+    // Same message inside its hold: ignore, so it is neither re-announced nor held forever.
+    if (gate.entry?.raw === raw && gate.entry.isError === entry.isError) return;
+    // Lower priority must not hide the important message; show it once the hold ends.
+    if (priority < gate.priority) {
+      if (!gate.pending || priority >= gate.pending.priority) gate.pending = entry;
+      state.statusGate = gate;
+      return;
+    }
+  }
+  hold(entry, now);
 }
 
 async function rpc(method, params = {}) {
@@ -529,8 +577,10 @@ function localTerminalRows(workspaceId, groupId) {
   const details = (id, sessionId, group, name, hidden) => {
     const session = state.sessionsById.get(sessionId);
     const startedAt = Date.parse(session?.started_at);
+    const overlay = state.paneViews.get(id)?.overlayEl;
     return {
-      id, name, group: group?.name, hidden, version: sessionId,
+      id, name, group: group?.name, groupId: group?.id, hidden, version: sessionId,
+      movable: !hidden && (overlay?.hidden !== false || overlay.dataset.mode !== "starting"),
       detail: session?.spawn_cmd?.split(/[\\/]/).at(-1),
       running: session?.status === "running", ended: Boolean(sessionId),
       startedAt, ...terminalMetadata.get(sessionId ?? id)
@@ -558,6 +608,25 @@ function openLocalTerminalManager(groupId, initial) {
     name: group ? `${ws.name} · ${group.name}` : ws.name,
     list: () => localTerminalRows(ws.id, groupId),
     toggle: row => toggleLocalFavorite(row.id, row.version ?? row.id),
+    groups: () => state.selectedWorkspaceId === ws.id ? state.paneGroups : [],
+    async move(rows, target) {
+      const group = state.selectedWorkspaceId === ws.id && paneGroupById(target);
+      const current = new Map(localTerminalRows(ws.id, null).map(row => [row.id, row]));
+      if (!group || rows.some(row => !current.get(row.id)?.movable || current.get(row.id).version !== row.version)) {
+        throw new Error("The terminal list changed. Review the selection again.");
+      }
+      const sessions = [...new Set(rows.map(row => row.version).filter(Boolean))];
+      if (sessions.length) await rpc("session.group.set", {workspace_id:ws.id, session_ids:sessions, group_id:group.id});
+      if (state.selectedWorkspaceId !== ws.id) return;
+      for (const row of rows) {
+        if (localTerminalSession(row.id) === row.version) state.paneGroupHints[row.id] = group.id;
+      }
+      for (const session of sessions) state.sessionGroupBindings[session] = group.id;
+      setWorkspaceSelectedGroup(group.id);
+      renderGroupBar();
+      paneApi.renderPaneSurface(true);
+      paneApi.refreshPaneBindings();
+    },
     warning: "Closing these terminals ends any work running in them.",
     close: rows => closeManagedLocalTerminals(ws.id, rows),
     report: setStatus
@@ -575,6 +644,19 @@ function renderGroupBar() {
     return;
   }
   groupBar.hidden = false;
+  groupBar.setAttribute("role", "group");
+  const tabList = document.createElement("div");
+  tabList.className = "group-tablist";
+  tabList.setAttribute("role", "tablist");
+  tabList.setAttribute("aria-label", "Pane groups");
+  tabList.setAttribute("aria-orientation", "horizontal");
+  groupBar.appendChild(tabList);
+  const markTab = (button, selected) => {
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", String(selected));
+    button.tabIndex = selected ? 0 : -1;
+    button.removeAttribute("aria-pressed");
+  };
 
   const counts = new Map(state.paneGroups.map((group) => [group.id, { panes: 0, running: 0 }]));
   for (const pane of leafPanes()) {
@@ -597,6 +679,7 @@ function renderGroupBar() {
   allBtn.type = "button";
   allBtn.setAttribute("aria-pressed", String(!state.selectedGroupId));
   allBtn.textContent = "All";
+  markTab(allBtn, !state.selectedGroupId);
   allBtn.addEventListener("click", () => {
     setWorkspaceSelectedGroup(null);
     renderGroupBar();
@@ -608,7 +691,7 @@ function renderGroupBar() {
   terminalManager.bindMenu(allBtn, allBtn, () => [
     { label: "Manage terminals", run: () => openLocalTerminalManager(null) }
   ]);
-  groupBar.appendChild(allBtn);
+  tabList.appendChild(allBtn);
 
   for (const group of state.paneGroups) {
     const btn = document.createElement("button");
@@ -621,6 +704,7 @@ function renderGroupBar() {
       : `${group.name}: ${count.panes} pane${count.panes === 1 ? "" : "s"}, ${count.running} running. Double-click to rename.`;
     btn.style.setProperty("--group-color", group.color ?? "#6b7c93");
     btn.textContent = `${group.name} ${count.panes}`;
+    markTab(btn, state.selectedGroupId === group.id);
     btn.dataset.activityGroup = group.id;
     const groupSummary = document.createElement("small");
     groupSummary.className = "activity-summary";
@@ -649,7 +733,7 @@ function renderGroupBar() {
         disabled: !localTerminalRows(ws.id, group.id).some(row => !row.favorite),
         run: () => openLocalTerminalManager(group.id, "unstarred") }
     ]);
-    groupBar.appendChild(btn);
+    tabList.appendChild(btn);
   }
 
   if (state.selectedGroupId) {
@@ -678,6 +762,24 @@ function renderGroupBar() {
   manageBtn.setAttribute("aria-haspopup", "dialog");
   manageBtn.addEventListener("click", () => openLocalTerminalManager(state.selectedGroupId));
   groupBar.appendChild(manageBtn);
+  bindGroupBarKeys();
+}
+
+function bindGroupBarKeys() {
+  if (groupBar.dataset.tabKeys) return;
+  groupBar.dataset.tabKeys = "1";
+  groupBar.addEventListener("keydown", (ev) => {
+    const tab = ev.target instanceof Element ? ev.target.closest('[role="tab"]') : null;
+    if (!tab || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const tabs = [...groupBar.querySelectorAll('[role="tab"]')];
+    const index = tabs.indexOf(tab);
+    const next = ev.key === "ArrowRight" ? index + 1 : ev.key === "ArrowLeft" ? index - 1
+      : ev.key === "Home" ? 0 : ev.key === "End" ? tabs.length - 1 : null;
+    if (next === null || index < 0) return;
+    ev.preventDefault();
+    tabs[(next + tabs.length) % tabs.length].click();
+    groupBar.querySelector('[role="tab"][aria-selected="true"]')?.focus();
+  });
 }
 
 function showGroupCreateInput(anchorEl, options = {}) {
@@ -1091,7 +1193,7 @@ function hasAssistantPromptContext(bufferText) {
   if (!bufferText) {
     return false;
   }
-  return /\b(?:claude|codex)\b/i.test(bufferText)
+  return /\b(?:claude|codex|gemini|cursor-agent)\b/i.test(bufferText)
     || /\b(?:gpt-\S+|sonnet|opus)\b/i.test(bufferText)
     || /(?:Claude\s+Code|Codex\s+CLI)/i.test(bufferText)
     || /\b(?:bash|shell)\s+command\b/i.test(bufferText)
@@ -1595,6 +1697,7 @@ function renderAgentPaneStates() {
   window.refreshLocalActivity?.();
   for (const [paneId, meta] of state.paneMeta) {
     const row = state.agentStates.get(state.paneSessions[paneId]);
+    state.paneViews.get(paneId)?.scrollJump?.refresh();
     let badge = meta.statusEl.parentElement.querySelector(".agent-status");
     const isAction = row?.state === "done";
     if (!badge || badge.tagName !== (isAction ? "BUTTON" : "SPAN")) {
@@ -1736,7 +1839,7 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
       ev.stopPropagation();
       hookBtn.disabled = true;
       try {
-        const results = await Promise.all(['claude', 'codex'].map(provider => rpc('workspace.hooks.ensure', { workspace_id: ws.id, provider })));
+        const results = await Promise.all(window.wincmuxProviders.filter(p => p.hookPath && p.uiEnabled !== false).map(p => rpc('workspace.hooks.ensure', { workspace_id: ws.id, provider: p.id })));
         setStatus(`${ws.name}: Claude·Codex Hook 등록 완료${results.some(result => result.changed) ? '' : ' (이미 등록됨)'}`);
       } catch (error) {
         setStatus(`${ws.name}: Hook 등록 실패: ${error?.message ?? error}`, true);
@@ -1988,8 +2091,11 @@ function renderNotifications() {
     markBtn.className = "notif-group-mark";
     markBtn.type = "button";
     markBtn.dataset.workspaceId = workspaceId;
-    markBtn.textContent = "Read all";
-    markBtn.title = "Mark this workspace notifications as read";
+    const markLabel = window.wincmuxI18n.t("Mark all read") + " · " + (entries[0].row.workspace_name || workspaceNameById(workspaceId));
+    if (typeof paneIcon !== "undefined" && paneIcon.readAll) markBtn.innerHTML = paneIcon.readAll;
+    else markBtn.textContent = "Read all";
+    markBtn.title = markLabel;
+    markBtn.setAttribute("aria-label", markLabel);
 
     header.append(markBtn);
     notificationList.appendChild(section);

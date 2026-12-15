@@ -32,10 +32,11 @@ static ANSI: LazyLock<Regex> = LazyLock::new(|| {
 });
 static PASTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)\x1b\[200~.*?\x1b\[201~").unwrap());
-static ASSISTANT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(?:claude|codex|gemini|gpt-\S+|sonnet|opus)\b").unwrap());
+static ASSISTANT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:claude|codex|gemini|cursor-agent|gpt-\S+|sonnet|opus)\b").unwrap()
+});
 static AGENT_LAUNCH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)(?:^|[\r\n])\s*(?:&\s*)?(?:'[^']*[\\/])?(?:codex|claude|gemini)(?:\.(?:exe|cmd|ps1))?'?(?:\s|$)")
+    Regex::new(r"(?im)(?:^|[\r\n])\s*(?:&\s*)?(?:'[^']*[\\/])?(?:codex|claude|gemini|cursor-agent)(?:\.(?:exe|cmd|ps1))?'?(?:\s|$)")
         .unwrap()
 });
 static GEMINI_LAUNCH: LazyLock<Regex> = LazyLock::new(|| {
@@ -45,7 +46,7 @@ static GEMINI_LAUNCH: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static RESUME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(claude|codex)\s+(--resume|--session|resume)\s+([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:[^0-9a-f-]|$)").unwrap()
+    Regex::new(r"(?i)\b(claude|codex|gemini|cursor-agent)\s+(--resume|--session|resume)\s+([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:[^0-9a-f-]|$)").unwrap()
 });
 static READY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?im)\?\s*for\s*shortcuts|ready to help|what would you like to work on|how can i help|what can i help|anything else|(?:waiting|ready)[^.\n]{0,80}(?:request|input|prompt|instructions)|^\s*[›>]\s*$|대기\s*중입니다|도와드릴까요|필요하실\s*때\s*말씀").unwrap()
@@ -108,6 +109,7 @@ pub struct Conversation {
     approval: String,
     resume_seen: HashSet<String>,
     work_excerpt: Option<String>,
+    response_excerpt: Option<String>,
     hook_provider: Option<String>,
     conversation_id: Option<Uuid>,
     hook_agent_id: Option<String>,
@@ -138,9 +140,10 @@ impl Conversation {
             ASSISTANT.is_match(command) || args.iter().any(|arg| ASSISTANT.is_match(arg));
         let gemini_session = ASSISTANT.is_match(command)
             && command.to_ascii_lowercase().contains("gemini")
-            || args
-                .iter()
-                .any(|arg| arg.to_ascii_lowercase().contains("gemini-cli"));
+            || args.iter().any(|arg| {
+                arg.to_ascii_lowercase().contains("gemini-cli")
+                    || GEMINI_LAUNCH.is_match(arg.rsplit(';').next().unwrap_or_default())
+            });
         Self {
             assistant,
             gemini_session,
@@ -174,7 +177,15 @@ impl Conversation {
     }
 
     pub fn snapshot(&self) -> Value {
+        let followup_ready = self.screen_prompt_empty
+            && if self.hook_active {
+                self.hook_binding()
+                    .is_some_and(|(provider, id)| self.hook_ready(provider, id))
+            } else {
+                self.terminal_ready()
+            };
         json!({"state":self.state,"source":self.source,"reason":self.reason,"revision":self.revision,
+            "followup_ready":followup_ready,
             "conversation_id":self.conversation_id.filter(|_| self.hook_active || self.finished_hook_turn()).map(|id| id.to_string()),
             "completed_at_ms":self.completed_at_ms,"changed_at_ms":self.changed_at_ms,"work_excerpt":self.work_excerpt,
             "work_provider":self.hook_provider.as_deref().filter(|_| self.hook_active || self.finished_hook_turn()),
@@ -211,8 +222,18 @@ impl Conversation {
             None
         };
         let mut notice = self.hook(provider, event, agent_id, turn_id)?;
+        if event == "AssistantResponse" {
+            self.response_excerpt = excerpt.map(|s| s.chars().take(160).collect());
+        } else if event == "SessionStart" || event == "UserPromptSubmit" {
+            self.response_excerpt = None;
+        }
+        let response = if event == "Stop" {
+            self.response_excerpt.take()
+        } else {
+            None
+        };
         if event == "UserPromptSubmit" || (event == "Stop" && notice.is_some()) {
-            self.report_excerpt(excerpt);
+            self.report_excerpt(excerpt.or(response.as_deref()));
         }
         if let Some(done) = notice.as_mut().filter(|n| n.kind == "task_done") {
             done.task_report =
@@ -228,28 +249,16 @@ impl Conversation {
         agent_id: Option<&str>,
         turn_id: Option<&str>,
     ) -> Result<Option<Notice>, String> {
-        if !matches!(provider, "codex" | "claude") {
-            return Err("unsupported hook provider".into());
-        }
-        if !matches!(
-            event,
-            "SessionStart"
-                | "UserPromptSubmit"
-                | "PermissionRequest"
-                | "PostToolUse"
-                | "Stop"
-                | "StopFailure"
-                | "SessionEnd"
-        ) {
-            return Err("unsupported hook event".into());
-        }
-        if event != "SessionStart"
+        use crate::providers::HookEvent;
+        crate::providers::events(provider)?;
+        let signal = HookEvent::parse(event).ok_or("unsupported hook event")?;
+        if signal != HookEvent::SessionStart
             && self.hook_active
             && self.hook_provider.as_deref() != Some(provider)
         {
             return Err("hook provider changed without a new session".into());
         }
-        if event == "SessionStart"
+        if signal == HookEvent::SessionStart
             && self.hook_active
             && self
                 .hook_agent_id
@@ -258,7 +267,7 @@ impl Conversation {
         {
             return Err("another agent session is still active in this terminal".into());
         }
-        if event != "SessionStart"
+        if signal != HookEvent::SessionStart
             && self.hook_active
             && self
                 .hook_agent_id
@@ -267,11 +276,15 @@ impl Conversation {
         {
             return Err("hook agent identity does not match this terminal".into());
         }
-        let duplicate_stop = event == "Stop"
+        // A response excerpt can arrive after stop. It must never reopen the turn.
+        if signal == HookEvent::Response {
+            return Ok(None);
+        }
+        let duplicate_stop = signal == HookEvent::TurnDone
             && matches!(self.hook_event.as_deref(), Some("Stop"))
             && (matches!(self.state, "done" | "idle")
                 || (turn_id.is_some() && self.hook_turn_id.as_deref() == turn_id));
-        let stale_stop = event == "Stop" && self.awaiting_prompt_hook;
+        let stale_stop = signal == HookEvent::TurnDone && self.awaiting_prompt_hook;
         self.assistant = true;
         self.hook_count += 1;
         self.changed = true;
@@ -280,14 +293,14 @@ impl Conversation {
             .ok()
             .map(|d| d.as_secs());
         self.hook_event = Some(event.into());
-        if event == "SessionStart" || self.hook_provider.as_deref() != Some(provider) {
+        if signal == HookEvent::SessionStart || self.hook_provider.as_deref() != Some(provider) {
             self.conversation_id = None;
         }
         if let Some(id) = agent_id.and_then(|id| Uuid::parse_str(id).ok()) {
             self.conversation_id = Some(id);
         }
         self.hook_provider = Some(provider.into());
-        if event == "SessionStart" {
+        if signal == HookEvent::SessionStart {
             self.work_excerpt = None;
             self.agent_turn_submitted = false;
             self.startup_ready_seen = false;
@@ -301,11 +314,11 @@ impl Conversation {
                 "hook",
                 "Agent session started; waiting for a turn",
             );
-        } else if event == "SessionEnd" {
+        } else if signal == HookEvent::SessionEnd {
             self.end_hook("Agent session ended");
         } else {
             self.hook_active = true;
-            if event == "UserPromptSubmit" {
+            if signal == HookEvent::PromptSubmit {
                 self.work_excerpt = None;
                 self.agent_turn_submitted = true;
                 self.startup_ready_seen = false;
@@ -317,23 +330,23 @@ impl Conversation {
             if let Some(id) = turn_id {
                 self.hook_turn_id = Some(id.into());
             }
-            match event {
-                "UserPromptSubmit" => self.set_state("working", "hook", "Agent turn started"),
-                "PermissionRequest" => self.set_state("blocked", "hook", "Agent requests input"),
-                "PostToolUse" if self.state == "blocked" => {
+            match signal {
+                HookEvent::PromptSubmit => self.set_state("working", "hook", "Agent turn started"),
+                HookEvent::NeedsInput => self.set_state("blocked", "hook", "Agent requests input"),
+                HookEvent::ToolDone if self.state == "blocked" => {
                     self.set_state("working", "hook", "Agent resumed after input")
                 }
-                "Stop" if !duplicate_stop && !stale_stop => {
+                HookEvent::TurnDone if !duplicate_stop && !stale_stop => {
                     self.work_excerpt = None;
                     self.hook_completed_count += 1;
                     self.set_state("done", "hook", "Agent turn completed")
                 }
-                "StopFailure" => self.set_state("error", "hook", "Agent turn failed"),
+                HookEvent::TurnFailed => self.set_state("error", "hook", "Agent turn failed"),
                 _ => {}
             }
         }
-        Ok(match event {
-            "PermissionRequest" if !duplicate_stop => Some(Notice {
+        Ok(match signal {
+            HookEvent::NeedsInput if !duplicate_stop => Some(Notice {
                 task_report: None,
                 kind: "assistant_prompt",
                 title: "Assistant needs attention",
@@ -341,7 +354,7 @@ impl Conversation {
                 key: format!("hook:{event}:{}", self.revision),
                 source: "hook",
             }),
-            "StopFailure" => Some(Notice {
+            HookEvent::TurnFailed => Some(Notice {
                 task_report: None,
                 kind: "agent_error",
                 title: "Assistant turn failed",
@@ -349,7 +362,7 @@ impl Conversation {
                 key: format!("hook:{event}:{}", self.revision),
                 source: "hook",
             }),
-            "Stop" if !duplicate_stop && !stale_stop => Some(Notice {
+            HookEvent::TurnDone if !duplicate_stop && !stale_stop => Some(Notice {
                 task_report: None,
                 kind: "task_done",
                 title: "Assistant response completed",
@@ -390,13 +403,38 @@ impl Conversation {
             && (self.hook_event.as_deref() != Some("SessionStart") || self.initial_terminal_ready())
     }
     pub fn hook_submit_state(&self, provider: &str, agent_id: &str) -> bool {
-        self.hook_binding() == Some((provider, agent_id))
-            && !self.awaiting_prompt_hook
+        self.hook_binding() == Some((provider, agent_id)) && self.hook_composer_ready()
+    }
+    fn hook_composer_ready(&self) -> bool {
+        !self.awaiting_prompt_hook
             && ((self.hook_event.as_deref() == Some("Stop")
                 && matches!(self.state, "done" | "idle"))
                 || (self.hook_event.as_deref() == Some("SessionStart")
                     && self.startup_ready_seen
                     && !self.agent_turn_submitted))
+    }
+    // Remote hook streams are bound by token and provider, without a local agent ID.
+    pub fn remote_ready(&self) -> bool {
+        if !self.hook_active {
+            return self.terminal_ready();
+        }
+        self.hook_composer_ready()
+            && self.screen_prompt_visible
+            && self.screen_prompt_empty
+            && (self.hook_event.as_deref() != Some("SessionStart") || self.screen_agent_composer)
+            && self
+                .last_terminal_output
+                .is_some_and(|at| at.elapsed() >= Duration::from_millis(1500))
+    }
+    pub fn remote_echo_can_submit(&self) -> bool {
+        !self.hook_active || self.hook_composer_ready()
+    }
+    pub fn scheduled_remote_input(&mut self) {
+        if self.hook_active {
+            self.scheduled_input();
+        } else {
+            self.scheduled_terminal_input();
+        }
     }
     pub fn hook_completed_count(&self) -> u64 {
         self.hook_completed_count
@@ -476,7 +514,9 @@ impl Conversation {
             self.screen_done_fingerprint = Some(fingerprint);
         }
         if (prompt.startup_ready
-            || (self.gemini_session && self.gemini_title == "ready" && prompt.gemini_composer))
+            || ((self.hook_provider.as_deref() == Some("gemini")
+                || (self.gemini_session && self.gemini_title == "ready"))
+                && prompt.gemini_composer))
             && !self.agent_turn_submitted
         {
             self.startup_ready_seen = true;
@@ -604,21 +644,7 @@ impl Conversation {
                             }
                         }
                     } else if self.gemini_session && !self.hook_active {
-                        let title = payload
-                            .strip_prefix("]0;")
-                            .or_else(|| payload.strip_prefix("]2;"));
-                        let status = title.and_then(|title| {
-                            if title.starts_with("◇  Ready") {
-                                Some("ready")
-                            } else if title.starts_with("✦  ") || title.starts_with("⏲  Working")
-                            {
-                                Some("working")
-                            } else if title.starts_with("✋  Action Required") {
-                                Some("blocked")
-                            } else {
-                                None
-                            }
-                        });
+                        let status = crate::providers::gemini::title_status(payload);
                         if let Some(status) = status {
                             self.gemini_title = status;
                             if status == "working" {
@@ -707,15 +733,14 @@ impl Conversation {
         let resume = RESUME.captures(&clean).and_then(|matched| {
             let tool = matched[1].to_lowercase();
             let command = matched[2].to_lowercase();
-            if tool == "claude" && command != "--resume" {
+            let flag = crate::providers::get(&tool)?.resume?;
+            if command != flag
+                && !(flag == "resume" && matches!(command.as_str(), "--session" | "--resume"))
+            {
                 return None;
             }
             let uuid = Uuid::parse_str(&matched[3]).ok()?;
-            let cmd = if tool == "claude" {
-                format!("claude --resume {uuid}")
-            } else {
-                format!("codex resume {uuid}")
-            };
+            let cmd = crate::providers::resume_command(&tool, &uuid.to_string())?;
             self.resume_seen
                 .insert(cmd.clone())
                 .then_some(Resume { tool, cmd })
@@ -1096,6 +1121,29 @@ mod tests {
         assert_eq!(conversation.snapshot()["revision"], row["revision"]);
         conversation.output("\x1b]7501;state=working\x07");
         assert!(conversation.snapshot()["status_message"].is_null());
+    }
+
+    #[test]
+    fn cursor_followup_ready_requires_a_finished_turn_and_empty_composer() {
+        let mut d = Conversation::new("powershell.exe", &[]);
+        let prompt = crate::providers::cursor::composer(&[
+            "→ Add a follow-up".into(),
+            String::new(),
+            String::new(),
+            "Auto".into(),
+        ])
+        .unwrap();
+        d.hook("cursor-agent", "UserPromptSubmit", Some("chat"), None)
+            .unwrap();
+        d.observe_screen(prompt);
+        assert_eq!(d.snapshot()["followup_ready"], false);
+        d.hook("cursor-agent", "Stop", Some("chat"), None).unwrap();
+        assert_eq!(d.snapshot()["followup_ready"], true);
+        d.observe_screen(PromptState {
+            empty: false,
+            ..prompt
+        });
+        assert_eq!(d.snapshot()["followup_ready"], false);
     }
 
     #[test]

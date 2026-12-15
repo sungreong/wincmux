@@ -145,14 +145,14 @@ async function run() {
       document.getElementById('terminalRendererSettingsBtn').click();
       document.getElementById('agentCommandManagerBtn').click();
       const dialog=document.querySelector('.agent-command-manager');
-      const selects=dialog.querySelectorAll('.agent-command-row select');
-      selects[2].value='/goal'; selects[2].dispatchEvent(new Event('change',{bubbles:true}));
+      const saved=dialog.querySelector('.agent-command-saved');
+      saved.value='/goal'; saved.dispatchEvent(new Event('change',{bubbles:true}));
       const description=dialog.querySelector('.agent-command-description').value;
       const input=dialog.querySelector('label textarea');
       input.value='$project-skill'; dialog.querySelector('.agent-command-description').value='Project skill';
-      dialog.querySelector('.agent-command-row button').click();
+      dialog.querySelector('.agent-command-save').click();
       const added=JSON.parse(localStorage.getItem('wincmux.agent-command-input.v1')).codex.items.some(item=>item.command==='$project-skill'&&item.description==='Project skill');
-      dialog.querySelectorAll('.agent-command-row button')[1].click();
+      dialog.querySelector('.agent-command-remove').click();
       const removed=!JSON.parse(localStorage.getItem('wincmux.agent-command-input.v1')).codex.items.some(item=>item.command==='$project-skill');
       return {open:dialog.open,description,added,removed,english:dialog.textContent.includes('Manage commands and skills')};
     })()`);
@@ -183,7 +183,7 @@ async function run() {
       fs.writeFileSync(path.join(root, 'artifacts', 'agent-command-compact-0.2.137.png'), Buffer.from(screenshot.data, 'base64'));
       await main.eval(`(() => { const panel=document.querySelector('.agent-command-compact'); panel.open=false; panel.hidden=true; })()`);
     }
-    assert.equal(await remote.eval(`(() => { document.getElementById('terminalRendererSettingsBtn').click(); document.getElementById('agentCommandManagerBtn').click(); const dialog=document.querySelector('.agent-command-manager'); const provider=dialog.querySelector('.agent-command-row select'); provider.value='claude'; provider.dispatchEvent(new Event('change',{bubbles:true})); const result=dialog.open&&[...dialog.querySelectorAll('option')].some(option=>option.value==='/help'); dialog.close(); return result; })()`), true);
+    assert.equal(await remote.eval(`(() => { document.getElementById('terminalRendererSettingsBtn').click(); document.getElementById('agentCommandManagerBtn').click(); const dialog=document.querySelector('.agent-command-manager'); const provider=dialog.querySelector('.agent-command-provider'); provider.value='claude'; provider.dispatchEvent(new Event('change',{bubbles:true})); const result=dialog.open&&[...dialog.querySelectorAll('option')].some(option=>option.value==='/help'); dialog.close(); return result; })()`), true);
     const audit = await Promise.all([main, remote].map(tab => tab.eval(`(() => [...new Set([...document.querySelectorAll('body *')].filter(el => !el.children.length && !el.closest('.xterm,pre,code') && /[가-힣]/.test(el.textContent)).map(el => el.textContent.trim()).filter(Boolean))].slice(0,40))()`)));
     console.log('English UI audit:', JSON.stringify(audit));
     assert.deepEqual(audit, [[], []]);

@@ -34,6 +34,9 @@ const SETTINGS: &[&str] = &[
     ".codex/hooks.json",
     ".codex/config.toml",
     ".gemini/settings.json",
+    ".cursor/mcp.json",
+    ".cursor/cli.json",
+    ".cursor/hooks.json",
     "opencode.json",
     "opencode.jsonc",
     ".mcp.json",
@@ -158,7 +161,7 @@ fn category(relative: &str) -> &'static str {
     if INSTRUCTIONS.contains(&relative) {
         return "instructions";
     }
-    if relative == ".mcp.json" {
+    if matches!(relative, ".mcp.json" | ".cursor/mcp.json") {
         return "mcp";
     }
     if SETTINGS.contains(&relative) {
@@ -170,7 +173,10 @@ fn category(relative: &str) -> &'static str {
     if relative.starts_with(".claude/agents/") && relative.ends_with(".md") {
         return "subagents";
     }
-    if relative.starts_with(".claude/commands/") && editable(relative) {
+    if (relative.starts_with(".claude/commands/") && editable(relative))
+        // Cursor commands are listed and readable but not editable (editable() is unchanged).
+        || (relative.starts_with(".cursor/commands/") && ext(Path::new(relative)) == "md")
+    {
         return "commands";
     }
     if editable(relative) {
@@ -797,6 +803,55 @@ mod tests {
             Ok(())
         })();
         // The test uses a fresh directory under the process temp root.
+        let _ = fs::remove_dir_all(&root);
+        result
+    }
+
+    #[test]
+    fn cursor_project_assets_are_scanned_inside_the_workspace_only() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("wincmux-cursor-assets-{}", id()));
+        fs::create_dir_all(root.join(".cursor/rules"))?;
+        fs::create_dir_all(root.join(".cursor/commands"))?;
+        fs::create_dir_all(root.join(".cursor/skills/review"))?;
+        let result = (|| -> Result<()> {
+            fs::write(
+                root.join(".cursor/rules/style.mdc"),
+                "---\ndescription: s\n---\n",
+            )?;
+            fs::write(root.join(".cursor/commands/ship.md"), "# ship\n")?;
+            fs::write(
+                root.join(".cursor/skills/review/SKILL.md"),
+                "---\ndescription: r\n---\n",
+            )?;
+            fs::write(
+                root.join(".cursor/mcp.json"),
+                r#"{"mcpServers":{"a":{"command":"x"}}}"#,
+            )?;
+            let scan = scan_agents(&root)?;
+            let found = |path: &str, category: &str| {
+                scan["items"].as_array().is_some_and(|items| {
+                    items.iter().any(|item| {
+                        item["relativePath"] == path
+                            && item["exists"] == true
+                            && item["category"] == category
+                            && item["providers"] == json!(["cursor"])
+                    })
+                })
+            };
+            assert!(found(".cursor/rules/style.mdc", "rules"));
+            assert!(found(".cursor/commands/ship.md", "commands"));
+            assert!(found(".cursor/skills/review/SKILL.md", "skills"));
+            assert!(found(".cursor/mcp.json", "mcp"));
+            // Commands are readable but stay read-only, and nothing outside the workspace is addressable.
+            assert!(agent_action(
+                "agent-asset-write",
+                &root,
+                &json!({"relativePath":".cursor/commands/ship.md","content":"x"})
+            )
+            .is_err());
+            assert!(checked_path(&root, ".cursor/../../outside.md").is_err());
+            Ok(())
+        })();
         let _ = fs::remove_dir_all(&root);
         result
     }

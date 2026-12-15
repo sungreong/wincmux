@@ -14,6 +14,8 @@
 ; Keep existing MCP clients pointing at the same server.cjs on upgrades.
 !define WINCMUX_OLD_LOCATION "Software\manaflow\WinCMux Tauri"
 !define WINCMUX_OLD_UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinCMux Tauri"
+!define WINCMUX_SHCNE_UPDATEITEM 0x00002000
+!define WINCMUX_SHCNF_PATHW 0x0005
 !define MUI_CUSTOMFUNCTION_GUIINIT WinCMuxFindPreviousInstall
 Var WinCMuxPreviousDir
 Function WinCMuxFindPreviousInstall
@@ -49,6 +51,12 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!macro WinCMuxNotifyShellItem path
+  ${If} ${FileExists} "${path}"
+    System::Call 'SHELL32::SHChangeNotify(i ${WINCMUX_SHCNE_UPDATEITEM}, i ${WINCMUX_SHCNF_PATHW}, w "${path}", p 0)'
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   ${If} ${Silent}
     Call WinCMuxFindPreviousInstall
@@ -72,6 +80,13 @@ FunctionEnd
   WriteRegStr HKCU "Software\Classes\wincmux" "" "URL:WinCMux notification"
   WriteRegStr HKCU "Software\Classes\wincmux" "URL Protocol" ""
   WriteRegStr HKCU "Software\Classes\wincmux\shell\open\command" "" '$\"$INSTDIR\wincmux-tauri.exe$\" --open-notification $\"%1$\"'
+  !insertmacro WinCMuxNotifyShellItem "$INSTDIR\wincmux-tauri.exe"
+  ${If} $AppStartMenuFolder == ""
+    !insertmacro WinCMuxNotifyShellItem "$SMPROGRAMS\WinCMux.lnk"
+  ${Else}
+    !insertmacro WinCMuxNotifyShellItem "$SMPROGRAMS\$AppStartMenuFolder\WinCMux.lnk"
+  ${EndIf}
+  !insertmacro WinCMuxNotifyShellItem "$DESKTOP\WinCMux.lnk"
   ExecWait '"$PLUGINSDIR\wincmux-core-setup.exe" --cancel-update'
 !macroend
 !macro NSIS_HOOK_POSTUNINSTALL

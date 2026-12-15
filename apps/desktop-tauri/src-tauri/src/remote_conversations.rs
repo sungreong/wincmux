@@ -26,7 +26,13 @@ async fn scan(
     children: bool,
     prefix: &str,
 ) -> Result<Value, String> {
-    let script = format!("{prefix}_wincmux_python=$(command -v python3 || command -v python) || {{ printf '%s\\n' '대화 이력을 조회하려면 이 환경에 Python 3가 필요합니다.' >&2; exit 127; }}; \"$_wincmux_python\" -c {} {} {}", quote(SCANNER), quote(path), if children { "1" } else { "0" });
+    let enabled = wincmux_runtime::providers::REGISTRY
+        .iter()
+        .filter(|p| p.ui_enabled && p.resume.is_some())
+        .map(|p| p.id)
+        .collect::<Vec<_>>()
+        .join(",");
+    let script = format!("{prefix}_wincmux_python=$(command -v python3 || command -v python) || {{ printf '%s\\n' '대화 이력을 조회하려면 이 환경에 Python 3가 필요합니다.' >&2; exit 127; }}; \"$_wincmux_python\" -c {} {} {} {enabled}", quote(SCANNER), quote(path), if children { "1" } else { "0" });
     let bytes = host.exec(path, container, &script, 4 * 1024 * 1024).await?;
     serde_json::from_slice(&bytes).map_err(|_| "대화 목록 응답을 읽지 못했습니다.".into())
 }
@@ -37,12 +43,16 @@ pub async fn resolve(
     provider: &str,
     id: &str,
 ) -> Result<String, String> {
+    wincmux_runtime::providers::require_enabled(provider)?;
     let id = Uuid::parse_str(id)
         .map_err(|_| "대화 ID를 확인하세요.")?
         .hyphenated()
         .to_string();
-    if !matches!(provider, "claude" | "codex") {
-        return Err("Claude 또는 Codex 대화를 선택하세요.".into());
+    if wincmux_runtime::providers::get(provider)
+        .and_then(|p| p.resume)
+        .is_none()
+    {
+        return Err("재개할 수 있는 대화를 선택하세요.".into());
     }
     let (host, project) = state.project(None).await?;
     let result = scan(

@@ -55,13 +55,16 @@
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
-.terminal-management-tools, .terminal-management-selection, .terminal-management footer {
+.terminal-management-tools, .terminal-management-selection, .terminal-management-move, .terminal-management footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-.terminal-management-tools input, .terminal-management-tools select, .terminal-management button {
+.terminal-management-move { justify-content: space-between; }
+.terminal-management-move label { display: flex; align-items: center; flex: 1 1 230px; gap: 6px; min-width: 0; }
+.terminal-management-move select { flex: 1; min-width: 0; }
+.terminal-management-tools input, .terminal-management select, .terminal-management button {
   box-sizing: border-box;
   min-height: 32px;
   max-width: 100%;

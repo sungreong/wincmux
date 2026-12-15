@@ -1,0 +1,155 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const catalog = require('../src-tauri/runtime/src/providers/catalog.json');
+
+function node(tag = 'div') {
+  const listeners = new Map();
+  const element = {
+    tagName: tag.toUpperCase(),
+    children: [],
+    attributes: Object.create(null),
+    dataset: Object.create(null),
+    classList: { toggle() {} },
+    style: {},
+    textContent: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    hidden: false,
+    open: false,
+    title: '',
+    type: '',
+    scrollTop: 0,
+    get className() { return this.attributes.class || ''; },
+    set className(value) { this.attributes.class = value; },
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of listeners.get(event.type) || []) fn(event);
+      return true;
+    },
+    focus() {},
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    querySelector(selector) {
+      return walk(this).find(item => matches(item, selector)) || null;
+    },
+    querySelectorAll(selector) {
+      return walk(this).filter(item => matches(item, selector));
+    }
+  };
+  return element;
+}
+
+function walk(root) {
+  const out = [];
+  const visit = item => {
+    out.push(item);
+    for (const child of item.children || []) visit(child);
+  };
+  visit(root);
+  return out;
+}
+
+function matches(item, selector) {
+  if (!item || typeof item !== 'object') return false;
+  const dataset = item.dataset || Object.create(null);
+  if (selector.startsWith('[data-conversation="') && selector.endsWith('"]')) {
+    return dataset.conversation === selector.slice(20, -2);
+  }
+  if (selector === '[data-picker]') return Object.hasOwn(dataset, 'picker');
+  if (selector.startsWith('.')) return String(item.className || '').split(/\s+/).includes(selector.slice(1));
+  return false;
+}
+
+function buildDialog() {
+  const dialog = node('dialog');
+  dialog.id = 'remoteConversationDialog';
+  const fields = {
+    heading: node(), search: node('input'), provider: Object.assign(node('select'), {
+      options: [],
+      add(option) { this.options.push(option); this.children.push(option); }
+    }),
+    from: node('input'), to: node('input'), visibility: Object.assign(node('select'), { value: 'visible' }),
+    favorites: node('input'), children: Object.assign(node('input'), { checked: true }),
+    compact: node('input'), sort: Object.assign(node('select'), { value: 'newest' }),
+    size: Object.assign(node('select'), { value: '10' }),
+    rows: node(), info: node('p'), warning: node('p'), error: Object.assign(node('p'), { hidden: true }),
+    page: node('span'), previous: node('button'), next: node('button'),
+    refresh: node('button'), close: node('button'), pickers: node('span')
+  };
+  for (const [name, el] of Object.entries(fields)) {
+    el.dataset.conversation = name;
+    dialog.append(el);
+  }
+  return { dialog, fields };
+}
+
+test('remote conversation UI exposes Cursor filter, resume picker, and empty guidance', async () => {
+  const { dialog, fields } = buildDialog();
+  const launches = [];
+  const listed = { items: [], warnings: [] };
+  const context = {
+    window: {
+      wincmuxProviders: catalog,
+      wincmuxI18n: { language: 'en', t: value => value },
+      wincmuxRemoteConversations: null,
+      addEventListener() {}
+    },
+    document: {
+      getElementById(id) { return id === 'remoteConversationDialog' ? dialog : null; },
+      createElement(tag) {
+        if (tag === 'option') return { text: '', value: '', textContent: '' };
+        return node(tag);
+      }
+    },
+    Option: function Option(label, value) { this.text = label; this.value = value; this.textContent = label; },
+    localStorage: { getItem: () => null, setItem() {} }
+  };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../renderer/remote-conversations.js'), 'utf8'), context);
+  const api = context.window.wincmuxRemoteConversations({
+    context: () => ({ identity: 'ssh:demo', title: 'demo' }),
+    list: async () => listed,
+    resume: async (provider, id) => { launches.push([provider, id]); }
+  });
+  assert.ok(fields.provider.options.some(option => option.value === 'cursor-agent'));
+  const cursorPicker = fields.pickers.children.find(button => button.dataset.picker === 'cursor-agent');
+  assert.ok(cursorPicker);
+  assert.equal(cursorPicker.title, 'cursor-agent --resume');
+  assert.match(cursorPicker.textContent, /Cursor resume/);
+  const flush = async () => {
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+  };
+  api.open();
+  await flush();
+  assert.match(fields.rows.children[0].textContent, /Claude, Codex, or Cursor/);
+  listed.items = [{
+    provider: 'cursor-agent', id: '12345678-1234-1234-1234-123456789abc', title: 'Cursor task',
+    cwd: '/tmp/project', updated_at: 1, size_bytes: 12, cwd_exists: true, resume_command: 'cursor-agent --resume 12345678-1234-1234-1234-123456789abc'
+  }];
+  fields.children.dispatchEvent({ type: 'change' });
+  await flush();
+  assert.equal(fields.rows.querySelectorAll('.conversation-row').length, 1);
+  assert.equal(fields.rows.querySelector('.conversation-row').dataset.provider, 'cursor-agent');
+  fields.provider.value = 'cursor-agent';
+  fields.provider.dispatchEvent({ type: 'change' });
+  assert.equal(fields.rows.querySelectorAll('.conversation-row').length, 1);
+  fields.rows.querySelector('.conversation-resume').dispatchEvent({ type: 'click' });
+  await flush();
+  assert.deepEqual(launches, [['cursor-agent', '12345678-1234-1234-1234-123456789abc']]);
+  launches.length = 0;
+  dialog.open = true;
+  cursorPicker.dispatchEvent({ type: 'click' });
+  await flush();
+  assert.deepEqual(launches, [['cursor-agent', null]]);
+});

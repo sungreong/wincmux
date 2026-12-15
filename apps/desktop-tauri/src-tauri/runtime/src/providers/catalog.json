@@ -1,0 +1,80 @@
+[
+  {
+    "id": "claude",
+    "skillProvider": "claude",
+    "label": "Claude Code",
+    "account": "CLAUDE_CONFIG_DIR",
+    "resume": "--resume",
+    "hookPath": ".claude/settings.local.json",
+    "events": [
+      "SessionStart",
+      "UserPromptSubmit",
+      "PermissionRequest",
+      "Notification",
+      "PostToolUse",
+      "Stop",
+      "StopFailure",
+      "SessionEnd"
+    ],
+    "quick": true,
+    "launcher": true
+  },
+  {
+    "id": "codex",
+    "skillProvider": "codex",
+    "label": "Codex",
+    "account": "CODEX_HOME",
+    "resume": "resume",
+    "hookPath": ".codex/hooks.json",
+    "events": [
+      "SessionStart",
+      "UserPromptSubmit",
+      "PermissionRequest",
+      "PostToolUse",
+      "Stop",
+      "SessionEnd"
+    ],
+    "quick": true,
+    "launcher": true
+  },
+  {
+    "id": "gemini",
+    "uiEnabled": false,
+    "localInstall": true,
+    "label": "Gemini CLI",
+    "resume": "--resume",
+    "hookPath": ".gemini/settings.json",
+    "events": [
+      "SessionStart",
+      "BeforeAgent",
+      "Notification",
+      "AfterTool",
+      "AfterAgent",
+      "SessionEnd"
+    ],
+    "quick": false,
+    "launcher": true
+  },
+  {
+    "id": "cursor-agent",
+    "account": "CURSOR_CONFIG_DIR",
+    "skillProvider": "cursor",
+    "aliases": [
+      "agent"
+    ],
+    "label": "Cursor",
+    "localInstall": true,
+    "resume": "--resume",
+    "hookPath": ".cursor/hooks.json",
+    "events": [
+      "sessionStart",
+      "beforeSubmitPrompt",
+      "postToolUse",
+      "afterAgentResponse",
+      "stop",
+      "sessionEnd"
+    ],
+    "quick": false,
+    "launcher": true
+  }
+]

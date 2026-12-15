@@ -1,0 +1,81 @@
+/* File viewer chrome (local, SSH, Docker): top tabs, toolbars, search and preview header.
+   Quiet macOS-style hierarchy: hairline dividers, neutral controls, one strong selection and focus. Tree rows and file icons live elsewhere. */
+.workspace-viewer, .viewer { --chrome-h: 28px; --chrome-radius: 6px; }
+
+/* One 36px header row per level; a single hairline separates levels. */
+.workspace-viewer-header, .workspace-viewer-tabs, .viewer > header { min-height: 36px; box-sizing: border-box; padding: 4px 8px; gap: 4px; background: var(--surface-panel); border-bottom: 1px solid var(--border-default); }
+.workspace-viewer-header strong { font-size: var(--type-body); font-weight: var(--weight-strong); }
+.workspace-viewer-header span, #previewTitle + #language { font-size: var(--type-caption); color: var(--text-tertiary); }
+.workspace-viewer-tabs { flex-wrap: wrap; row-gap: 2px; }
+
+/* Buttons share one quiet style; the strongest signal is the selected tab. */
+.workspace-viewer :is(button, summary, select), .viewer :is(button, summary, select) { font-family: var(--font-ui); font-size: var(--type-label); }
+.workspace-viewer-tabs button, .viewer > header :is(#fileTab, #gitTab) { box-sizing: border-box; min-width: 0; height: var(--chrome-h); padding: 0 10px; border-color: transparent; border-radius: var(--chrome-radius); background: transparent; color: var(--text-secondary); font-size: var(--type-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workspace-viewer .workspace-viewer-tabs button:hover:not(:disabled), .viewer > header :is(#fileTab, #gitTab):hover { background: var(--surface-hover); color: var(--text-primary); }
+.workspace-viewer .workspace-viewer-tabs button.active, .viewer > header :is(#fileTab, #gitTab)[aria-pressed="true"] { background: var(--surface-selected); color: var(--text-primary); border-color: var(--border-default); font-weight: var(--weight-strong); }
+#viewerRefresh, #viewerClose, #refreshViewer, #closeRemoteViewer { flex: none; width: var(--chrome-h); height: var(--chrome-h); padding: 0; border-color: transparent; background: transparent; color: var(--text-secondary); line-height: 1; }
+#viewerRefresh { margin-left: auto; }
+#viewerRefresh:hover, #viewerClose:hover, #refreshViewer:hover, #closeRemoteViewer:hover { background: var(--surface-hover); color: var(--text-primary); }
+.workspace-viewer .viewer-icon-button:not([hidden]), .viewer .viewer-icon-button:not([hidden]) { width: 32px; height: 32px; border-color: transparent; background: transparent; color: var(--text-secondary); }
+.workspace-viewer .viewer-icon-button:hover:not(:disabled), .viewer .viewer-icon-button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-primary); }
+.workspace-viewer :is(button, summary, input, select, textarea):focus-visible, .viewer :is(button, summary, input, select, textarea):focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+/* Folder bar and search: compact, same 28px controls, no extra borders around the group. */
+/* Horizontal padding stays small: the 145px SSH sidebar must keep the path row at least 130px wide. */
+.workspace-viewer-folder-bar, .viewer-saved-controls { padding: 6px 5px; gap: 4px; }
+.workspace-viewer-folder-bar #viewerFolderPath, .workspace-viewer-folder-bar > span { color: var(--text-secondary); font-size: var(--type-label); }
+.workspace-viewer-folder-bar button, .viewer-saved-controls button, .viewer-saved-controls .viewer-folder-trigger { box-sizing: border-box; height: var(--chrome-h); padding: 0 8px; border-color: var(--border-default); border-radius: var(--chrome-radius); background: transparent; color: var(--text-primary); font-size: var(--type-label); }
+.workspace-viewer-folder-bar button:hover:not(:disabled), .viewer-saved-controls button:hover:not(:disabled) { background: var(--surface-hover); }
+.workspace-viewer-search, #searchForm { padding: 6px 5px; gap: 4px; }
+#searchForm .search-primary { flex-wrap: wrap; }
+#searchForm .search-primary > input { flex: 1 1 100%; width: auto; min-width: 0; }
+#searchForm .search-primary > button { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#searchForm .search-primary > #searchClear { flex: 0 0 var(--chrome-h); padding-inline: 0; }
+.workspace-viewer-search-line > input, #searchForm .search-primary > input { border-color: var(--border-default); border-radius: var(--chrome-radius); background: var(--surface-input); }
+.workspace-viewer-search-line > input::placeholder, #searchForm input::placeholder, .workspace-viewer-find input::placeholder { color: var(--text-tertiary); }
+.workspace-viewer-search-line > input:focus, #searchForm input:focus, .workspace-viewer-find input:focus { border-color: var(--accent); }
+.workspace-viewer-search-line > button, #searchForm .search-primary > button { box-sizing: border-box; height: var(--chrome-h); min-height: var(--chrome-h); padding: 0 10px; border-color: var(--border-default); border-radius: var(--chrome-radius); background: transparent; font-size: var(--type-label); }
+.workspace-viewer-search-line > button:hover:not(:disabled), #searchForm .search-primary > button:hover:not(:disabled) { background: var(--surface-hover); }
+.workspace-viewer-search-line > button[aria-expanded="true"], #searchForm #searchOptionsToggle[aria-expanded="true"] { background: var(--surface-selected); border-color: var(--border-strong); }
+.workspace-viewer-search label, #searchForm .search-scope { font-size: var(--type-caption); color: var(--text-secondary); }
+.workspace-viewer-find { padding: 4px 8px; gap: 4px; }
+.workspace-viewer-find span { color: var(--text-tertiary); font-size: var(--type-caption); }
+
+/* Preview header: a single 32px line. Title keeps the most room and shows one line; secondary controls shrink first. */
+.workspace-viewer-preview, .viewer-detail { container-type: inline-size; }
+.workspace-viewer-preview-bar, #previewHeader { box-sizing: border-box; flex-wrap: wrap; align-items: center; min-height: 32px; padding: 0 6px 0 0; gap: 2px 4px; background: transparent; }
+#previewHeader { padding: 2px 6px 2px 10px; }
+.workspace-viewer-preview-title, #previewTitle { flex: 1 1 140px; min-width: 0; padding-inline: 10px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-body); font-weight: var(--weight-medium); color: var(--text-primary); }
+#previewTitle { padding-inline: 0; }
+.workspace-viewer-preview-bar :is(select, input), #previewHeader :is(select, input) { box-sizing: border-box; height: var(--chrome-h); border-color: var(--border-default); border-radius: var(--chrome-radius); background: var(--surface-input); font-size: var(--type-label); }
+.workspace-viewer-preview-bar #viewerLanguageSearch { flex: 0 1 130px; width: auto; min-width: 56px; }
+.workspace-viewer-preview-bar #viewerPreviewLimit { flex: 0 1 72px; min-width: 48px; }
+#previewHeader > :is(button, details) { flex: none; }
+#markdownToggle { height: var(--chrome-h); padding: 0 8px; border-color: transparent; background: transparent; color: var(--text-secondary); }
+#markdownToggle:hover { background: var(--surface-hover); color: var(--text-primary); }
+/* Local preview: the bar and find row never shrink inside the column flex; the bar grows with its wrapped rows (no overlap with find/search). */
+.workspace-viewer-preview > .workspace-viewer-preview-bar { flex: 0 0 auto; height: auto; min-height: 32px; }
+.workspace-viewer-preview > .workspace-viewer-find { flex: 0 0 auto; }
+.workspace-viewer-preview-bar > .workspace-viewer-preview-title { flex: 1 1 100%; }
+/* Very narrow local preview: cap the language select so every tool still fits on the second row. */
+@container (max-width: 300px) {
+  .workspace-viewer-preview-bar #viewerLanguageSelect { min-width: 0; max-width: clamp(54px, calc(100cqi - 130px), 120px); }
+}
+/* Narrow: the title takes a full line of its own (one-line ellipsis) and the tools wrap to the next line. */
+@container (max-width: 420px) {
+  .workspace-viewer-preview-title, #previewTitle { flex-basis: 100%; }
+}
+
+/* Reading surface: 13px mono, calm gutter, tabular numbers; SSH/Docker plain code matches the local rhythm. */
+.workspace-viewer-code, #preview pre { font-family: var(--font-mono, Consolas, "Cascadia Mono", monospace); font-size: var(--type-body); line-height: 1.55; }
+.workspace-viewer-line-number { color: var(--text-tertiary); font-size: var(--type-label); user-select: none; }
+.workspace-viewer-code-line:hover .workspace-viewer-line-number { color: var(--text-secondary); }
+#previewPlaceholder, .workspace-viewer-note { color: var(--text-tertiary); font-size: var(--type-body); }
+.workspace-viewer-message { padding: 4px 10px; color: var(--text-tertiary); font-size: var(--type-caption); }
+.workspace-viewer-actions { padding: 4px 8px; background: transparent; }
+
+@media (forced-colors: active) {
+  .workspace-viewer .workspace-viewer-tabs button.active, .viewer > header :is(#fileTab, #gitTab)[aria-pressed="true"] { border-color: Highlight; outline: 1px solid Highlight; }
+  .workspace-viewer-tabs button, .workspace-viewer-search-line > button, #searchForm .search-primary > button { border-color: ButtonText; }
+  .workspace-viewer :is(button, summary, input, select, textarea):focus-visible, .viewer :is(button, summary, input, select, textarea):focus-visible { outline: 2px solid Highlight; }
+}

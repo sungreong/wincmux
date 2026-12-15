@@ -1,5 +1,17 @@
 "use strict";
 window.wincmuxTranslations = Object.freeze({
+  "{name} is temporarily disabled.": "{name} 사용이 일시적으로 중지되었습니다.",
+  "Install Cursor": "Cursor 설치",
+  "After installing Cursor, select Cursor again in Add terminal.": "Cursor를 설치한 뒤 추가 터미널에서 Cursor를 다시 선택하세요.",
+  "Install Gemini CLI": "Gemini CLI 설치",
+  "Copy command": "명령어 복사",
+  "Install in terminal": "터미널에서 설치",
+  "Gemini CLI was not found on PATH. Install it globally with npm, then open Gemini again.": "PATH에서 Gemini CLI를 찾을 수 없습니다. npm으로 전역 설치한 뒤 Gemini를 다시 실행하세요.",
+  "Node.js and npm are required. Install Node.js LTS first, restart WinCMux, then select Gemini again.": "Node.js와 npm이 필요합니다. 먼저 Node.js LTS를 설치하고 WinCMux를 다시 시작한 뒤 Gemini를 선택하세요.",
+  "WinGet is unavailable. Install Node.js LTS from nodejs.org or run this command on a PC with WinGet.": "WinGet을 찾지 못했습니다. nodejs.org에서 Node.js LTS를 설치하거나 WinGet이 있는 환경에서 이 명령을 실행하세요.",
+  "Command copied.": "명령어를 복사했습니다.",
+  "Copy failed. Select the command and press Ctrl+C.": "복사하지 못했습니다. 명령어를 선택하고 Ctrl+C를 누르세요.",
+  "Select an empty terminal to install.": "설치할 빈 터미널을 선택하세요.",
   "Choose a matching file": "일치하는 파일 선택",
   "Searching for matching paths…": "일치하는 경로를 찾는 중…",
   "The base folder for this terminal path is unknown.": "터미널 경로의 기준 폴더를 알 수 없습니다.",
@@ -28,7 +40,7 @@ window.wincmuxTranslations = Object.freeze({
   "Team member": "팀원",
   "Task or last reply": "작업 · 마지막 답변",
   "Member alias": "팀원 별명",
-  "Pane order": "pane 순서",
+  "Pane order": "칸 순서",
   "No matching team members": "표시할 팀원이 없습니다",
   "Checking hook registration…": "훅 등록 상태를 확인하는 중…",
   "Opening conversation…": "대화를 여는 중…",
@@ -76,6 +88,7 @@ window.wincmuxTranslations = Object.freeze({
   "All accounts": "전체 계정",
   "Refresh usage": "사용량 새로고침",
   "+ Add account": "+ 계정 추가",
+  "Add account": "계정 추가",
   "Register multiple accounts": "여러 계정 등록",
   "Check usage": "사용량 조회",
   "Manage account": "계정 관리",
@@ -152,6 +165,15 @@ window.wincmuxTranslations = Object.freeze({
   "Could not open the sign-in terminal. Try again.": "로그인 터미널을 열 수 없습니다. 다시 시도하세요.",
   "Another operation is in progress. Try again shortly.": "다른 작업이 진행 중입니다. 잠시 후 다시 시도하세요.",
   "Environment default account": "환경 기본 계정",
+  "Environment account": "환경 계정",
+  "{tool} · Environment account": "{tool} · 환경 계정",
+  "Set as default": "기본으로 설정",
+  "Set {profile} as default": "{profile} 기본으로 설정",
+  "The default profile applies to new terminals in this workspace.": "기본 프로필은 이 작업공간에서 새로 여는 터미널에 적용됩니다.",
+  "Applies to new terminals.": "새 터미널에 적용됩니다.",
+  "Manage profile": "관리",
+  "Use as default profile": "기본 프로필로 사용",
+  "Authorization expired": "인증 만료",
   "Check default account": "기본 계정 확인",
   "This account is used by the CLI. You can register a profile with the same email.": "CLI에서 현재 사용하는 계정입니다. 같은 이메일로 프로필을 등록할 수 있습니다.",
   "Profiles registered in WinCMux": "WinCMux에 등록한 프로필",
@@ -167,7 +189,7 @@ window.wincmuxTranslations = Object.freeze({
   "Default profiles": "기본 프로필",
   "Default profiles for {workspace}": "{workspace} 기본 프로필",
   "Environment default": "환경 기본",
-  "Add profile": "+ 프로필 추가",
+  "Add profile": "프로필 추가",
   "Profile name": "프로필 이름",
   "Register and sign in": "등록하고 로그인",
   "Remove profile registration": "등록 해제",
@@ -336,6 +358,11 @@ window.wincmuxTranslations = Object.freeze({
   "Favorite terminal": "즐겨찾는 터미널",
   "Terminal actions": "터미널 작업",
   "Manage terminals": "터미널 정리",
+  "Destination group": "이동할 그룹",
+  "Select destination group": "대상 그룹 선택",
+  "Move selected terminals": "선택한 터미널 이동",
+  "{count} terminals moved": "터미널 {count}개 이동 완료",
+  "Select visible terminals that have finished starting.": "화면에 표시되고 시작이 끝난 터미널을 선택하세요.",
   "Manage group terminals": "그룹 터미널 정리",
   "Close group terminals…": "그룹 터미널 일괄 닫기…",
   "Close this terminal…": "이 터미널 닫기…",
@@ -406,21 +433,21 @@ window.wincmuxTranslations = Object.freeze({
   "Saved automatically per workspace": "워크스페이스별 자동 저장",
   "Resize left panel": "왼쪽 패널 크기 조절",
   "Resize right panel": "오른쪽 패널 크기 조절",
-  "Workspaces and panes": "워크스페이스와 pane",
+  "Workspaces and panes": "워크스페이스와 터미널 칸",
   "Toggle workspace panel (Ctrl+B)": "워크스페이스 패널 전환 (Ctrl+B)",
   "Show hidden terminals (Ctrl+Shift+H)": "숨긴 터미널 보기 (Ctrl+Shift+H)",
   "Hidden ({count})": "숨김 ({count})",
   "Equalize": "균등 배분",
-  "Arrange panes": "pane 배치",
+  "Arrange panes": "터미널 칸 배치",
   "Equalize current arrangement": "현재 배치 유지 · 크기 균등",
   "Fixed columns": "열 수 고정",
   "Fixed rows": "행 수 고정",
   "Number of rows": "행 수",
   "Number of columns": "열 수",
-  "Pane grid arranged": "pane을 격자로 배치했습니다.",
-  "The pane list changed. Open the arrangement menu again.": "pane 목록이 변경되었습니다. 배치 메뉴를 다시 여세요.",
-  "Equalize panes": "pane 균등 배분",
-  "Reset all pane splits to equal size (Ctrl+Shift+E)": "모든 pane 크기 균등 배분 (Ctrl+Shift+E)",
+  "Pane grid arranged": "터미널 칸을 격자로 배치했습니다.",
+  "The pane list changed. Open the arrangement menu again.": "터미널 칸 목록이 바뀌었습니다. 배치 메뉴를 다시 여세요.",
+  "Equalize panes": "칸 크기 똑같이 맞추기",
+  "Reset all pane splits to equal size (Ctrl+Shift+E)": "모든 칸 크기를 똑같이 맞추기 (Ctrl+Shift+E)",
   "File viewer": "파일 보기",
   "Workspace folder and Git status": "워크스페이스 폴더와 Git 상태 보기",
   "Remote SSH": "원격 SSH",
@@ -432,7 +459,8 @@ window.wincmuxTranslations = Object.freeze({
   "Scheduled alerts": "예약 알림",
   "Schedule manual alerts and usage-limit resets": "수동 알림과 사용 한도 초기화 예약",
   "Conversation history": "대화 이력",
-  "Browse and resume saved Claude and Codex conversations in this project": "프로젝트의 Claude·Codex 저장 대화 조회 및 재개",
+  "Browse and resume saved Claude, Codex, and Cursor conversations in this project": "프로젝트의 Claude·Codex·Cursor 저장 대화 조회 및 재개",
+  "Browse and resume saved Claude and Codex conversations in this project": "프로젝트의 Claude·Codex·Cursor 저장 대화 조회 및 재개",
   "Settings and display": "설정과 표시",
   "Display settings": "화면 설정",
   "Terminal renderer settings": "터미널 화면 렌더러 설정",
@@ -443,8 +471,8 @@ window.wincmuxTranslations = Object.freeze({
   "Global terminal font size": "전체 터미널 글자 크기",
   "Global terminal font size (Ctrl+= / Ctrl+-)": "전체 터미널 글자 크기 (Ctrl+= / Ctrl+-)",
   "Reset font size to default (Ctrl+0)": "기본 글자 크기로 복원 (Ctrl+0)",
-  "Selected Pane: -": "선택된 pane: -",
-  "Pane groups": "Pane 그룹",
+  "Selected Pane: -": "선택한 칸: -",
+  "Pane groups": "터미널 그룹",
   "File viewer width": "파일 보기 너비",
   "Workspace file viewer": "워크스페이스 파일 뷰어",
   "Files": "파일",
@@ -470,6 +498,12 @@ window.wincmuxTranslations = Object.freeze({
   "View source": "원문 보기",
   "Copy path": "경로 복사",
   "Copy": "복사",
+  "Pinned header actions…": "헤더에 고정할 동작…",
+  "Move to group…": "터미널 그룹으로 이동…",
+  "Move terminal from list": "목록에서 터미널 이동 위치 선택",
+  "Pinned header actions": "헤더에 고정할 동작",
+  "Choose which actions stay in the pane header": "헤더에 계속 표시할 동작 선택",
+  "Copy and More are always shown. Actions that do not fit move into More.": "복사와 더보기는 항상 표시되며, 공간이 부족한 동작은 더보기로 이동합니다.",
   "Copy the selection or visible terminal output": "선택한 글자 또는 현재 보이는 터미널 출력 복사",
   "No terminal output to copy.": "복사할 터미널 출력이 없습니다.",
   "Selection copied.": "선택한 글자를 복사했습니다.",
@@ -498,6 +532,7 @@ window.wincmuxTranslations = Object.freeze({
   "No hidden items.": "숨긴 항목이 없습니다.",
   "Only complete, previewable text files can be copied as text.": "미리보기 가능한 텍스트 파일의 전체 내용만 복사할 수 있습니다.",
   "Copy absolute path": "절대 경로 복사",
+  "Copy options": "복사 옵션",
   "Download": "다운로드",
   "Download file": "파일 다운로드",
   "HTML preview": "HTML 미리보기",
@@ -521,6 +556,7 @@ window.wincmuxTranslations = Object.freeze({
   "Expand/collapse folder": "폴더 펼치기/접기",
   "{name} expand/collapse folder": "{name} 폴더 펼치기/접기",
   "Next file page": "다음 파일 목록",
+  "First file page": "처음 파일 목록",
   "File tree": "파일 트리",
   "Copy content": "내용 복사",
   "Copy file": "파일 복사",
@@ -546,6 +582,11 @@ window.wincmuxTranslations = Object.freeze({
   "Expand": "확장",
   "Close": "닫기",
   "Insert only": "삽입만",
+  "Input options": "입력 옵션",
+  "Expand input": "입력창 펼치기",
+  "Collapse input": "입력창 접기",
+  "Hide scheduled time": "예약 시각 접기",
+  "Waiting input ({count})": "대기 입력 ({count})",
   "Insert as one line": "한 줄로 삽입",
   "Schedule followup": "후속 입력 예약",
   "Send / Queue": "전송 / 대기열",
@@ -587,25 +628,25 @@ window.wincmuxTranslations = Object.freeze({
   "On": "켜짐",
   "Draws the terminal with the GPU. Falls back to the default renderer if unavailable. Applies to local, SSH, and Docker terminals.": "화면을 GPU로 그립니다. 사용할 수 없으면 기본 렌더러로 표시합니다. 로컬·SSH·Docker 터미널에 적용됩니다.",
   "Keyboard Control": "키보드 조작",
-  "Shortcuts apply to the selected pane. Korean input composition is not interrupted.": "선택된 pane을 기준으로 실행됩니다. 한글 조합 중에는 단축키가 입력을 방해하지 않습니다.",
-  "Pane Navigation": "Pane 이동",
-  "Next pane": "다음 pane",
-  "Previous pane": "이전 pane",
-  "Move by direction": "방향으로 이동",
-  "Pane Layout": "Pane 배치",
-  "Split right": "오른쪽 분할",
-  "Split down": "아래 분할",
+  "Shortcuts apply to the selected pane. Korean input composition is not interrupted.": "선택한 터미널 칸을 기준으로 실행됩니다. 한글 조합 중에는 단축키가 입력을 방해하지 않습니다.",
+  "Pane Navigation": "칸 사이 이동",
+  "Next pane": "다음 칸으로",
+  "Previous pane": "이전 칸으로",
+  "Move by direction": "방향키로 칸 이동",
+  "Pane Layout": "칸 나누기·옮기기",
+  "Split right": "오른쪽으로 분할",
+  "Split down": "아래로 분할",
   "More menu": "더 보기",
-  "Move pane": "pane 이동",
-  "Hide pane": "pane 숨기기",
-  "Close pane": "pane 닫기",
+  "Move pane": "터미널 칸 옮기기",
+  "Hide pane": "터미널 칸 숨기기",
+  "Close pane": "터미널 칸 닫기",
   "Terminal": "터미널",
   "Start terminal": "터미널 시작",
   "Restart terminal": "터미널 다시 시작",
   "Font size": "글자 크기",
   "Reset font size": "글자 크기 초기화",
   "Panels": "패널",
-  "Hidden panes": "숨긴 pane",
+  "Hidden panes": "숨긴 터미널 칸",
   "Show this help": "이 도움말 보기",
   "Ready": "준비됨",
   "Language": "언어",
@@ -617,6 +658,7 @@ window.wincmuxTranslations = Object.freeze({
   "WinCMux Local Docker": "WinCMux 로컬 Docker",
   "MCP unavailable": "MCP 미지원",
   "Not connected": "연결되지 않음",
+  "Disconnect this workspace? Active terminals: {count}.": "작업공간 연결을 끊을까요? 활성 터미널 {count}개와의 연결이 끊깁니다.",
   "Disconnect": "연결 끊기",
   "Delete saved password": "저장된 비밀번호 삭제",
   "Connect to SSH server": "SSH 서버 연결",
@@ -656,7 +698,7 @@ window.wincmuxTranslations = Object.freeze({
   "Remember password for the next connection": "다음 연결에 비밀번호 사용",
   "Skip this key": "이 키 건너뛰기",
   "Continue": "계속",
-  "Run in split pane": "분할 pane에서 실행",
+  "Run in split pane": "분할 칸에서 실행",
   "Hidden terminals": "숨긴 터미널",
   "Change terminal layout": "터미널 배치 변경",
   "Verify installation": "설치 확인",
@@ -739,10 +781,11 @@ window.wincmuxTranslations = Object.freeze({
   ,"Save folder": "폴더 저장"
   ,"Open in VS Code": "VS Code에서 열기"
   ,"Work environments": "작업환경"
-  ,"Browse and resume saved Claude and Codex conversations here": "현재 작업환경의 Claude·Codex 저장 대화 조회 및 재개"
+  ,"Browse and resume saved Claude, Codex, and Cursor conversations here": "현재 작업환경의 Claude·Codex·Cursor 저장 대화 조회 및 재개"
+  ,"Browse and resume saved Claude and Codex conversations here": "현재 작업환경의 Claude·Codex·Cursor 저장 대화 조회 및 재개"
   ,"Show hidden terminals": "숨긴 터미널 보기"
   ,"Terminal view": "터미널 보기"
-  ,"Equalize all panes": "모든 pane 크기 균등 배분"
+  ,"Equalize all panes": "모든 칸 크기를 똑같이 맞추기"
   ,"Reload": "다시 불러오기"
   ,"Close file viewer": "파일 보기 닫기"
   ,"File list": "파일 목록"
@@ -756,33 +799,62 @@ window.wincmuxTranslations = Object.freeze({
   ,"Filter by visibility": "숨김 상태 필터"
   ,"Conversation pages": "대화 페이지"
   ,"Quick command unavailable": "빠른 명령을 사용할 수 없음"
-  ,"Move this terminal": "이 터미널 이동"
+  ,"Move this terminal": "이 터미널 옮기기"
   ,"Pick a group, or create one below.": "그룹을 선택하거나 아래에서 새로 만드세요."
   ,"+ New group...": "+ 새 그룹..."
   ,"Session detached": "세션 분리됨"
   ,"Session running": "세션 실행 중"
-  ,"No saved history for this pane yet.": "이 pane에는 저장된 기록이 없습니다."
+  ,"No saved history for this pane yet.": "이 터미널 칸에는 저장된 기록이 없습니다."
   ,"Which tool would you like to start?": "어떤 도구로 시작할까요?"
   ,"Starts directly in the project folder.": "프로젝트 폴더에서 바로 실행합니다."
   ,"Starting session...": "세션 시작 중..."
   ,"Launching terminal process": "터미널 프로세스 실행 중"
   ,"Detached": "분리됨"
   ,"No session": "세션 없음"
+  ,"Attached": "연결됨"
+  ,"Default profile": "기본 프로필"
+  ,"Codex · Default profile": "Codex · 기본 프로필"
+  ,"Claude Code · Default profile": "Claude Code · 기본 프로필"
   ,"Terminal {count}": "터미널 {count}"
   ,"Start": "시작"
   ,"Sessions": "세션"
   ,"Close Session": "세션 닫기"
-  ,"Move Pane": "pane 이동"
-  ,"Close Pane": "pane 닫기"
-  ,"Hide Pane": "pane 숨기기"
+  ,"Move Pane": "터미널 칸 옮기기"
+  ,"Close Pane": "터미널 칸 닫기"
+  ,"Close session (pane stays open)": "세션만 닫기 (칸은 유지)"
+  ,"Close pane and end its running session": "터미널 칸 닫기 (실행 중인 세션도 종료)"
+  ,"Close pane (also ends running work)": "터미널 칸 닫기 (실행 중인 작업도 종료)"
+  ,"Close this pane and end its running work?": "이 터미널 칸을 닫고 실행 중인 작업도 종료할까요? 세션을 유지하려면 숨기기를 사용하세요."
+  ,"Hide Pane": "터미널 칸 숨기기"
   ,"Find": "찾기"
   ,"Quick command": "빠른 명령"
+  ,"Command tools": "명령 도구"
+  ,"Saved commands": "저장한 명령"
+  ,"Recent commands": "최근 명령"
+  ,"Command preview": "명령 미리보기"
+  ,"Run in this pane": "이 칸에서 실행"
+  ,"Insert": "삽입"
+  ,"Insert into this pane": "이 칸에 넣기"
+  ,"Preset label": "명령 이름"
+  ,"Command template": "명령 템플릿"
+  ,"Update": "수정"
+  ,"No presets": "저장한 명령이 없습니다"
+  ,"Quick command inserted": "명령을 삽입했습니다"
+  ,"Quick command sent": "실행할 명령을 보냈습니다"
+  ,"Quick preset added": "명령을 추가했습니다"
+  ,"Quick preset updated": "명령을 수정했습니다"
+  ,"Quick preset deleted": "명령을 삭제했습니다"
+  ,"The terminal session changed. Open Quick command again.": "터미널 세션이 변경되었습니다. 빠른 명령을 다시 열어 주세요."
+  ,"Terminal input is in progress. Try again.": "터미널 입력 처리 중입니다. 다시 시도해 주세요."
+  ,"Select a shell terminal to run this command.": "이 명령을 실행할 셸 터미널을 선택하세요."
+  ,"No running session in selected pane.": "선택한 칸에 실행 중인 세션이 없습니다."
   ,"Toggle automatic compact layout": "자동 간결 배치 전환"
   ,"Invalid split state": "잘못된 분할 상태"
   ,"+ Terminal in this group": "+ 이 그룹에 터미널"
-  ,"No panes in this group": "이 그룹에 pane이 없습니다"
+  ,"No panes in this group": "이 그룹에 터미널 칸이 없습니다"
   ,"Manage running, dormant, and previous sessions for this workspace.": "이 워크스페이스의 실행 중·대기 중·이전 세션을 관리합니다."
-  ,"Load previous Claude and Codex conversations": "Claude · Codex 이전 대화 불러오기"
+  ,"Load previous Claude, Codex, and Cursor conversations": "Claude · Codex · Cursor 이전 대화 불러오기"
+  ,"Load previous Claude and Codex conversations": "Claude · Codex · Cursor 이전 대화 불러오기"
   ,"Search command or session ID": "명령 또는 세션 ID 검색"
   ,"Resume": "재개"
   ,"Delete this resume record": "이 재개 기록 삭제"
@@ -797,13 +869,24 @@ window.wincmuxTranslations = Object.freeze({
   ,"Delete this session record": "이 세션 기록 삭제"
   ,"No hidden terminals.": "숨긴 터미널이 없습니다."
   ,"Terminate": "종료"
+  ,"End this hidden terminal and its running work?": "숨긴 터미널과 실행 중인 작업을 종료할까요?"
+  ,"Restore {name}": "{name} 복원"
+  ,"End {name} and its running work": "{name} 종료 (실행 중인 작업도 종료)"
+  ,"Input target": "입력 대상"
+  ,"Input target: {name}": "입력 대상: {name}"
+  ,"{name} · Start a terminal first": "{name} · 터미널을 먼저 실행하세요"
+  ,"{name} · Ctrl+Enter to send or queue": "{name} · Ctrl+Enter로 전송 / 대기열 추가"
+  ,"Close this pane and end its running session?\nUse Close Session to end only the session, or Hide Pane to keep it running.": "이 터미널 칸을 닫고 실행 중인 세션도 종료할까요?\n세션만 끝내려면 '세션만 닫기', 세션을 유지하려면 '터미널 칸 숨기기'를 사용하세요."
+  ,"Restore beside the current pane (split right)": "현재 칸 오른쪽에 나눠 복원"
+  ,"Restore below the current pane (split down)": "현재 칸 아래에 나눠 복원"
+  ,"End this hidden session and discard it": "숨긴 세션을 종료하고 목록에서 제거"
   ,"Split horizontally (add column)": "오른쪽으로 분할"
   ,"Split vertically (add row)": "아래로 분할"
   ,"Start session": "세션 시작"
   ,"Manage running, dormant, and previous sessions": "실행 중·대기 중·이전 세션 관리"
   ,"Close terminal session": "터미널 세션 닫기"
-  ,"Move this pane to another position": "이 pane의 배치 변경"
-  ,"Hide this pane without ending session": "세션을 유지하고 pane 숨기기"
+  ,"Move this pane to another position": "이 칸을 다른 위치로 옮기기"
+  ,"Hide this pane without ending session": "세션은 유지하고 칸 숨기기"
   ,"Decrease font size": "글자 크기 줄이기"
   ,"Increase font size": "글자 크기 늘리기"
   ,"Search terminal output": "터미널 출력 검색"
@@ -811,6 +894,18 @@ window.wincmuxTranslations = Object.freeze({
   ,"Next result (Enter)": "다음 결과 (Enter)"
   ,"Close search (Esc)": "검색 닫기 (Esc)"
   ,"Close search": "검색 닫기"
+  ,"Terminal scrollback": "터미널 출력 스크롤"
+  ,"Scroll to top of terminal": "터미널 맨 위로"
+  ,"Scroll to bottom of terminal": "터미널 맨 아래로"
+  ,"Scroll to top of list": "목록 맨 위로"
+  ,"Scroll to bottom of list": "목록 맨 아래로"
+  ,"List scroll": "목록 스크롤"
+  ,"File preview scroll": "파일 미리보기 스크롤"
+  ,"Open Cursor usage dashboard": "Cursor 사용량 보기"
+  ,"Plan usage is available in the Cursor dashboard.": "구독 사용량은 Cursor 대시보드에서 확인할 수 있습니다."
+  ,"Install Cursor in this environment before signing in.": "로그인하려면 먼저 이 환경에 Cursor를 설치하세요."
+  ,"Scroll to top of file preview": "파일 맨 위로"
+  ,"Scroll to bottom of file preview": "파일 맨 아래로"
   ,"Close terminal": "터미널 닫기"
   ,"Choose container": "컨테이너 선택"
   ,"No running containers": "실행 중인 컨테이너 없음"
@@ -824,9 +919,9 @@ window.wincmuxTranslations = Object.freeze({
   ,"Install command copied.": "설치 명령을 복사했습니다."
   ,"Copy the selected command with Ctrl+C.": "선택된 명령을 Ctrl+C로 복사하세요."
   ,"Open a shell and run the install command": "셸을 열고 설치 명령을 바로 실행합니다"
-  ,"Run in right pane": "오른쪽 pane에서 실행"
-  ,"Run in lower pane": "아래 pane에서 실행"
-  ,"Move to this group": "이 그룹으로 이동"
+  ,"Run in right pane": "오른쪽 칸에서 실행"
+  ,"Run in lower pane": "아래 칸에서 실행"
+  ,"Move to this group": "이 그룹으로 옮기기"
   ,"No matches found.": "일치하는 내용이 없습니다."
   ,"Markdown view": "Markdown 보기"
   ,"Binary file.": "바이너리 파일입니다."
@@ -834,7 +929,7 @@ window.wincmuxTranslations = Object.freeze({
   ,"Original conversation file size · not the message or token count.": "원본 대화 파일 크기 · 메시지 수나 토큰 수가 아닙니다."
   ,"Restore the original folder for this conversation.": "대화를 실행했던 원래 폴더를 복원하세요."
   ,"Restore the folder where this conversation ran.": "대화를 실행한 폴더를 복원하세요."
-  ,"Selected Pane: {name}": "선택된 pane: {name}"
+  ,"Selected Pane: {name}": "선택한 칸: {name}"
   ,"{count} conversations · {hidden} hidden · Originals are kept by each tool.": "{count}개 대화 · 숨김 {hidden}개 · 원본은 각 도구가 보관합니다."
   ,"{page} / {pages} pages": "{page} / {pages} 페이지"
   ,"{workspace} · Load previous conversations": "{workspace} · 이전 대화 불러오기"
@@ -870,19 +965,27 @@ window.wincmuxTranslations = Object.freeze({
   ,"Preview settings": "미리보기 설정"
   ,"Open another folder": "다른 폴더 열기"
   ,"Open folders": "열린 폴더"
+  ,"Close folder {name}": "{name} 폴더 닫기"
   ,"Terminal groups": "터미널 그룹"
   ,"Show only this folder": "이 폴더만 보기"
   ,"Show full tree": "전체 트리 보기"
   ,"Show installation command": "실행할 설치 명령 보기"
-  ,"Gemini (planned)": "Gemini (개발 예정)"
-  ,"↶ Load previous conversation · Claude / Codex": "↶ 이전 대화 불러오기 · Claude / Codex"
+  ,"Register Gemini CLI hooks": "Gemini CLI Hook 등록"
+  ,"Register Claude Code hooks": "Claude Code Hook 등록"
+  ,"Register Codex hooks": "Codex Hook 등록"
+  ,"Copy Gemini CLI settings": "Gemini CLI 설정 복사"
+  ,"Copy Claude Code settings": "Claude Code 설정 복사"
+  ,"Copy Codex settings": "Codex 설정 복사"
+  ,"Optional · Connect Codex and Claude hooks": "선택 사항 · Codex·Claude 훅 연결 방법"
+  ,"↶ Load previous conversation · Claude / Codex / Cursor": "↶ 이전 대화 불러오기 · Claude / Codex / Cursor"
+  ,"↶ Load previous conversation · Claude / Codex": "↶ 이전 대화 불러오기 · Claude / Codex / Cursor"
   ,"Submit terminal input": "터미널 제출"
   ,"＋ Schedule": "＋ 예약"
   ,"Enabled · MCP tool requests are accepted.": "켜짐 · MCP 도구 요청을 받습니다."
   ,"Disabled · MCP tool requests are blocked.": "꺼짐 · MCP 도구 요청이 차단됩니다."
   ,"Checking local Docker…": "로컬 Docker 확인 중…"
   ,"Loading list": "목록 불러오는 중"
-  ,"Pane {name} · Start a terminal first": "Pane {name} · 터미널을 먼저 실행하세요"
+  ,"Pane {name} · Start a terminal first": "칸 {name} · 먼저 터미널을 실행하세요"
   ,"Check status · Check WinCMux and MCP availability.": "상태 확인 · WinCMux와 MCP 사용 상태를 확인합니다."
   ,"List workspaces · Get workspace names and IDs.": "워크스페이스 목록 · 워크스페이스 이름과 ID를 조회합니다."
   ,"List skills · List workspace or library skills.": "스킬 목록 · 워크스페이스나 보관함에 등록된 스킬을 조회합니다."
@@ -896,17 +999,17 @@ window.wincmuxTranslations = Object.freeze({
   ,"Install a skill group · Install a shared group for the selected workspace and agents.": "스킬 그룹 설치 · 공용 스킬 그룹을 선택한 작업공간과 에이전트에 설치합니다."
   ,"Add workspace · Register a folder or create one under the MCP development folder.": "워크스페이스 추가 · 지정한 폴더나 MCP 기본 개발 폴더 아래 새 폴더를 워크스페이스로 등록합니다."
   ,"List groups · Get groups and terminal assignments.": "그룹 목록 · 그룹과 터미널 배정을 조회합니다."
-  ,"Create group · Create a pane group in a workspace.": "그룹 만들기 · 워크스페이스에 pane 그룹을 만듭니다."
+  ,"Create group · Create a pane group in a workspace.": "그룹 만들기 · 워크스페이스에 터미널 그룹을 만듭니다."
   ,"Rename group · Rename a group other than the default group.": "그룹 이름 변경 · 기본 그룹 외의 그룹 이름을 변경합니다."
   ,"Delete group · Delete a group and move its terminals elsewhere.": "그룹 삭제 · 그룹을 삭제하고 터미널은 다른 그룹으로 이동합니다."
   ,"List terminals · Get windows, live sessions, and agent status.": "터미널 목록 · 창과 실행 중인 세션 및 에이전트 상태를 조회합니다."
-  ,"Split pane · Split a pane horizontally or vertically.": "pane 분할 · pane을 가로 또는 세로로 나눕니다."
-  ,"Select pane · Select a pane in a workspace.": "pane 선택 · 워크스페이스에서 pane을 선택합니다."
-  ,"Move terminal to group · Assign an existing terminal to a group.": "터미널 그룹 이동 · 기존 터미널을 지정한 그룹에 배정합니다."
+  ,"Split pane · Split a pane horizontally or vertically.": "칸 분할 · 터미널 칸을 오른쪽 또는 아래로 나눕니다."
+  ,"Select pane · Select a pane in a workspace.": "칸 선택 · 워크스페이스에서 터미널 칸을 선택합니다."
+  ,"Move terminal to group · Assign an existing terminal to a group.": "터미널을 그룹으로 옮기기 · 기존 터미널을 지정한 그룹에 배정합니다."
   ,"Read terminal screen · Read the current screen and recent output.": "터미널 화면 읽기 · 터미널의 현재 화면과 최근 출력을 읽습니다."
   ,"List agent profiles · Check the local workspace default profile and Claude Code or Codex login status.": "에이전트 프로필 조회 · 로컬 워크스페이스의 기본 프로필과 Claude Code 또는 Codex 로그인 상태를 조회합니다."
-  ,"Start terminal · Start a shell or agent in a visible pane of the named workspace.": "터미널 시작 · 이름이나 경로로 지정한 워크스페이스의 보이는 pane에서 셸 또는 에이전트를 시작합니다."
-  ,"Open terminal in group · Use an empty pane or split one to open a terminal in a group.": "그룹에서 터미널 열기 · 빈 pane을 사용하거나 분할해 지정 그룹에서 새 터미널을 엽니다."
+  ,"Start terminal · Start a shell or agent in a visible pane of the named workspace.": "터미널 시작 · 이름이나 경로로 지정한 워크스페이스의 보이는 칸에서 셸 또는 에이전트를 시작합니다."
+  ,"Open terminal in group · Use an empty pane or split one to open a terminal in a group.": "그룹에서 터미널 열기 · 빈 칸을 쓰거나 칸을 나눠 지정 그룹에서 새 터미널을 엽니다."
   ,"Terminal input · Type text and optionally press Enter.": "터미널 입력 · 글을 입력하고 선택적으로 Enter를 누릅니다."
   ,"Press key · Press Enter, Escape, Tab, Ctrl+C, or arrow keys.": "키 입력 · Enter·Escape·Tab·Ctrl+C·방향키를 누릅니다."
   ,"End terminal · End only the specified session.": "터미널 종료 · 지정한 세션만 종료합니다."
@@ -936,6 +1039,7 @@ window.wincmuxTranslations = Object.freeze({
   ,"When input is available": "입력 가능할 때"
   ,"At a specified time": "시각 지정"
   ,"↑ Send now": "↑ 지금 보내기"
+  ,"Send now": "지금 보내기"
   ,"Could not send immediately.": "즉시 전송하지 못했습니다."
   ,"Submitted queued input to the terminal immediately.": "대기열 입력을 터미널에 즉시 제출했습니다."
   ,"Time required": "시각 확인 필요"
@@ -955,7 +1059,7 @@ window.wincmuxTranslations = Object.freeze({
   ,"No tools registered. Add one in Manage list.": "등록된 도구가 없습니다. 목록 관리에서 추가하세요."
   ,"Could not launch": "실행하지 못했습니다"
   ,"Select the open terminal.": "현재 열린 터미널을 선택하세요."
-  ,"This terminal is already running. Choose a tool in a new pane.": "이미 실행 중인 터미널입니다. 새 pane에서 도구를 선택하세요."
+  ,"This terminal is already running. Choose a tool in a new pane.": "이미 실행 중인 터미널입니다. 새 칸에서 도구를 선택하세요."
   ,"New launch item": "새 실행 항목"
   ,"Click Add item to begin.": "항목 추가를 눌러 시작하세요."
   ,"Move up": "위로 이동"
@@ -1083,7 +1187,7 @@ window.wincmuxTranslations = Object.freeze({
   ,"Star · Gemini": "별 · Gemini"
   ,"Lightning": "번개"
   ,"Example: claude --model sonnet": "예: claude --model sonnet"
-  ,"Choose a time or register automatically from Claude or Codex limit messages.": "직접 시간을 정하거나 Claude·Codex의 한도 문구에서 자동으로 등록합니다."
+  ,"Choose a time or register automatically from Claude, Codex or Gemini limit messages.": "직접 시간을 정하거나 Claude·Codex·Gemini의 한도 문구에서 자동으로 등록합니다."
   ,"Close scheduled alerts": "예약 알림 닫기"
   ,"Auto register limit messages": "한도 문구 자동 등록"
   ,"Default time zone": "기본 시간대"
@@ -1109,8 +1213,10 @@ window.wincmuxTranslations = Object.freeze({
   ,"Registered manually": "직접 등록"
   ,"Automatic": "자동"
   ,"Register alert": "알림 등록"
-  ,"No saved Claude or Codex conversations found in this project. Check Include subfolders or use the resume picker below. WSL, other Windows accounts, and other config folders keep separate histories.": "이 프로젝트의 저장된 Claude·Codex 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하거나 아래 resume 선택기를 이용하세요. WSL·다른 Windows 계정·다른 설정 폴더의 이력은 별도로 보관됩니다."
-  ,"No saved Claude or Codex conversations found here. Check Include subfolders.": "이 작업환경에 저장된 Claude·Codex 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하세요."
+  ,"No saved Claude, Codex, or Cursor conversations found in this project. Check Include subfolders or use the resume picker below. WSL, other Windows accounts, and other config folders keep separate histories.": "이 프로젝트의 저장된 Claude·Codex·Cursor 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하거나 아래 resume 선택기를 이용하세요. WSL·다른 Windows 계정·다른 설정 폴더의 이력은 별도로 보관됩니다."
+  ,"No saved Claude or Codex conversations found in this project. Check Include subfolders or use the resume picker below. WSL, other Windows accounts, and other config folders keep separate histories.": "이 프로젝트의 저장된 Claude·Codex·Cursor 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하거나 아래 resume 선택기를 이용하세요. WSL·다른 Windows 계정·다른 설정 폴더의 이력은 별도로 보관됩니다."
+  ,"No saved Claude, Codex, or Cursor conversations found here. Check Include subfolders.": "이 작업환경에 저장된 Claude·Codex·Cursor 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하세요."
+  ,"No saved Claude or Codex conversations found here. Check Include subfolders.": "이 작업환경에 저장된 Claude·Codex·Cursor 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하세요."
   ,"Skip the queue and submit immediately to the terminal. Agent receipt may be unconfirmed.": "대기 순서를 건너뛰고 터미널에 즉시 입력합니다. 에이전트 수신은 확인되지 않을 수 있습니다."
   ,"Send once after the specified time when this agent has finished and can accept input.": "지정 시각 이후 이 에이전트가 작업을 마치고 입력 가능한 상태이면 한 번 전송합니다."
   ,"Send once after the next completed task. If it is already complete, wait for the following completion.": "예약한 뒤 다음 작업 완료를 감지하면 한 번 전송합니다. 이미 완료됐다면 그다음 작업 완료를 기다립니다."
@@ -1237,7 +1343,9 @@ window.wincmuxTranslations = Object.freeze({
   ,"In the shared library, select Add skill and Write a skill. Save it, then register it for Claude Code, Codex, or both.": "공용 보관함에서 스킬 추가를 누르고 직접 작성하세요. 저장한 스킬을 Claude Code, Codex 또는 두 에이전트에 등록할 수 있습니다."
   ,"For a published skill, put SKILL.md in its own folder, then paste your repository URL or that folder URL. Include a name and description at the top of SKILL.md.": "GitHub에 올린 스킬이라면 스킬 폴더에 SKILL.md를 두고, 저장소 또는 해당 폴더의 주소를 붙여넣으세요. SKILL.md 상단에 name과 description을 적어 주세요."
   ,"Use a repository URL for the whole collection. Use a GitHub folder URL to limit the collection to a group.": "저장소 주소는 전체 모음을 찾습니다. GitHub 폴더 주소를 쓰면 해당 그룹으로 범위를 좁힙니다."
-  ,"In a pasted npx command, --skill '*' selects all skills and --skill NAME selects one. Use -a codex or -a claude-code to select the agent.": "npx 명령에서 --skill '*'는 전체, --skill 이름은 하나를 선택합니다. -a codex 또는 -a claude-code로 에이전트를 지정할 수 있습니다."
+  ,"Help": "도움말"
+  ,"Command management actions": "명령 관리 작업"
+  ,"In a pasted npx command, --skill '*' selects all skills and --skill NAME selects one. Use -a codex, -a claude-code, or -a cursor to select the agent.": "npx 명령에서 --skill '*'는 전체, --skill 이름은 하나를 선택합니다. -a codex, -a claude-code, -a cursor로 에이전트를 지정할 수 있습니다."
   ,"After finding skills, install one result or all skills in the source results. WinCMux installs in the selected workspace. To install globally from a terminal, add -g to the npx command.": "스킬을 찾은 뒤 하나씩 등록하거나 찾은 스킬 전체를 등록할 수 있습니다. WinCMux는 선택한 워크스페이스에 등록합니다. 터미널에서 전역으로 설치하려면 npx 명령에 -g를 붙이세요."
   ,"Global skill installation is available from the terminal. Remove -g to install in this workspace.": "전역 스킬 설치는 터미널에서 할 수 있습니다. 이 워크스페이스에 설치하려면 -g 또는 --global을 빼세요."
   ,"Install all found skills": "찾은 스킬 모두 등록"
@@ -1421,7 +1529,88 @@ window.wincmuxTranslations = Object.freeze({
   ,"Add to Codex": "Codex에 등록"
   ,"A skill with this name already exists in the library.": "보관함에 같은 이름의 스킬이 이미 있습니다."
   ,"Enter a short description and skill instructions.": "짧은 설명과 에이전트 지침을 입력하세요."
+  ,"No unread notifications": "읽지 않은 알림이 없습니다"
+  ,"Warning · Local Windows user · {tool} · Environment default account · Authorization expired · sign in again": "경고 · 로컬 Windows 사용자 · {tool} · 환경 기본 계정 · 인증 만료 · 다시 로그인하세요"
+  ,"Warning · Local Windows user · {tool} · {profile} · Authorization expired · sign in again": "경고 · 로컬 Windows 사용자 · {tool} · {profile} · 인증 만료 · 다시 로그인하세요"
+  ,"Warning · Local Windows user · {tool} · Environment default account · Sign-in required": "경고 · 로컬 Windows 사용자 · {tool} · 환경 기본 계정 · 로그인 필요"
+  ,"Warning · Local Windows user · {tool} · {profile} · Sign-in required": "경고 · 로컬 Windows 사용자 · {tool} · {profile} · 로그인 필요"
   ,"Starting web preview…": "웹 미리보기를 시작하는 중…"
   ,"Vite did not start. Check the project dependencies and Vite configuration.": "Vite를 시작하지 못했습니다. 프로젝트 의존성과 Vite 설정을 확인하세요."
   ,"The Vite preview did not start within 25 seconds.": "25초 안에 Vite 미리보기를 시작하지 못했습니다."
+  ,"Restore right": "오른쪽에 나눠 복원"
+  ,"Restore below": "아래에 나눠 복원"
+  ,"Resize terminal split": "터미널 칸 크기 조절"
+  ,"Folder viewer · File tree · preview · file copy": "폴더 뷰어 · 파일 트리 · 미리보기 · 파일 복사"
+  ,"Git · Changes · per-file diff": "Git · 변경 상태 · 파일별 diff"
+  ,"Add shell terminal": "셸 터미널 추가"
+  ,"Move terminal": "터미널 이동"
+  ,"Cancel move (Esc)": "이동 취소 (Esc)"
+  ,"Terminal move canceled.": "터미널 이동을 취소했습니다."
+  ,"Add group": "그룹 추가"
+  ,"Schedule follow-up": "후속 예약"
+});
+
+// Legacy source text (old Korean wording, short English labels) -> current English key.
+// Keeps hardcoded strings translating in both directions after a wording change.
+window.wincmuxTranslationAliases = Object.freeze({
+  "pane 순서": "Pane order",
+  "워크스페이스와 pane": "Workspaces and panes",
+  "pane 배치": "Arrange panes",
+  "pane을 격자로 배치했습니다.": "Pane grid arranged",
+  "pane 목록이 변경되었습니다. 배치 메뉴를 다시 여세요.": "The pane list changed. Open the arrangement menu again.",
+  "pane 균등 배분": "Equalize panes",
+  "모든 pane 크기 균등 배분 (Ctrl+Shift+E)": "Reset all pane splits to equal size (Ctrl+Shift+E)",
+  "선택된 pane: -": "Selected Pane: -",
+  "Pane 그룹": "Pane groups",
+  "선택된 pane을 기준으로 실행됩니다. 한글 조합 중에는 단축키가 입력을 방해하지 않습니다.": "Shortcuts apply to the selected pane. Korean input composition is not interrupted.",
+  "Pane 이동": "Pane Navigation",
+  "다음 pane": "Next pane",
+  "이전 pane": "Previous pane",
+  "방향으로 이동": "Move by direction",
+  "Pane 배치": "Pane Layout",
+  "오른쪽 분할": "Split right",
+  "아래 분할": "Split down",
+  "pane 이동": "Move pane",
+  "pane 숨기기": "Hide pane",
+  "pane 닫기": "Close pane",
+  "숨긴 pane": "Hidden panes",
+  "분할 pane에서 실행": "Run in split pane",
+  "모든 pane 크기 균등 배분": "Equalize all panes",
+  "이 터미널 이동": "Move this terminal",
+  "이 pane에는 저장된 기록이 없습니다.": "No saved history for this pane yet.",
+  "세션 닫기 (pane 유지)": "Close session (pane stays open)",
+  "pane 닫기 (실행 중인 세션도 종료)": "Close pane and end its running session",
+  "pane 닫기 (실행 중인 작업도 종료)": "Close pane (also ends running work)",
+  "이 pane을 닫고 실행 중인 작업도 종료할까요? 세션을 유지하려면 숨기기를 사용하세요.": "Close this pane and end its running work?",
+  "이 pane에서 실행": "Run in this pane",
+  "이 pane에 삽입": "Insert into this pane",
+  "선택한 pane에 실행 중인 세션이 없습니다.": "No running session in selected pane.",
+  "이 그룹에 pane이 없습니다": "No panes in this group",
+  "이 pane을 닫고 실행 중인 세션도 종료할까요?\n세션만 끝내려면 '세션 닫기', 세션을 유지하려면 'pane 숨기기'를 사용하세요.": "Close this pane and end its running session?\nUse Close Session to end only the session, or Hide Pane to keep it running.",
+  "현재 pane 오른쪽에 복원": "Restore beside the current pane (split right)",
+  "현재 pane 아래에 복원": "Restore below the current pane (split down)",
+  "이 pane의 배치 변경": "Move this pane to another position",
+  "세션을 유지하고 pane 숨기기": "Hide this pane without ending session",
+  "오른쪽 pane에서 실행": "Run in right pane",
+  "아래 pane에서 실행": "Run in lower pane",
+  "이 그룹으로 이동": "Move to this group",
+  "선택된 pane: {name}": "Selected Pane: {name}",
+  "Pane {name} · 터미널을 먼저 실행하세요": "Pane {name} · Start a terminal first",
+  "그룹 만들기 · 워크스페이스에 pane 그룹을 만듭니다.": "Create group · Create a pane group in a workspace.",
+  "pane 분할 · pane을 가로 또는 세로로 나눕니다.": "Split pane · Split a pane horizontally or vertically.",
+  "pane 선택 · 워크스페이스에서 pane을 선택합니다.": "Select pane · Select a pane in a workspace.",
+  "터미널 그룹 이동 · 기존 터미널을 지정한 그룹에 배정합니다.": "Move terminal to group · Assign an existing terminal to a group.",
+  "터미널 시작 · 이름이나 경로로 지정한 워크스페이스의 보이는 pane에서 셸 또는 에이전트를 시작합니다.": "Start terminal · Start a shell or agent in a visible pane of the named workspace.",
+  "그룹에서 터미널 열기 · 빈 pane을 사용하거나 분할해 지정 그룹에서 새 터미널을 엽니다.": "Open terminal in group · Use an empty pane or split one to open a terminal in a group.",
+  "이미 실행 중인 터미널입니다. 새 pane에서 도구를 선택하세요.": "This terminal is already running. Choose a tool in a new pane.",
+  "Restore H": "Restore right",
+  "Restore V": "Restore below",
+  "분할 pane 크기 조절": "Resize terminal split",
+  "터미널 그룹": "Terminal groups",
+  "프로젝트의 Claude·Codex 저장 대화 조회 및 재개": "Browse and resume saved Claude, Codex, and Cursor conversations in this project",
+  "현재 작업환경의 Claude·Codex 저장 대화 조회 및 재개": "Browse and resume saved Claude, Codex, and Cursor conversations here",
+  "Claude · Codex 이전 대화 불러오기": "Load previous Claude, Codex, and Cursor conversations",
+  "↶ 이전 대화 불러오기 · Claude / Codex": "↶ Load previous conversation · Claude / Codex / Cursor",
+  "이 프로젝트의 저장된 Claude·Codex 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하거나 아래 resume 선택기를 이용하세요. WSL·다른 Windows 계정·다른 설정 폴더의 이력은 별도로 보관됩니다.": "No saved Claude, Codex, or Cursor conversations found in this project. Check Include subfolders or use the resume picker below. WSL, other Windows accounts, and other config folders keep separate histories.",
+  "이 작업환경에 저장된 Claude·Codex 대화를 찾지 못했습니다. 하위 폴더 포함을 확인하세요.": "No saved Claude, Codex, or Cursor conversations found here. Check Include subfolders."
 });

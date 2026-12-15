@@ -1,7 +1,9 @@
 (() => {
   "use strict";
-  const providers = ["claude", "codex"];
-  const names = { claude: "Claude Code", codex: "Codex" };
+  const accountProviders = window.wincmuxProviders.filter(provider => provider.account && provider.uiEnabled !== false);
+  const providers = accountProviders.map(provider => provider.id);
+  const names = Object.fromEntries(accountProviders.map(provider => [provider.id, provider.label]));
+  const dashboard = "https://cursor.com/dashboard/usage";
   const key = (...parts) => "wincmux.accounts.v1." + JSON.stringify(parts);
   function read(keyName, fallback) {
     const raw = localStorage.getItem(keyName);
@@ -10,6 +12,17 @@
   function profiles(ctx, tool) {
     return read(key(ctx.scope, tool), []);
   }
+  const environmentAccount = { id: null, name: "환경 계정" };
+  const environmentKey = (ctx, tool) => key(ctx.scope, tool, "environment");
+  function hasEnvironmentAccount(ctx, tool) {
+    return read(environmentKey(ctx, tool), false) || Boolean(
+      read(renewalKey(ctx.scope, tool, null), {}).verified || snapshot(snapshotKey(ctx.scope, tool, null), identityTTL)?.authenticated
+    );
+  }
+  function accountRows(ctx, tool) {
+    const rows = profiles(ctx, tool);
+    return !rows.length || hasEnvironmentAccount(ctx, tool) ? [environmentAccount, ...rows] : rows;
+  }
   function catalogChanged(scope) {
     if (scope === "local") window.dispatchEvent(new Event("wincmux-local-account-catalog"));
   }
@@ -17,12 +30,15 @@
     const prefix = key("local").slice(0, -1) + ",";
     const defaults = Object.keys(localStorage).filter(storage => storage.startsWith(prefix)).flatMap(storage => {
       const [, workspace, tool, ...extra] = JSON.parse(storage.slice("wincmux.accounts.v1.".length));
-      return !extra.length && providers.includes(tool) ? [[workspace, tool, read(storage, null)]] : [];
+      return !extra.length && providers.includes(tool)
+        ? [[workspace, tool, configuredDefault({ scope: "local", workspace }, tool, read(storage, null))]]
+        : [];
     });
     const entries = Object.fromEntries(providers.map(tool => [tool, profiles({ scope: "local" }, tool).map(row => ({
       id: row.id, name: row.name, blocked: row.pending ? "pending" : row.mismatch ? "account_mismatch" : row.duplicate ? "duplicate_account" : null,
     }))]));
-    return { entries, defaults, fallback: { claude: entries.claude.find(row => !row.blocked)?.id ?? null } };
+    const ctx = { scope: "local" };
+    return { entries, defaults, fallback: Object.fromEntries(providers.map(tool => [tool, fallbackDefault(ctx, tool)])) };
   }
   const monitoring = new Set();
   const normalizeEmail = value => typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -35,34 +51,83 @@
       catalogChanged(ctx.scope);
     }
   }
-  // Cache only in this window. Auth sessions stay scoped to their own profile.
+  // Display snapshots never authorize a launch. Keep credentials and raw CLI output out of storage.
   const lookups = new Map();
   const cooldowns = new Map();
-  const accountQuotas = new Map();
+  const quotaRequests = new Map();
+  const identityTTL = 30 * 60 * 1000;
+  const usageTTL = 5 * 60 * 1000;
+  const snapshotKey = (...parts) => "wincmux.accountSnapshot.v1." + JSON.stringify(parts);
+  function snapshot(storage, ttl) {
+    try {
+      const value = read(storage,null);
+      if (value && Date.now() >= value.time && Date.now() - value.time < ttl &&
+          (value.authenticated && typeof value.email === "string" || value.state === "ok" && Array.isArray(value.windows))) return value;
+      if (value) localStorage.removeItem(storage);
+    } catch { /* Storage may be unavailable. */ }
+  }
+  function saveSnapshot(storage,value) {
+    try {
+      if (value) localStorage.setItem(storage,JSON.stringify(value));
+      else localStorage.removeItem(storage);
+    } catch { /* The in-memory cache still works. */ }
+  }
+  function usageKey(scope,tool,id,email,quotaScope) {
+    return email && quotaScope ? snapshotKey(scope,tool,"account",email,quotaScope)
+      : snapshotKey(scope,tool,"profile",id,email);
+  }
   function forgetProfile(scope,tool,id) {
+    const storage = snapshotKey(scope,tool,id);
+    const saved = snapshot(storage,identityTTL);
+    if (saved) saveSnapshot(usageKey(scope,tool,id,normalizeEmail(saved.email),saved.quota_scope),null);
+    saveSnapshot(storage,null);
     for (const usage of [false,true]) lookups.delete(key(scope,tool,id,usage));
   }
-  function cachedProbe(ctx,tool,id,usage,probe,{manual=false,email="",quotaScope="",share=true}={}) {
+  function cachedProbe(ctx,tool,id,usage,probe,{manual=false,email="",quotaScope=""}={}) {
     const cacheKey = key(ctx.scope,tool,id,usage);
     const providerKey = key(ctx.scope,tool);
     const now = Date.now();
     let entry = lookups.get(cacheKey);
-    const accountKey = email && quotaScope ? key(ctx.scope,tool,email,quotaScope) : null;
+    const accountKey = usage ? usageKey(ctx.scope,tool,id,email,quotaScope) : null;
+    const storage = accountKey || snapshotKey(ctx.scope,tool,id);
     if (!entry || entry.email !== email || entry.accountKey !== accountKey) {
       entry = {email,accountKey};
       lookups.set(cacheKey,entry);
     }
-    if (entry.pending) return entry.pending;
-    const ttl = usage && entry.value?.state === "ok" && !manual ? 300000 : 30000;
-    if (entry.value && now - entry.time < ttl) return entry.value;
-    const shared = accountKey && accountQuotas.get(accountKey);
-    if (usage && share && manual !== true && !entry.value && shared && now - shared.time < 300000) {
-      return {...shared,shared:true};
+    const batch = manual instanceof Set ? manual : null;
+    const force = manual === true || (batch && !batch.has(storage));
+    if (entry.pending) {
+      batch?.add(storage);
+      return entry.pending;
+    }
+    if (usage && quotaRequests.has(storage)) {
+      batch?.add(storage);
+      return quotaRequests.get(storage).then(result => result.state === "ok"
+        ? {...result,shared:true} : cachedProbe(ctx,tool,id,true,probe,{manual,email,quotaScope}));
+    }
+    if (!force) {
+      if (entry.value && entry.value.state !== "ok" && !entry.value.authenticated && now - entry.time < 30000) return entry.value;
+      const saved = snapshot(storage,usage ? usageTTL : identityTTL);
+      if (saved && usage) entry.lastGood = saved;
+      if (saved) return usage ? {...saved,shared:saved.owner !== id} : saved;
+      if (entry.value?.authenticated && now - entry.time < identityTTL) return entry.value;
     }
     const until = cooldowns.get(providerKey);
     if (usage && until > now) return {state:"limited",until,previous:entry.lastGood};
+    batch?.add(storage);
     entry.pending = Promise.resolve().then(()=>probe(tool,id,usage)).then(result=>{
       const time = Date.now();
+      if (lookups.get(cacheKey) !== entry) return result;
+      if (!usage) {
+        if (id === null && result.authenticated && !read(environmentKey(ctx, tool), false)) {
+          localStorage.setItem(environmentKey(ctx, tool), "true");
+          catalogChanged(ctx.scope);
+        }
+        if (!result.authenticated || (entry.value && result.email !== entry.value.email)) lookups.delete(key(ctx.scope,tool,id,true));
+        saveSnapshot(storage,result.authenticated && result.email ? {
+          authenticated:true,email:result.email,quota_scope:result.quota_scope,time
+        } : null);
+      }
       if (usage && result.state === "limited") {
         const until = time + Math.max(60,Number(result.retry_after) || 60)*1000;
         cooldowns.set(providerKey,until);
@@ -71,14 +136,25 @@
       if (usage && result.state === "ok") {
         result = {...result,time};
         entry.lastGood = result;
-        if (accountKey) accountQuotas.set(accountKey,result);
+        saveSnapshot(storage,{state:"ok",time,owner:id,windows:result.windows.map(({name,percent,reset})=>({name,percent,reset}))});
       }
-      if (usage && result.state === "expired") delete entry.lastGood;
+      if (usage && result.state === "expired") {
+        delete entry.lastGood;
+        saveSnapshot(storage,null);
+      }
       entry.value = result;
       entry.time = time;
       return result;
-    }).finally(()=>{delete entry.pending;});
+    }).finally(()=>{
+      if (usage && quotaRequests.get(storage) === entry.pending) quotaRequests.delete(storage);
+      delete entry.pending;
+    });
+    if (usage) quotaRequests.set(storage,entry.pending);
     return entry.pending;
+  }
+  async function probeEnvironment(ctx, tool, probe) {
+    try { return (await cachedProbe(ctx, tool, null, false, probe)).authenticated === true; }
+    catch { return false; }
   }
   const signInKey = (ctx,tool) => "wincmux.signin." + JSON.stringify([ctx.scope,tool]);
   async function inspect(ctx, tool, id, probe, knownStatus) {
@@ -144,8 +220,7 @@
     return !row.pending && !row.mismatch && !row.duplicate;
   }
   const renewalKey = (scope, tool, id) => key("renewal", scope, tool, id);
-  const renewalInterval = 30 * 60 * 1000;
-  const environmentAccount = { id:null, name:"환경 기본 계정" };
+  const renewalInterval = identityTTL;
   const renewalNotices = new Map();
   let noticeTimer;
   function recordRenewal(ctx, tool, row, state, delay = renewalInterval) {
@@ -158,15 +233,23 @@
     window.dispatchEvent(new Event("wincmux-profile-health"));
     if (!needed) renewalNotices.delete(storage);
     if (!needed || (prior.needed && (!expired || prior.expired))) return;
-    const t = window.wincmuxI18n.t;
-    const profile = row.id ? row.name : t("Environment default account");
-    const reason = expired ? t("Authorization expired · sign in again") : t("로그인 필요");
-    renewalNotices.set(storage, [ctx.scopeLabel, names[tool], profile, reason].filter(Boolean).join(" · "));
+    // Keep raw parts and translate when shown: the language may change between recording and display.
+    renewalNotices.set(storage, { scope: ctx.scopeLabel, tool: names[tool], profile: row.id ? row.name : null, expired });
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => {
       if (!renewalNotices.size) return;
       const host = [...document.querySelectorAll("dialog[open]")].at(-1) || document.body;
-      window.wincmuxToast.show([...renewalNotices.values()].join("\n"), "warning", host);
+      // 관리 화면 행에 이미 만료·로그인 필요 상태가 보이면 같은 경고 토스트로 탭을 덮지 않는다.
+      if (host.classList?.contains("account-manager")) {
+        renewalNotices.clear();
+        return;
+      }
+      const t = window.wincmuxI18n.t;
+      const message = [...renewalNotices.values()].map(({ scope, tool, profile, expired }) => [
+        scope && t(scope), tool, profile ?? t("Environment default account"),
+        t(expired ? "Authorization expired · sign in again" : "로그인 필요"),
+      ].filter(Boolean).join(" · ")).join("\n");
+      window.wincmuxToast.show(message, "warning", host);
       renewalNotices.clear();
     }, 200);
   }
@@ -212,8 +295,11 @@
               if (status.state === "signed_out" || (status.authenticated && email && row.expected && email !== normalizeEmail(row.expected))) {
                 state = "signed_out";
                 delay = renewalInterval;
+              } else if (status.authenticated && tool === "cursor-agent") {
+                state = "ok";
+                delay = renewalInterval;
               } else if (status.authenticated) {
-                const usage = await cachedProbe(ctx, tool, row.id, true, request, {email,quotaScope:status.quota_scope,share:false});
+                const usage = await cachedProbe(ctx, tool, row.id, true, request, {email,quotaScope:status.quota_scope});
                 if (usage.state === "expired" || usage.state === "ok") {
                   state = usage.state;
                   delay = renewalInterval;
@@ -244,18 +330,22 @@
     setInterval(refresh, 60000);
     refresh();
   }
+  function fallbackDefault(ctx, tool) {
+    return accountRows(ctx, tool).find(available)?.id ?? null;
+  }
+  function configuredDefault(ctx, tool, id) {
+    return id === null && !hasEnvironmentAccount(ctx, tool) ? fallbackDefault(ctx, tool) : id;
+  }
   function defaults(ctx) {
     return Object.fromEntries(providers.map(tool => {
       const storage = key(ctx.scope, ctx.workspace, tool);
       const saved = localStorage.getItem(storage);
-      if (saved !== null) return [tool, JSON.parse(saved)];
-      const first = ctx.scope === "local" && tool === "claude" ? profiles(ctx, tool).find(available) : null;
-      if (first) {
-        localStorage.setItem(storage, JSON.stringify(first.id));
-        catalogChanged(ctx.scope);
-      }
-      return [tool, first?.id ?? null];
+      if (saved !== null) return [tool, configuredDefault(ctx, tool, JSON.parse(saved))];
+      return [tool, fallbackDefault(ctx, tool)];
     }));
+  }
+  function saveWorkspaceDefault(ctx, tool, id) {
+    localStorage.setItem(key(ctx.scope, ctx.workspace, tool), JSON.stringify(id));
   }
   function selection(ctx, overrides = {}) {
     const result = { ...defaults(ctx), ...overrides };
@@ -277,6 +367,33 @@
     node.onclick = action;
     return node;
   }
+  function compactAction(node, icon) {
+    node.title = node.textContent;
+    node.setAttribute("aria-label", node.title);
+    node.classList.add("profile-icon-action");
+    node.innerHTML = paneIconMarkup(icon);
+  }
+  function labeledAction(node, icon) {
+    const label = node.textContent.replace(/^\+\s*/, "").trim();
+    node.title = label;
+    node.setAttribute("aria-label", label);
+    node.classList.add("profile-text-action");
+    node.replaceChildren();
+    node.insertAdjacentHTML("afterbegin", paneIconMarkup(icon));
+    const text = element("span", label);
+    text.className = "profile-action-label";
+    node.append(text);
+  }
+  function setActionLabel(node, label) {
+    node.title = label;
+    node.setAttribute("aria-label", label);
+    const text = node.querySelector(".profile-action-label");
+    if (text) text.textContent = label;
+    else node.textContent = label;
+  }
+  function providerIcon(tool) {
+    return paneIconMarkup(tool === "cursor-agent" ? "cursorAgent" : tool);
+  }
   function dialog(title, ctx) {
     const box = element("dialog");
     box.className = "account-dialog";
@@ -295,14 +412,83 @@
     document.body.append(box);
     box.addEventListener("close", () => box.remove(), { once: true });
     box.showModal();
-    return { box, body, error };
+    return { box, body, error, header, detail, close };
   }
+  const profileActionMenu = (() => {
+    const menu = element("div");
+    menu.className = "account-profile-menu profile-menu-actions";
+    menu.setAttribute("popover", "auto");
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "Manage");
+    let owner = null;
+    menu.addEventListener("toggle", () => {
+      if (menu.matches(":popover-open")) return;
+      owner?.setAttribute("aria-expanded", "false");
+      if (owner?.isConnected) owner.focus({ preventScroll: true });
+      owner = null;
+    });
+    menu.addEventListener("keydown", event => {
+      const items = [...menu.querySelectorAll("button:enabled")];
+      const index = items.indexOf(document.activeElement);
+      const next = { ArrowDown: (index + 1) % items.length, ArrowUp: (index - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      items[next]?.focus();
+    });
+    return {
+      open(anchor, items) {
+        if (menu.matches(":popover-open") && owner === anchor) {
+          menu.hidePopover();
+          return;
+        }
+        // modal dialog는 바깥 노드를 inert 처리하므로 열린 dialog 안에 붙여 클릭·포커스가 되게 한다.
+        const host = anchor.closest("dialog[open]") || document.body;
+        if (menu.parentElement !== host) host.append(menu);
+        owner?.setAttribute("aria-expanded", "false");
+        owner = anchor;
+        menu.replaceChildren(...items.map(({ label, run, danger }) => {
+          const item = button(label, () => {
+            menu.hidePopover();
+            run();
+          });
+          item.setAttribute("role", "menuitem");
+          if (danger) item.classList.add("account-menu-danger");
+          return item;
+        }));
+        anchor.setAttribute("aria-expanded", "true");
+        menu.showPopover({ source: anchor });
+        const hostRect = host.getBoundingClientRect();
+        const bounds = anchor.getBoundingClientRect();
+        const width = menu.offsetWidth;
+        const height = menu.offsetHeight;
+        const maxRight = Math.min(innerWidth, hostRect.right) - 6;
+        const maxBottom = Math.min(innerHeight, hostRect.bottom) - 6;
+        const minLeft = Math.max(6, hostRect.left + 6);
+        const minTop = Math.max(6, hostRect.top + 6);
+        let left = Math.max(minLeft, Math.min(bounds.right - width, maxRight - width));
+        let top = bounds.bottom + 4;
+        if (top + height > maxBottom) top = Math.max(minTop, bounds.top - height - 4);
+        menu.style.left = `${left}px`;
+        menu.style.top = `${top}px`;
+        menu.querySelector("button")?.focus({ preventScroll: true });
+      },
+      hide() {
+        if (menu.matches(":popover-open")) menu.hidePopover();
+      }
+    };
+  })();
   function chooser(ctx, tool, current) {
     const node = element("select");
     node.setAttribute("aria-label", names[tool] + " 프로필");
-    node.add(new Option("환경 기본", ""));
-    for (const row of profiles(ctx, tool).filter(available)) node.add(new Option(row.name, row.id));
+    for (const row of accountRows(ctx, tool).filter(available)) node.add(new Option(row.name, row.id ?? ""));
+    if (!node.options.length) node.add(new Option("환경 계정", ""));
+    if (current && !Array.from(node.options).some(option => option.value === current)) {
+      const option = new Option(alias(ctx, tool, current), current);
+      option.disabled = true;
+      node.add(option);
+    }
     node.value = current ?? "";
+    if (node.selectedIndex === -1) node.selectedIndex = 0;
     return node;
   }
   function workspace(ctx) {
@@ -315,21 +501,34 @@
       return [tool, select];
     });
     body.append(element("p", "새로 여는 터미널부터 적용됩니다."), button("저장", () => {
-      for (const [tool, select] of fields) localStorage.setItem(key(ctx.scope, ctx.workspace, tool), JSON.stringify(select.value || null));
+      for (const [tool, select] of fields) {
+        if (!select.selectedOptions[0]?.disabled) saveWorkspaceDefault(ctx, tool, select.value || null);
+      }
       catalogChanged(ctx.scope);
       box.close();
     }));
   }
   function manage(ctx, auth, initial = "claude", probe) {
-    const { box, body, error } = dialog("도구 프로필 관리", {label:ctx.scopeLabel || ctx.label});
+    const { box, body, error, header, detail, close } = dialog("도구 프로필 관리", ctx);
+    box.classList.add("account-manager");
+    close.title = "닫기";
+    close.innerHTML = paneIconMarkup("close");
+    header.replaceChildren(header.querySelector("strong"), detail, close);
     let currentTab = initial;
     const onAdded = ({detail}) => {
       if (box.open && detail.scope===ctx.scope && (currentTab==="all" || currentTab===detail.tool) && !body.querySelector("form")) render(currentTab);
     };
     window.addEventListener("wincmux-profile-added",onAdded);
-    box.addEventListener("close",()=>window.removeEventListener("wincmux-profile-added",onAdded),{once:true});
+    box.addEventListener("close",()=>{
+      window.removeEventListener("wincmux-profile-added",onAdded);
+      profileActionMenu.hide();
+    },{once:true});
     async function openLogin(tool, id, email) {
       try {
+        if (tool === "cursor-agent" && (await probe(tool, id, false)).state === "cli_missing") {
+          error.textContent = window.wincmuxI18n.t("Install Cursor in this environment before signing in.");
+          return;
+        }
         const terminal = await auth(tool,id,"login",email);
         if (!terminal) throw new Error("로그인 터미널을 열 수 없습니다. 다시 시도하세요.");
         forgetProfile(ctx.scope,tool,id);
@@ -342,7 +541,7 @@
       }
     }
     function loginButton(tool,row) {
-      return button("로그인", async event => {
+      const node = button("Sign in", async event => {
         const login = event.currentTarget;
         login.disabled = true;
         try {
@@ -356,11 +555,15 @@
         } catch (err) { error.textContent = String(err.message ?? err); }
         finally { login.disabled = false; }
       });
+      labeledAction(node, "login");
+      return node;
     }
     async function addAccount(tool,event) {
       const trigger = event.currentTarget;
       trigger.disabled = true;
       try {
+        if (!hasEnvironmentAccount(ctx, tool)) await probeEnvironment(ctx, tool, probe);
+        if (!box.open) return;
         const pendingKey = signInKey(ctx,tool);
         const id = await navigator.locks.request(key(ctx.scope,tool),()=>{
           const id = localStorage.getItem(pendingKey) || crypto.randomUUID();
@@ -372,18 +575,33 @@
     }
     function render(tool) {
       currentTab = tool;
+      profileActionMenu.hide();
+      const overviewMode = tool === "all";
+      body.classList.toggle("account-overview", overviewMode);
       body.replaceChildren();
       error.textContent = "";
+      const toolbar = element("div");
+      toolbar.className = "account-manager-toolbar";
       const tabs = element("nav");
-      const overview = button("전체 계정", () => render("all"));
+      tabs.className = "account-manager-tabs";
+      tabs.setAttribute("aria-label", "Providers");
+      const overview = button("All accounts", () => render("all"));
+      overview.className = "account-tab";
       overview.setAttribute("aria-pressed", String(tool === "all"));
+      overview.insertAdjacentHTML("afterbegin", paneIconMarkup("bothAgents"));
       tabs.append(overview);
       for (const provider of providers) {
         const tab = button(names[provider], () => render(provider));
+        tab.className = "account-tab";
         tab.setAttribute("aria-pressed", String(provider === tool));
+        tab.insertAdjacentHTML("afterbegin", providerIcon(provider));
         tabs.append(tab);
       }
-      body.append(tabs);
+      const tools = element("div");
+      tools.className = "account-manager-tools";
+      toolbar.append(tabs, tools);
+      body.append(toolbar);
+      body.append(Object.assign(element("p", "Applies to new terminals."), { className: "account-manager-hint" }));
       const storage = key(ctx.scope, tool);
       function edit(row, remove = false) {
         body.replaceChildren();
@@ -429,6 +647,7 @@
           if (!remove && row) list.find(p => p.id === id).name = name;
           for (const ref of refs) if (read(ref,null) === id) localStorage.setItem(ref, JSON.stringify(replacement?.value || null));
           localStorage.setItem(storage, JSON.stringify(row && !remove ? list : next));
+          if (remove) forgetProfile(ctx.scope,tool,id);
           catalogChanged(ctx.scope);
           render(tool);
         };
@@ -436,76 +655,204 @@
         input.focus();
       }
       const readers = [];
-      const refresh = button("사용량 새로고침", async () => {
+      const uncached = [];
+      const visibleQuotas = new Map();
+      const refresh = button("Refresh usage", async () => {
         refresh.disabled = true;
+        const batch = new Set();
         try {
           for (const load of readers) {
             if (!refresh.isConnected) break;
-            await load("batch");
+            await load(batch);
           }
         } finally { refresh.disabled = false; }
       });
       refresh.className = "quota-refresh";
-      if (tool === "all") body.append(refresh);
+      compactAction(refresh, "refresh");
+      if (tool === "all") tools.append(refresh);
+      else {
+        const add = button("Add profile", event => addAccount(tool, event));
+        add.className = "profile-add";
+        labeledAction(add, "add");
+        tools.append(add);
+      }
       for (const provider of tool === "all" ? providers : [tool]) {
+        const cursor = provider === "cursor-agent";
         const heading = element("div");
         heading.className = "account-usage-heading";
-        heading.append(element("strong",names[provider]),button("+ 계정 추가",event=>addAccount(provider,event)));
+        const headingTitle = element("strong", names[provider]);
+        headingTitle.insertAdjacentHTML("afterbegin", providerIcon(provider));
+        const addAccountBtn = button("Add account", event => addAccount(provider, event));
+        labeledAction(addAccountBtn, "add");
+        heading.append(headingTitle, addAccountBtn);
         const panel = element("section");
         panel.className = "quota-provider " + provider;
         if (tool === "all") panel.append(heading);
-        else {
-          const add = button("+ 프로필 추가",event=>addAccount(provider,event));
-          add.className = "profile-add";
-          body.append(add);
-        }
         body.append(panel);
-        for (const row of [environmentAccount,...profiles(ctx,provider)]) {
+        const rows = accountRows(ctx, provider);
+        if (!rows.includes(environmentAccount)) {
+          uncached.push(async () => {
+            if (await probeEnvironment(ctx, provider, probe) && tabs.isConnected) render(currentTab);
+          });
+        }
+        const defaultId = defaults(ctx)[provider];
+        for (const row of rows) {
           const item = element("article");
           item.className = "account-usage-row";
           if (row.id) { item.dataset.accountId = row.id; item.classList.add("account-row"); }
           else item.classList.add("account-environment");
-          const identity = element("strong",row.name);
+          const identity = element("strong", row.name);
           identity.title = row.name;
           if (row.id) identity.dataset.i18nIgnore = "";
           const details = element("div");
-          details.setAttribute("aria-live","polite");
-          const email = element("p",row.expected ? "등록 이메일 · " + row.expected : "조회 중…");
+          details.setAttribute("aria-live", "polite");
+          const email = element("p", row.expected || "조회 중…");
           email.className = "profile-email";
           email.dataset.i18nIgnore = "";
+          email.title = email.textContent;
           const title = element("div");
           title.className = "profile-identity";
-          title.append(identity,email);
+          const nameLine = element("div");
+          nameLine.className = "profile-name-line";
+          nameLine.append(identity);
+          const isDefault = defaultId === row.id;
+          if (isDefault) {
+            const badge = element("span", "Default");
+            badge.className = "profile-default";
+            badge.tabIndex = -1;
+            nameLine.append(badge);
+          }
+          title.append(nameLine, email);
+          function applyIdentity(name, emailText) {
+            const raw = String(emailText ?? "").trim();
+            const plain = raw.replace(/^등록 이메일 · /, "").replace(/^Registered email · /i, "");
+            const nameTrim = String(name ?? "").trim();
+            const same = nameTrim && plain && (nameTrim === plain || normalizeEmail(nameTrim) === normalizeEmail(plain));
+            if (same || (!nameTrim && plain)) {
+              identity.textContent = plain || nameTrim || "—";
+              identity.title = identity.textContent;
+              email.hidden = true;
+              email.textContent = "";
+              email.removeAttribute("title");
+            } else {
+              identity.textContent = nameTrim || "—";
+              identity.title = identity.textContent;
+              if (raw) {
+                email.hidden = false;
+                email.textContent = plain.includes("@") ? plain : raw;
+                email.title = plain || raw;
+              } else {
+                email.hidden = true;
+                email.textContent = "";
+                email.removeAttribute("title");
+              }
+            }
+          }
+          applyIdentity(row.name, row.expected || "조회 중…");
           if (row.pending) details.textContent = "로그인 확인 필요";
-          const readUsage = button("사용량 조회",()=>load(true));
+          const readUsage = cursor ? button("Open Cursor usage dashboard", async () => {
+            try { await window.__TAURI__.core.invoke("open_terminal_url", { url: dashboard }); }
+            catch (cause) { error.textContent = String(cause.message ?? cause); }
+          }) : button("Check usage", () => load(true));
+          if (cursor) labeledAction(readUsage, "search");
+          else if (overviewMode) compactAction(readUsage, "refresh");
+          else compactAction(readUsage, "refresh");
           const actions = element("div");
-          const login = loginButton(provider,row);
+          const login = loginButton(provider, row);
           login.hidden = !row.pending;
-          actions.append(readUsage,login);
-          if (row.id && tool === "all") actions.append(button("계정 관리",()=>{
-            render(provider);
-            body.querySelector('[data-account-id="'+CSS.escape(row.id)+'"] button')?.focus();
-          }));
+          actions.append(readUsage, login);
+          if (!overviewMode && !isDefault && available(row)) {
+            const useAsDefault = button("Use as default profile", () => {
+              if (!accountRows(ctx, provider).some(profile => profile.id === row.id && available(profile))) {
+                render(provider);
+                return;
+              }
+              saveWorkspaceDefault(ctx, provider, row.id);
+              catalogChanged(ctx.scope);
+              render(provider);
+              body.querySelector(".profile-default")?.focus();
+            });
+            useAsDefault.dataset.action = "set-default";
+            compactAction(useAsDefault, "star");
+            actions.append(useAsDefault);
+          }
+          if (row.id && overviewMode) {
+            const manageBtn = button("Manage", () => {
+              render(provider);
+              body.querySelector('[data-account-id="' + CSS.escape(row.id) + '"] button')?.focus();
+            });
+            compactAction(manageBtn, "settings");
+            actions.append(manageBtn);
+          }
           if (row.id && tool !== "all") {
-            const options = element("details");
-            options.className = "profile-options";
-            const summary = element("summary","관리");
-            const menu = element("div");
-            menu.className = "profile-menu-actions";
-            menu.append(button("별명 변경",()=>edit(row)),button("등록 해제",()=>edit(row,true)));
-            options.append(summary,menu);
+            const options = button("Manage", event => {
+              profileActionMenu.open(event.currentTarget, [
+                { label: "Edit nickname", run: () => edit(row) },
+                { label: "Remove profile registration", run: () => edit(row, true), danger: true }
+              ]);
+            });
+            options.className = "profile-options profile-icon-action";
+            options.setAttribute("aria-haspopup", "menu");
+            options.setAttribute("aria-expanded", "false");
+            options.title = "Manage profile";
+            options.setAttribute("aria-label", "Manage profile");
+            options.innerHTML = paneIconMarkup("more");
+            options.addEventListener("keydown", event => {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                options.click();
+              }
+            });
             actions.append(options);
           }
           actions.className = "profile-actions";
           details.className = "profile-usage";
-          item.append(title,actions,details);
+          item.append(title, actions, details);
           panel.append(item);
+          function showQuota(usage,storage) {
+            visibleQuotas.set(item,{storage,showQuota});
+            item.dataset.quotaState = "ok";
+            for (const window of usage.windows) {
+              const labels = {five_hour:"5시간",seven_day:"7일",18000:"5시간",604800:"7일",86400:"1일"};
+              const period = labels[window.name] || (typeof window.name === "number" ? window.name / 3600 + "h" : window.name) || "사용 한도";
+              const line = element("p");
+              line.className = "quota-window";
+              line.append(element("span",period),element("b",window.percent+"%"));
+              const meter = element("progress"); meter.max = 100; meter.value = window.percent;
+              meter.setAttribute("aria-label",period);
+              line.append(meter);
+              const date = window.reset == null ? null : new Date(typeof window.reset === "number" ? window.reset * 1000 : window.reset);
+              line.append(element("small",date && Number.isFinite(date.getTime()) ? "초기화 · " + date.toLocaleString() : "초기화 시각 미제공"));
+              details.append(line);
+            }
+            const checked = element("small",(usage.shared ? "동일 계정 조회값 · " : "마지막 조회 · ") + new Date(usage.time).toLocaleTimeString());
+            checked.className = "quota-checked";
+            details.append(checked);
+          }
+          function restore() {
+            if (row.id && (!available(row) || !row.identityChecked)) return false;
+            const status = snapshot(snapshotKey(ctx.scope,provider,row.id),identityTTL);
+            if (!status || read(renewalKey(ctx.scope,provider,row.id),{}).needed) return false;
+            const address = normalizeEmail(status.email);
+            if (!address || (row.expected && normalizeEmail(row.expected) !== address)) return false;
+            applyIdentity(row.name, status.email);
+            if (cursor) {
+              details.textContent = overviewMode ? "" : "Plan usage is available in the Cursor dashboard.";
+              return true;
+            }
+            const storage = usageKey(ctx.scope,provider,row.id,address,status.quota_scope);
+            const saved = snapshot(storage,usageTTL);
+            if (!saved) return false;
+            showQuota({...saved,shared:saved.owner !== row.id},storage);
+            return true;
+          }
           async function load(manual=false) {
             if (readUsage.disabled || !item.isConnected) return;
             readUsage.disabled = true;
+            visibleQuotas.delete(item);
             delete item.dataset.quotaState;
             login.dataset.renew = "false";
-            login.textContent = "로그인";
+            setActionLabel(login, "Sign in");
             details.textContent = "조회 중…";
             try {
               const status = await cachedProbe(ctx,provider,row.id,false,probe,{manual});
@@ -516,13 +863,21 @@
                 if (!result) return;
                 const saved = profiles(ctx,provider).find(p=>p.id===row.id);
                 if (saved?.duplicate) {
-                  email.textContent = status.email;
+                  applyIdentity(row.name, status.email);
                   details.textContent = result.message;
                   return;
                 }
-                if (saved) { identity.textContent = saved.name; identity.title = saved.name; }
+                if (saved) applyIdentity(saved.name, status.email || row.expected || email.textContent);
               }
-              email.textContent = status.authenticated ? status.email || "계정 이메일 확인 불가" : row.expected ? "등록 이메일 · " + row.expected : "—";
+              applyIdentity(
+                profiles(ctx, provider).find(p => p.id === row.id)?.name ?? row.name,
+                status.authenticated ? (status.email || "계정 이메일 확인 불가") : (row.expected || "—")
+              );
+              if (cursor && status.state === "cli_missing") {
+                login.hidden = true;
+                details.textContent = "Install Cursor in this environment before signing in.";
+                return;
+              }
               if (!status.authenticated) {
                 if (status.state === "signed_out") recordRenewal(ctx,provider,row,"signed_out");
                 login.hidden = false; details.textContent = "로그인 필요"; return;
@@ -530,15 +885,22 @@
               if (row.expected && normalizeEmail(status.email) !== normalizeEmail(row.expected)) {
                 updateProfile(ctx,provider,row.id,{mismatch:true});
                 if (normalizeEmail(status.email)) recordRenewal(ctx,provider,row,"signed_out");
+                applyIdentity(row.name, row.expected);
                 details.textContent = "등록 이메일 · " + row.expected;
                 login.hidden = false;
                 login.dataset.renew = "true";
-                login.textContent = "다시 로그인";
+                setActionLabel(login, "Sign in again");
                 return;
               }
               login.hidden = true;
-              email.title = email.textContent;
-              let usage = await cachedProbe(ctx,provider,row.id,true,probe,{manual,email:normalizeEmail(status.email),quotaScope:status.quota_scope});
+              if (cursor) {
+                details.textContent = overviewMode ? "" : "Plan usage is available in the Cursor dashboard.";
+                recordRenewal(ctx, provider, row, "ok");
+                return;
+              }
+              const address = normalizeEmail(status.email);
+              const storage = usageKey(ctx.scope,provider,row.id,address,status.quota_scope);
+              let usage = await cachedProbe(ctx,provider,row.id,true,probe,{manual,email:address,quotaScope:status.quota_scope});
               if (!item.isConnected) return;
               if (!usage.shared && (usage.state === "expired" || usage.state === "ok")) recordRenewal(ctx,provider,row,usage.state);
               details.replaceChildren();
@@ -548,41 +910,33 @@
                 if (usage.state === "expired") {
                   item.dataset.quotaState = "expired";
                   login.hidden = false;
-                  login.textContent = "다시 로그인";
+                  setActionLabel(login, "Sign in again");
                 }
-                const reason = { expired:"인증 만료 · 다시 로그인하세요", forbidden:"이 계정에는 사용량 조회 권한이 없습니다",
+                const reason = { expired:"Authorization expired", forbidden:"이 계정에는 사용량 조회 권한이 없습니다",
                   limited:"조회 요청이 많습니다. 잠시 후 다시 시도하세요.", python:"사용량을 조회하려면 이 환경에 Python 3가 필요합니다" };
                 details.append(element("p",reason[usage.state] || "사용량 정보를 가져올 수 없습니다"));
                 if (usage.until) details.append(element("small","다음 조회 · " + new Date(usage.until).toLocaleTimeString()));
                 if (!usage.previous) return;
                 usage = usage.previous;
               }
-              item.dataset.quotaState = "ok";
-              for (const window of usage.windows) {
-                const labels = {five_hour:"5시간",seven_day:"7일",18000:"5시간",604800:"7일",86400:"1일"};
-                const period = labels[window.name] || (typeof window.name === "number" ? window.name / 3600 + "h" : window.name) || "사용 한도";
-                const line = element("p");
-                line.className = "quota-window";
-                line.append(element("span",period),element("b",window.percent+"%"));
-                const meter = element("progress"); meter.max = 100; meter.value = window.percent;
-                meter.setAttribute("aria-label",period);
-                line.append(meter);
-                const date = window.reset == null ? null : new Date(typeof window.reset === "number" ? window.reset * 1000 : window.reset);
-                line.append(element("small",date && Number.isFinite(date.getTime()) ? "초기화 · " + date.toLocaleString() : "초기화 시각 미제공"));
-                details.append(line);
+              if (manual === true && usage.state === "ok" && !details.childElementCount) {
+                for (const [other,view] of visibleQuotas) {
+                  if (view.storage !== storage) continue;
+                  other.querySelector(".profile-usage").replaceChildren();
+                  view.showQuota({...usage,shared:true},storage);
+                }
               }
-              const checked = element("small",(usage.shared ? "동일 계정 조회값 · " : "마지막 조회 · ") + new Date(usage.time).toLocaleTimeString());
-              checked.className = "quota-checked";
-              details.append(checked);
+              showQuota(usage,storage);
             } catch { details.textContent = "계정 조회에 실패했습니다. 연결 상태를 확인하세요."; }
             finally { readUsage.disabled = false; }
           }
           readers.push(load);
+          if (!restore()) uncached.push(load);
         }
       }
       if (tool === "all") window.wincmuxCustomAgents({ctx,body,box,error,element,button,refresh:()=>render("all")});
       void (async () => {
-        for (const load of readers) {
+        for (const load of uncached) {
           if (!tabs.isConnected) break;
           await load();
         }
@@ -608,8 +962,10 @@
           button("취소",()=>box.close()),button("종료하고 다시 시작",()=>run(id,true)))));
       body.querySelector("button").focus();
     }
-    for (const row of [{id:null,name:"환경 기본"},...profiles(ctx,tool).filter(available)]) {
-      const item = button((row.id === (current ?? null) ? "✓  " : "") + row.name,()=>pick(row.id));
+    const rows = accountRows(ctx, tool).filter(available);
+    for (const row of rows) {
+      const item = button(row.name,()=>pick(row.id));
+      item.setAttribute("aria-pressed", String(row.id === (current ?? null)));
       item.title=row.name; body.append(item);
     }
     if (manager) body.append(button("도구 프로필 관리",()=>{box.close();manager(tool);}));
@@ -620,13 +976,32 @@
       box.style.left = Math.max(8,Math.min(rect.left,innerWidth-w-8))+"px";
       box.style.top = Math.max(8,rect.bottom+6+h<=innerHeight ? rect.bottom+6 : Math.min(rect.top-h-6,innerHeight-h-8))+"px";
     };
-    position();
-    window.addEventListener("resize",position);
-    box.addEventListener("close",()=>window.removeEventListener("resize",position),{once:true});
-    body.querySelector("button").focus();
+    if (anchor) {
+      position();
+      window.addEventListener("resize",position);
+      box.addEventListener("close",()=>window.removeEventListener("resize",position),{once:true});
+    }
+    (body.querySelector('button[aria-pressed="true"]') ?? body.querySelector("button"))?.focus();
   }
   function alias(ctx, tool, id) {
-    return profiles(ctx, tool).find(row => row.id === id)?.name ?? (id ? "해제된 프로필" : "환경 기본");
+    return profiles(ctx, tool).find(row => row.id === id)?.name ?? (id ? "해제된 프로필" : environmentAccount.name);
   }
-  window.wincmuxAccounts = { manage, workspace, selection, defaults, choose, alias, button, watchRenewal, localCatalog };
+  function renderPaneTrigger(button, ctx, tool, id) {
+    const profileName = alias(ctx, tool, id);
+    const title = `${names[tool]} · ${profileName}`;
+    if (button.dataset.profileTitle === title) return;
+    button.dataset.profileTitle = title;
+    button.dataset.tool = tool;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.innerHTML = paneIcon[tool === "cursor-agent" ? "cursorAgent" : tool];
+    const provider = element("span", names[tool]);
+    provider.className = "pane-profile-tool";
+    const profile = element("span", profileName);
+    profile.className = "pane-profile-name";
+    if (id) profile.setAttribute("data-i18n-ignore", "");
+    button.append(provider, profile);
+    button.insertAdjacentHTML("beforeend", paneIcon.expand);
+  }
+  window.wincmuxAccounts = { manage, workspace, selection, defaults, choose, alias, button, watchRenewal, localCatalog, renderPaneTrigger };
 })();

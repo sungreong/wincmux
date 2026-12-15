@@ -1,3 +1,4 @@
+param([switch]$CursorChat)
 $ErrorActionPreference = "Stop"
 $fixture = "wincmux-team-" + [guid]::NewGuid().ToString("N")
 $keyPath = Join-Path ([IO.Path]::GetTempPath()) ($fixture + ".key")
@@ -24,7 +25,11 @@ cp /tmp/fixture-key.pub /root/.ssh/authorized_keys
   $env:WINCMUX_ACTIVITY_SSH_FINGERPRINTS = ($fingerprints | ForEach-Object { $_.Split(" ")[1] }) -join " "
   $env:WINCMUX_ACTIVITY_CONTAINER = $id
   $env:WINCMUX_TEAM_HOOK_TEST = "1"
-  npm run test:team
+  if ($CursorChat) {
+    node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs"
+  } else {
+    npm run test:team
+  }
   if ($LASTEXITCODE -ne 0) { throw "Team UI verification failed" }
 } finally {
   docker stop -t 1 $id | Out-Null

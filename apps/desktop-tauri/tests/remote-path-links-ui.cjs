@@ -106,8 +106,9 @@ async function openProject(page, mode, container, profile, fingerprints) {
     document.querySelector('#directory').value = ` + JSON.stringify(project) + `;
     document.querySelector('#targetForm').requestSubmit();
   `);
-  await until(() => page.eval('document.querySelector("#environmentTabs [aria-pressed=true]")?.textContent.includes('
-    + JSON.stringify(project) + ') && Boolean(window.pathTestTerminal?.element?.getClientRects().length)'), 'project shell opened');
+  // The tab shows the folder name (.environment-label); the full path is in its title.
+  await until(() => page.eval('(tab => tab?.title.includes(' + JSON.stringify(project) + ') && tab.querySelector(".environment-label")?.textContent === '
+    + JSON.stringify(project.split('/').filter(Boolean).at(-1) || project) + ')(document.querySelector("#environmentTabs [aria-pressed=true]")) && Boolean(window.pathTestTerminal?.element?.getClientRects().length)'), 'project shell opened');
   await until(() => page.eval('(() => {const term = pathTestTerminal; const buf = term.buffer.active;'
     + ' return Boolean(buf.getLine(buf.baseY + buf.cursorY)?.translateToString(true).trim());})()'), 'shell prompt rendered');
 }
@@ -144,7 +145,7 @@ async function verifyPaths(page, mode) {
       const state = await page.eval('({notice:document.querySelector("#notice").textContent, hidden:document.querySelector("#remoteViewer").hidden,'
         + ' location:document.querySelector("#location").title, entries:document.querySelector("#entries").textContent.slice(-250),'
         + ' row:pathTestTerminal.buffer.active.getLine(pathTestTerminal.buffer.active.viewportY)?.translateToString(true),'
-        + ' hover:pathTestTerminal.element.title, project:document.querySelector("#environmentTabs [aria-pressed=true]")?.textContent})');
+        + ' hover:pathTestTerminal.element.title, project:document.querySelector("#environmentTabs [aria-pressed=true]")?.title, label:document.querySelector("#environmentTabs [aria-pressed=true] .environment-label")?.textContent})');
       throw new Error(error.message + ' ' + JSON.stringify(state));
     });
   const result = await page.eval(`(() => {
@@ -255,21 +256,27 @@ async function verifyMultilineComposer(page, mode) {
   await page.eval('document.querySelector("#closeRemoteViewer").click(); document.querySelector("#newClaude").click()');
   await until(() => page.eval('document.querySelector("#remoteHookDialog").open'), 'Claude startup dialog');
   await page.eval('document.querySelector("#remoteHookWithout").click()');
-  const prompt = 'document.querySelector(".pane .remote-composer textarea")';
+  const prompt = 'document.querySelector(".pane .remote-composer .composer-entry textarea")';
   await until(() => page.eval('Boolean(' + prompt + ')'), 'Claude message composer');
   await until(() => page.eval('[...document.querySelectorAll(".remote-composer-actions button")].some(button => button.textContent === "전송")'),
     'Claude terminal ready to receive a message');
   await page.eval(String.raw`(() => {
-    const input = document.querySelector('.pane .remote-composer textarea');
+    const input = document.querySelector('.pane .remote-composer .composer-entry textarea');
     input.value = '첫 줄\n둘째 줄\n셋째 줄';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
   })()`);
   await until(() => page.eval(`(() => {
     const buffer = pathTestTerminal.buffer.active;
     const lines = Array.from({length: pathTestTerminal.rows}, (_, i) => buffer.getLine(buffer.baseY + i)?.translateToString(true));
+    const queue = document.querySelector('.pane .remote-composer .remote-composer-queue');
+    const textarea = document.querySelector('.pane .remote-composer .composer-entry textarea');
+    // The queue list itself is never hidden; its parent <details class="composer-queue"> is what hides when it is empty.
     return lines.some(line => line?.includes('Accepted 1: 첫 줄 | 둘째 줄 | 셋째 줄'))
+      && !lines.some(line => line?.includes('Accepted 2'))
       && !lines.some(line => line?.includes('Unexpected extra Enter'))
-      && document.querySelector('.remote-composer-queue').hidden;
+      && queue.children.length === 0
+      && queue.closest('details.composer-queue').hidden
+      && textarea.value === '';
   })()`), mode + ' submitted all three lines exactly once and removed the draft')
     .catch(async error => {
       const state = await page.eval(`(() => {
@@ -278,7 +285,10 @@ async function verifyMultilineComposer(page, mode) {
         return {screen: Array.from({length: term.rows}, (_, i) => buffer.getLine(buffer.baseY + i)?.translateToString(true)).filter(Boolean),
           notice: document.querySelector('#notice').textContent,
           queue: document.querySelector('.remote-composer-queue')?.textContent,
-          message: document.querySelector('.remote-composer textarea')?.closest('form').querySelector('.remote-composer-message')?.textContent,
+          queueItems: document.querySelector('.remote-composer-queue')?.children.length,
+          queueDetailsHidden: document.querySelector('.remote-composer-queue')?.closest('details.composer-queue')?.hidden,
+          draft: document.querySelector('.pane .remote-composer .composer-entry textarea')?.value,
+          message: document.querySelector('.remote-composer .composer-entry textarea')?.closest('form').querySelector('.remote-composer-message')?.textContent,
           agent: document.querySelector('.remote-agent-state')?.textContent};
       })()`);
       throw new Error(error.message + ' ' + JSON.stringify(state));
@@ -515,7 +525,7 @@ async function run() {
         const root = project + '/skill-import-' + mode;
         docker(['exec',container,'mkdir','-p',root]);
         await page.eval(`document.querySelector("#directory").value=${JSON.stringify(root)};document.querySelector("#targetForm").requestSubmit()`);
-        await until(() => page.eval(`document.querySelector("#environmentTabs [aria-pressed=true]")?.textContent.includes(${JSON.stringify(root)})`),'separate skill fixture workspace');
+        await until(() => page.eval(`(tab => tab?.title.includes(${JSON.stringify(root)}) && tab.querySelector(".environment-label")?.textContent === ${JSON.stringify(root.split('/').filter(Boolean).at(-1) || root)})(document.querySelector("#environmentTabs [aria-pressed=true]"))`),'separate skill fixture workspace');
         const sidebar = await page.eval(`(() => {
           const panel = document.querySelector("#workspaceSidebar");
           const input = document.querySelector("#directory").getBoundingClientRect();

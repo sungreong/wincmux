@@ -287,7 +287,7 @@
 .workspace-skill-list-controls {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 3;
   padding-block: var(--space-2);
   background: var(--surface-panel);
   border-bottom: 1px solid var(--border-default);
@@ -296,8 +296,10 @@
 .workspace-skill-agent-filters button { display: inline-flex; align-items: center; gap: var(--space-2); }
 :is(.workspace-skill-list-controls,[data-group-details]) .workspace-skill-agent-filters button[aria-pressed="true"] { background: var(--surface-selected); color: var(--accent-hover); }
 .workspace-skill-agent-total { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.workspace-skill-table-scroll { max-width: 100%; overflow-x: auto; container-type: inline-size; }
-.workspace-skill-table { width: 100%; min-width: 640px; table-layout: fixed; border-spacing: 0; }
+/* No container-type here: layout containment would trap thead sticky inside this
+   non-scrolling wrapper and break sticky headers against .workspace-skills-content. */
+.workspace-skill-table-scroll { min-width: 0; }
+.workspace-skill-table { width: 100%; table-layout: fixed; border-spacing: 0; }
 .workspace-skill-table :is(th,td) {
   box-sizing: border-box;
   padding: var(--space-2);
@@ -306,12 +308,12 @@
   vertical-align: top;
   overflow-wrap: anywhere;
 }
-.workspace-skill-table thead th { color: var(--text-secondary); font-size: var(--type-label); }
-.workspace-skill-table thead th:nth-child(2) { width: 20%; }
-.workspace-skill-table thead th:nth-child(4) { width: 11%; }
-.workspace-skill-table thead th:nth-child(n+5):nth-child(-n+7) { width: 80px; }
+.workspace-skill-table thead th { position: sticky; inset-block-start: var(--skill-heading-offset, 0px); z-index: 2; background: var(--surface-panel); color: var(--text-secondary); font-size: var(--type-label); word-break: keep-all; }
+.workspace-skill-table thead th:nth-child(2) { min-width: 0; }
+.workspace-skill-table thead th:nth-child(3) { width: 12%; }
+.workspace-skill-table thead th:nth-child(4) { width: 60px; }
+.workspace-skill-table thead th:nth-child(n+5):nth-child(-n+7) { width: 81px; }
 .workspace-skill-table thead th:last-child { width: 120px; text-align: end; }
-.workspace-skill-table :is(thead th:last-child, .workspace-skill-row-actions) { position: sticky; inset-inline-end: 0; background: var(--surface-panel); }
 .workspace-skill-table .workspace-skill-agent-heading { background: var(--surface-control); }
 .workspace-skill-table .workspace-skill-date { font-size: var(--type-label); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .workspace-skill-table .workspace-skill-version { font: var(--type-label)/1.45 var(--font-mono, monospace); }
@@ -345,9 +347,7 @@
 .workspace-skill-detail[hidden] { display: none; }
 .workspace-skill-detail > td { background: var(--surface-control); }
 .workspace-skill-detail-panel {
-  position: sticky;
-  inset-inline-start: var(--space-2);
-  width: min(100%, calc(100cqw - 24px));
+  width: 100%;
   box-sizing: border-box;
   padding: var(--space-2);
   overflow-wrap: anywhere;
@@ -534,6 +534,33 @@
   [data-size-dialog] .workspace-skill-subdialog-body { padding-inline: 8px; }
   .workspace-skill-size-table :is(th,td):nth-last-child(-n+2) { width: 78px; padding-inline: 3px; font-size: var(--type-label); }
   .workspace-skill-size-actions { padding: 12px; }
+}
+/* Installed skill list: readable names, aligned number/action columns, compact toolbar. */
+.workspace-skills-dialog .workspace-skill-table tbody th[scope="row"] { font-weight: var(--weight-strong); min-width: 0; }
+.workspace-skills-dialog .workspace-skill-table :is(td, th):first-child:not([colspan]) { vertical-align: top; padding-block-start: 10px; }
+.workspace-skills-dialog .workspace-skill-table .workspace-skill-document-link {
+  min-width: 0;
+  max-width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.workspace-skills-dialog .workspace-skill-table .workspace-skill-document-link span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workspace-skills-dialog .workspace-skill-meta { display: none; font-weight: 400; line-height: 1.4; }
+.workspace-skill-list-controls { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-3); row-gap: var(--space-1); }
+.workspace-skill-list-controls > .workspace-skill-agent-filters { flex: 1 1 100%; margin-block-end: 0; }
+.workspace-skill-list-controls > .workspace-skill-list-tools { flex: 1 1 260px; min-width: 0; margin-block-end: 0; }
+.workspace-skill-list-controls > .workspace-skill-pager { flex: 0 1 auto; margin-block: 0; }
+.workspace-skill-agent-filters button { min-height: 28px; }
+.workspace-skill-table[data-compact] :is(th, td):nth-child(n+3):nth-child(-n+7) { display: none; }
+.workspace-skill-table[data-compact] .workspace-skill-meta { display: block; }
+/* 3×30px icons + gaps need ≥114px with cell padding; keep 120px in compact too. */
+.workspace-skill-table[data-compact] thead th:last-child { width: 120px; }
+.workspace-skill-table .workspace-skill-actions .workspace-skill-row-icon { width: 30px; }
+@media (max-width: 520px) {
+  .workspace-skill-list-controls > .workspace-skill-pager { flex: 1 1 100%; justify-content: space-between; }
 }
 .workspace-skill-subdialog::backdrop { background: var(--backdrop); }
 .workspace-skill-subdialog .workspace-skills-header { flex: none; overflow-wrap: anywhere; }

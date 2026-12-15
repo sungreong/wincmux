@@ -34,8 +34,12 @@ window.wincmuxTerminalCopy = (() => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "terminal-copy-button";
-    btn.textContent = "복사";
-    btn.title = "선택한 글자 또는 현재 보이는 터미널 출력 복사";
+    const label = "선택한 글자 또는 현재 보이는 터미널 출력 복사";
+    // pane-icons.js는 이 파일보다 늦게 로드되므로 호출 시점에 공통 아이콘을 읽는다.
+    if (typeof paneIcon !== "undefined" && paneIcon.copy) btn.innerHTML = paneIcon.copy;
+    else btn.textContent = "복사";
+    btn.title = label;
+    btn.setAttribute("aria-label", tr("복사"));
     btn.addEventListener("mousedown", event => event.preventDefault());
     btn.onclick = async event => {
       event.stopPropagation();

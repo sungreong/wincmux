@@ -26,11 +26,31 @@ use github::GithubAuth;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const META: &str = ".wincmux-skill.json";
 const REMOVED: &str = ".wincmux-removed-skills";
-const AGENTS: [(&str, &str); 3] = [
+type Target = (&'static str, &'static str);
+// Central descriptors: (wire provider id, project folder). The first entry of each provider is
+// its install target; later entries (.codex) are read-only legacy locations.
+const AGENTS: [Target; 4] = [
     ("claude", ".claude"),
     ("codex", ".agents"),
     ("codex", ".codex"),
+    ("cursor", ".cursor"),
 ];
+
+fn install_targets(selection: Option<&str>, allow_both: bool) -> Result<Vec<Target>> {
+    let first = |provider: &str| AGENTS.iter().copied().find(|(id, _)| *id == provider);
+    let ids: &[&str] = match selection {
+        Some("claude") => &["claude"],
+        Some("codex") => &["codex"],
+        Some("cursor") => &["cursor"],
+        Some("both") if allow_both => &["claude", "codex"],
+        _ => return Err("Choose a supported agent.".into()),
+    };
+    Ok(ids.iter().filter_map(|id| first(id)).collect())
+}
+
+fn known_agent(agent: &str) -> bool {
+    AGENTS.iter().any(|(_, folder)| *folder == agent)
+}
 const MAX_DOWNLOAD: usize = 24 * 1024 * 1024;
 const MAX_SKILL: usize = 96 * 1024 * 1024;
 const CONFIRM_SKILL: usize = 4 * 1024 * 1024;
@@ -101,7 +121,7 @@ fn source(input: &str) -> Result<(Source, Option<String>, Option<&'static str>)>
     let mut filter = None;
     let mut agent = None;
     let mut skill_flag = false;
-    let mut agents = [false; 2];
+    let mut agents = [false; 3];
     while let Some((option, rest)) = options.split_first() {
         if matches!(*option, "-g" | "--global") {
             return Err("Global skill installation is available from the terminal. Remove -g to install in this workspace.".into());
@@ -115,17 +135,27 @@ fn source(input: &str) -> Result<(Source, Option<String>, Option<&'static str>)>
                 skill_flag = true;
                 filter = Some(value.to_owned());
             }
-            "-a" | "--agent" if matches!(value, "claude-code" | "claude" | "codex") => {
-                agents[usize::from(value == "codex")] = true;
-                agent = Some(match agents {
-                    [true, true] => "both",
-                    [true, false] => "claude",
-                    _ => "codex",
-                });
+            "-a" | "--agent" if matches!(value, "claude-code" | "claude" | "codex" | "cursor") => {
+                agents[match value {
+                    "codex" => 1,
+                    "cursor" => 2,
+                    _ => 0,
+                }] = true;
             }
             _ => return Err(command_error.into()),
         }
         options = tail;
+    }
+    if agents.contains(&true) {
+        agent = Some(match agents {
+            [true, false, false] => "claude",
+            [false, true, false] => "codex",
+            [true, true, false] => "both",
+            [false, false, true] => "cursor",
+            _ => {
+                return Err("Cursor cannot be combined with other agents in one command. Install it separately with -a cursor.".into())
+            }
+        });
     }
     let address = address.trim_matches(['\'', '"']);
     let invalid = || "Unsupported skill source.";
@@ -1019,7 +1049,7 @@ impl RemoteTarget {
     }
     async fn list(&self) -> Result<Value> {
         let script = r#"
-        for agent in .claude .agents .codex; do
+        for agent in .claude .agents .codex .cursor; do
           skills="$agent/skills"
           [ ! -L "$agent" ] && [ ! -L "$skills" ] || exit 1
           for dir in "$skills"/*; do
@@ -1344,7 +1374,7 @@ async fn action(
         Some("read-installed" | "share-installed" | "remove") => {
             let agent = p["agent"]
                 .as_str()
-                .filter(|agent| AGENTS.iter().any(|(_, folder)| folder == agent))
+                .filter(|agent| known_agent(agent))
                 .ok_or("Choose a supported agent.")?;
             let name = p["name"]
                 .as_str()
@@ -1386,14 +1416,10 @@ async fn action(
             }
         }
         Some("check" | "apply") => {
-            let targets = match p["provider"].as_str() {
-                Some("claude") => &AGENTS[..1],
-                Some("codex") => &AGENTS[1..2],
-                Some("both") if p["operation"] == "apply" && p["previous"].is_null() => {
-                    &AGENTS[..2]
-                }
-                _ => return Err("Choose a supported agent.".into()),
-            };
+            let targets = install_targets(
+                p["provider"].as_str(),
+                p["operation"] == "apply" && p["previous"].is_null(),
+            )?;
             let (_, agent) = targets[0];
             if p["operation"] == "apply" && p["previous"].is_null() && library_id.is_none() {
                 ensure_command_target(
@@ -1425,7 +1451,7 @@ async fn action(
             let mut result = apply_skill(
                 &root,
                 remote.as_ref(),
-                targets,
+                &targets,
                 previous.as_deref(),
                 spec,
                 files,
@@ -1438,12 +1464,7 @@ async fn action(
             Ok(result)
         }
         Some("apply-all") => {
-            let targets = match p["provider"].as_str() {
-                Some("claude") => &AGENTS[..1],
-                Some("codex") => &AGENTS[1..2],
-                Some("both") => &AGENTS[..2],
-                _ => return Err("Choose a supported agent.".into()),
-            };
+            let targets = install_targets(p["provider"].as_str(), true)?;
             let input = p["source"].as_str().ok_or("Enter a skill source.")?;
             ensure_command_target(input, &p["provider"])?;
             let (release, candidates, archive) = fetch(input, &auth).await?;
@@ -1458,7 +1479,7 @@ async fn action(
                     let mut result = apply_skill(
                         &root,
                         remote.as_ref(),
-                        targets,
+                        &targets,
                         None,
                         spec.clone(),
                         files.clone(),
@@ -1674,6 +1695,56 @@ mod tests {
         ] {
             assert!(source(value).is_err(), "{value}");
         }
+    }
+
+    #[test]
+    fn cursor_targets_and_command_agents_are_explicit() {
+        let ids = |value: &str, both| {
+            install_targets(Some(value), both)
+                .map(|items| items.into_iter().map(|item| item.1).collect::<Vec<_>>())
+        };
+        assert_eq!(ids("cursor", false).unwrap(), [".cursor"]);
+        assert_eq!(ids("codex", false).unwrap(), [".agents"]);
+        assert_eq!(ids("both", true).unwrap(), [".claude", ".agents"]);
+        assert!(ids("both", false).is_err());
+        assert!(ids("mixed", true).is_err());
+        let agent = |command: &str| source(command).map(|item| item.2);
+        assert_eq!(
+            agent("npx skills add a/b -a cursor").unwrap(),
+            Some("cursor")
+        );
+        assert!(agent("npx skills add a/b -a cursor -a codex").is_err());
+        assert!(ensure_command_target("npx skills add a/b -a cursor", &json!("codex")).is_err());
+        assert!(known_agent(".cursor") && known_agent(".codex") && !known_agent(".other"));
+    }
+
+    #[test]
+    fn cursor_skills_install_list_and_remove_in_project_folder() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let data = b"cursor";
+        let spec = Installed {
+            source: "npm:x".into(),
+            folder: String::new(),
+            name: "demo".into(),
+            release: Release {
+                revision: "1".into(),
+                published: None,
+            },
+            installed: chrono_stamp()?,
+            first_installed: None,
+            files: BTreeMap::from([("SKILL.md".into(), digest(data))]),
+            history: Vec::new(),
+        };
+        let files = BTreeMap::from([("SKILL.md".into(), STANDARD.encode(data))]);
+        install_local(root.path(), ".cursor", None, &spec, &files)?;
+        assert_eq!(
+            fs::read(root.path().join(".cursor/skills/demo/SKILL.md"))?,
+            data
+        );
+        assert_eq!(local_list(root.path())?["items"][0]["provider"], "cursor");
+        remove_local(root.path(), ".cursor", "demo", Some("1"))?;
+        assert!(!root.path().join(".cursor/skills/demo").exists());
+        Ok(())
     }
 
     #[test]

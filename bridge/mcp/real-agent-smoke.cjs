@@ -12,20 +12,27 @@ const workspaceOption = process.argv.indexOf('--workspace');
 const workspacePath = workspaceOption >= 0 ? process.argv[workspaceOption + 1] : null;
 const columns = process.argv[3] === '--narrow' ? 61 : null;
 const force = process.argv.includes('--force');
-if (!['claude', 'codex', 'gemini'].includes(agent) || (workspaceOption >= 0 && !workspacePath)) {
-  console.error('Usage: node bridge/mcp/real-agent-smoke.cjs claude|codex|gemini [--workspace existing-folder]');
+if (!['claude', 'codex', 'gemini', 'cursor-agent'].includes(agent) || (workspaceOption >= 0 && !workspacePath)) {
+  console.error('Usage: node bridge/mcp/real-agent-smoke.cjs claude|codex|gemini|cursor-agent [--workspace existing-folder]');
   process.exit(2);
 }
 const pipe = '\\\\.\\pipe\\wincmux-real-mcp-' + randomUUID();
 const root = fs.mkdtempSync(path.join(os.tmpdir(), `wincmux-real-mcp-${agent}-`));
 process.env.WINCMUX_TAURI_PIPE = pipe;
 const { callTool, coreCall } = require('./server.cjs');
-const exe = path.resolve(__dirname, '../../apps/desktop-tauri/src-tauri/target/release/wincmux-core.exe');
+const exe = process.env.WINCMUX_HOOK_CORE_EXE || path.resolve(__dirname, '../../apps/desktop-tauri/src-tauri/target/release/wincmux-core.exe');
 const core = spawn(exe, ['--data-dir', root, '--pipe', pipe, '--no-tray'], {
   windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
 });
 let coreError = '';
 core.stderr.on('data', chunk => { coreError += chunk.toString(); });
+
+function showsReply(screen, reply) {
+  return screen?.lines?.some(line => {
+    const text = line.trim();
+    return agent === 'cursor-agent' ? text === reply : new RegExp('^[•●]\\s*' + reply + '\\b').test(text);
+  });
+}
 
 async function until(fn, label, ms = 30000) {
   const end = Date.now() + ms;
@@ -99,12 +106,12 @@ async function until(fn, label, ms = 30000) {
     const state = await agentState();
     if (!force && state.terminal_completed_count < 1 && !state.hook?.completed_count) throw Error('second prompt sent before a confirmed completion');
     const screen = await callTool('wincmux_read_terminal', { session_id: sid, max_bytes: 800 });
-    if (!screen.screen?.lines?.some(line => /^[•●]\s*MCP-ONE\b/.test(line.trim()))) {
+    if (!showsReply(screen.screen, 'MCP-ONE')) {
       if (!force) throw Error('first assistant reply was not visible on the terminal screen');
     }
-    if (force) await until(async () => (await callTool('wincmux_read_terminal', { session_id: sid, max_bytes: 800 })).screen?.lines?.some(line => /^[•●]\s*MCP-TWO\b/.test(line.trim())), 'forced prompt response visible', 60000);
-    if (third) await until(async () => (await callTool('wincmux_read_terminal', { session_id: sid, max_bytes: 800 })).screen?.lines?.some(line => /^[•●]\s*MCP-THREE\b/.test(line.trim())), 'third prompt response visible', 60000);
-    console.log(`${agent}: ${force ? 'forced second prompt was answered' : 'three prompts sent and final reply visible'}; completed=${state.terminal_completed_count}`);
+    if (force) await until(async () => showsReply((await callTool('wincmux_read_terminal', { session_id: sid, max_bytes: 800 })).screen, 'MCP-TWO'), 'forced prompt response visible', 60000);
+    if (third) await until(async () => showsReply((await callTool('wincmux_read_terminal', { session_id: sid, max_bytes: 800 })).screen, 'MCP-THREE'), 'third prompt response visible', 60000);
+    console.log(`${agent}: ${force ? 'forced second prompt was answered' : 'three prompts sent and final reply visible'}; hookCompletions=${state.hook?.completed_count ?? 0}, terminalCompletions=${state.terminal_completed_count}`);
   } catch (error) {
     console.error(`${agent}: ${error.message}`);
     if (!sid && startFailure) console.error('start_failure=' + startFailure);

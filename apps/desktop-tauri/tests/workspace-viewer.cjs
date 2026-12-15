@@ -37,18 +37,37 @@ async function verifyTerminalPaths(cdp, project) {
       .some(line => line?.includes("WINCMUX_LINK_READY"));
   })()`), 'local terminal ready');
 
-  async function click(line, ctrl = true, row = 0, hangingPrefix = "") {
-    await until(() => cdp.eval('(() => { const view = state.paneViews.get(state.selectedPaneId); return !view.resizeInFlight && !view.restoringSnapshot; })()'), 'terminal resize complete');
-    const point = await cdp.eval(`(async () => {
-      const term = ${terminal};
-      const line = ${JSON.stringify(line)};
-      const prefix = ${JSON.stringify(hangingPrefix)};
-      const pad = prefix ? Math.max(0, term.cols - 2 - prefix.length - line.indexOf("\\r\\n")) : 0;
-      await new Promise(resolve => term.write("\\x1b[2J\\x1b[H" + prefix + " ".repeat(pad) + line + "\\x1b[K", resolve));
-      const screen = term.element.querySelector(".xterm-screen").getBoundingClientRect();
-      const cell = term._core._renderService.dimensions.css.cell;
-      return { x: screen.left + 5.5 * cell.width, y: screen.top + (${row} + 0.5) * cell.height };
-    })()`);
+  // Never resize the terminal here: the app's fitAllPanes owns its size. Wait until the real column count is
+  // stable, build the fixture for that count, and retry if a fit/snapshot restore raced the synthetic output.
+  const stableColumns = () => until(async () => {
+    const read = () => cdp.eval(`(() => { const view = state.paneViews.get(state.selectedPaneId); return view.resizeInFlight || view.restoringSnapshot ? 0 : view.term.cols; })()`);
+    const first = await read();
+    if (!first) return 0;
+    await cdp.eval('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 150))))');
+    return await read() === first ? first : 0;
+  }, 'terminal columns stable');
+
+  async function click(line, ctrl = true, row = 0, column = 5.5) {
+    let point;
+    for (let attempt = 0; !point && attempt < 20; attempt++) {
+      const cols = await stableColumns();
+      const text = typeof line === 'function' ? line(cols) : line;
+      const x = typeof column === 'function' ? column(cols) : column;
+      point = await cdp.eval(`(async () => {
+        const view = state.paneViews.get(state.selectedPaneId);
+        const term = view.term;
+        const settled = () => !view.resizeInFlight && !view.restoringSnapshot && term.cols === ${cols};
+        if (!settled()) return null;
+        await new Promise(resolve => term.write("\\x1b[2J\\x1b[H" + ${JSON.stringify(text)} + "\\x1b[K", resolve));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const top = term.buffer.active.getLine(term.buffer.active.viewportY)?.translateToString(true) ?? "";
+        if (!settled() || top.includes("WINCMUX_LINK_READY")) return null;
+        const screen = term.element.querySelector(".xterm-screen").getBoundingClientRect();
+        const cell = term._core._renderService.dimensions.css.cell;
+        return { x: screen.left + ${x} * cell.width, y: screen.top + (${row} + 0.5) * cell.height };
+      })()`);
+    }
+    assert.ok(point, 'the terminal stayed at one size while the synthetic output was written');
     await clickPoint(point, ctrl);
   }
 
@@ -111,22 +130,23 @@ async function verifyTerminalPaths(cdp, project) {
   await until(() => cdp.eval('document.getElementById("statusBar").textContent.includes("작업공간 밖")'), 'outside workspace path is reported');
   assert.equal(await cdp.eval('document.querySelector("#viewerTree .workspace-viewer-row.selected")?.title'), 'path-link/nested');
 
-  const columns = Math.max(90, nested.length + 12);
-  const filename = 'z-' + 'GeneralChat'.repeat(7) + '.jsx';
+  // Long enough to soft-wrap at any realistic pane width, without a forced resize.
+  const repeats = Math.max(7, Math.floor((230 - nested.length - 1 - 6) / 11));
+  const filename = 'z-' + 'GeneralChat'.repeat(repeats) + '.jsx';
   const longPath = path.join(nested, filename);
   fs.writeFileSync(longPath, '// wrapped terminal link');
-  const wrapPoint = columns - 4;
   const currentSelection = () => cdp.eval('document.querySelector("#viewerTree .workspace-viewer-row.selected")?.title');
   const expected = 'path-link/nested/' + filename;
-  const resize = () => cdp.eval(`(() => { const term = ${terminal}; term.resize(${columns}, term.rows); })()`);
-  const wrapped = '- ' + longPath.slice(0, wrapPoint) + '\r\n  ' + longPath.slice(wrapPoint);
-  await resize();
+  const fits = cols => assert.ok(longPath.length > cols + 8, 'the wrap fixture must be wider than the terminal (' + cols + ' columns)');
+  const wrapped = cols => {
+    fits(cols);
+    return '- ' + longPath.slice(0, cols - 4) + '\r\n  ' + longPath.slice(cols - 4);
+  };
   await click(wrapped, true, 1);
   await until(async () => await currentSelection() === expected, 'explicitly wrapped terminal path opened from its continuation');
   await cdp.eval('document.querySelector(\'#viewerTree button[title="path-link/nested"]\').click()');
   await until(async () => await currentSelection() === 'path-link/nested', 'select the parent before the soft wrap check');
-  await resize();
-  await click('- ' + longPath, true, 1);
+  await click(cols => (fits(cols), '- ' + longPath), true, 1);
   await until(async () => await currentSelection() === expected, 'soft-wrapped terminal path opened from its continuation');
   if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
     const screenshot = await cdp.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
@@ -139,8 +159,26 @@ async function verifyTerminalPaths(cdp, project) {
   for (const folder of [components, other]) fs.writeFileSync(path.join(folder, 'SafeMarkdown.jsx'), '// relative terminal link');
   const projectPath = 'frontend/src/components/SafeMarkdown.jsx';
   const first = 'frontend/src/comp';
-  await click(first + '\r\n  onents/SafeMarkdown.jsx', true, 1, '- project root: ');
+  const rest = '\r\n  onents/SafeMarkdown.jsx';
+  const label = '- project root: ';
+  const deselect = async () => {
+    await click('other/SafeMarkdown.jsx');
+    await until(async () => await currentSelection() === 'other/SafeMarkdown.jsx', 'select another file before the next wrap check');
+  };
+  // The first row ends just before the wrap edge, then the CLI starts a new indented line.
+  await click(cols => label + ' '.repeat(Math.max(0, cols - 2 - label.length - first.length)) + first + rest, true, 1);
   await until(async () => await currentSelection() === projectPath, 'wrapped project-relative path selected');
+  // Soft wrap plus the CLI's own newline: the middle of the path wraps early (25 columns: "frontend/" / "src/comp" / "  onents/...").
+  // Click the short soft-wrapped row, the indented continuation and the path start on the first row.
+  const compound = cols => {
+    assert.ok(cols >= 25, 'the compound wrap check needs at least 25 columns, got ' + cols);
+    return label + ' '.repeat(cols - label.length - 9) + first + rest;
+  };
+  for (const [row, column] of [[1, 3.5], [2, 5.5], [0, cols => cols - 9 + 3.5]]) {
+    await deselect();
+    await click(compound, true, row, column);
+    await until(async () => await currentSelection() === projectPath, 'compound soft-wrap and hard-newline path restored from row ' + row);
+  }
 
   await click('./SafeMarkdown.jsx');
   await until(() => cdp.eval('document.querySelectorAll(".terminal-path-dialog .viewer-hidden-list button").length === 2'), 'unknown base lists both candidates')
@@ -693,8 +731,22 @@ async function run() {
     await until(() => cdp.eval('document.querySelector("#viewerPreview .hljs-keyword")?.textContent === "import"'), 'JavaScript syntax highlighting');
     assert.equal(await cdp.eval('document.querySelector("#viewerPreview .hljs-string")?.textContent'), '"node:fs"');
     assert.equal(await cdp.eval('document.querySelector("#viewerPreview .hljs-number")?.textContent'), '42');
+    // PowerShell is not in the core highlight.js bundle: it must not be loaded until a .ps1 file needs it.
+    // Highlighting may run in a worker (no window.hljs) or on the main thread fallback, so check both.
+    assert.equal(await cdp.eval('!document.querySelector(\'script[src*="languages/powershell"]\') && !window.hljs?.getLanguage?.("powershell")'), true, 'PowerShell grammar is not preloaded');
     await cdp.eval(`document.querySelector('#viewerTree button[title="src/syntax.ps1"]').click()`);
-    await until(() => cdp.eval('!!window.hljs?.getLanguage("powershell") && !!document.querySelector("#viewerPreview .workspace-viewer-code-text .hljs-variable")'), 'on-demand PowerShell grammar');
+    await until(() => cdp.eval('document.getElementById("viewerLanguageSelect").options[0].textContent === "언어 자동 · powershell" && !!document.querySelector("#viewerPreview .workspace-viewer-code-text .hljs-variable")'), 'on-demand PowerShell grammar');
+    assert.equal(await cdp.eval('document.getElementById("viewerLanguageSelect").value'), '', 'PowerShell detected automatically, not forced');
+    assert.equal(await cdp.eval('document.getElementById("viewerLanguageSelect").title'), '자동 감지: powershell · 내장 강조');
+    assert.equal(await cdp.eval('!window.hljs || !!window.hljs.getLanguage("powershell")'), true, 'main-thread fallback registered the PowerShell grammar');
+    const powershellTokens = JSON.parse(await cdp.eval(`JSON.stringify([...document.querySelectorAll('#viewerPreview .workspace-viewer-code-text')].slice(0, 2).map((code) => ({
+      text: code.textContent,
+      tokens: [...code.querySelectorAll('span')].map((span) => [span.className, span.textContent])
+    })))`));
+    assert.deepEqual(powershellTokens, [
+      { text: '$name = "hello"', tokens: [['hljs-variable', '$name'], ['hljs-string', '"hello"']] },
+      { text: 'Write-Host $name', tokens: [['hljs-built_in', 'Write-Host'], ['hljs-variable', '$name']] }
+    ], 'PowerShell tokens match the source text and variable values');
     await cdp.eval(`document.querySelector('#viewerTree button[title="src/mystery.txt"]').click()`);
     await until(() => cdp.eval('document.getElementById("viewerPreview").textContent.includes("import os")'), 'unknown language source');
     await cdp.eval(`(()=>{const select=document.getElementById('viewerLanguageSelect');select.value='python';select.dispatchEvent(new Event('change'))})()`);

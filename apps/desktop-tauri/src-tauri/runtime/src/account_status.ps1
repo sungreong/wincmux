@@ -2,6 +2,17 @@ $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $email = $null
 $signedOut = $false
+if ($env:WINCMUX_PROBE_TOOL -eq 'cursor-agent') {
+    $cli = Get-Command cursor-agent -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$cli) {
+        @{ authenticated = $false; state = 'cli_missing' } | ConvertTo-Json -Compress
+        return
+    }
+    $env:NO_COLOR = '1'
+    $output = (& $cli.Source status 2>&1 | Out-String)
+    @{ cursor_status = $output } | ConvertTo-Json -Compress
+    return
+}
 if (!(Get-Command $env:WINCMUX_PROBE_TOOL -ErrorAction SilentlyContinue)) {
     @{ authenticated = $false; state = 'cli_missing' } | ConvertTo-Json -Compress
     return

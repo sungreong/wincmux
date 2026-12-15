@@ -66,21 +66,13 @@ pub enum PromptAgent {
     Unknown,
     Claude,
     Codex,
+    Gemini,
+    Cursor,
 }
 
 impl PromptAgent {
     pub fn from_program(program: &str) -> Self {
-        let name = program
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        match name.as_str() {
-            "claude" | "claude.exe" | "claude.cmd" => Self::Claude,
-            "codex" | "codex.exe" | "codex.cmd" => Self::Codex,
-            _ if name.starts_with("codex-") && name.ends_with(".exe") => Self::Codex,
-            _ => Self::Unknown,
-        }
+        crate::providers::program(program)
     }
 }
 
@@ -129,28 +121,60 @@ impl Screen {
         self.agent_prompt_state(PromptAgent::Unknown)
     }
 
+    /// First visible character of a screen row (as `trim_start` sees it) is a prompt marker.
+    fn row_starts_with_prompt(&self, row: usize) -> bool {
+        let screen = self.parser.screen();
+        let (_, cols) = screen.size();
+        for col in 0..cols.get() {
+            let Some(cell) = screen.cell(row as u16, col) else {
+                return false;
+            };
+            // Empty cells (blank or wide-char continuation) render as whitespace.
+            let Some(first) = cell.contents().chars().next() else {
+                continue;
+            };
+            if first.is_whitespace() {
+                continue;
+            }
+            return matches!(first, '›' | '❯' | '>');
+        }
+        false
+    }
+
     pub fn agent_prompt_state(&self, agent: PromptAgent) -> PromptState {
+        // Only Claude (frame) and Cursor (composer scan) read rows beyond the cursor's
+        // logical line. For the others a line without a prompt marker always yields the
+        // default state, so ordinary output needs no row-string allocation.
+        if matches!(
+            agent,
+            PromptAgent::Unknown | PromptAgent::Codex | PromptAgent::Gemini
+        ) {
+            let screen = self.parser.screen();
+            let mut at = screen.cursor_position().0 as usize;
+            while at > 0 && screen.row_wrapped((at - 1) as u16) {
+                at -= 1;
+            }
+            if !self.row_starts_with_prompt(at) {
+                return PromptState::default();
+            }
+        }
+        self.agent_prompt_state_full(agent)
+    }
+
+    fn agent_prompt_state_full(&self, agent: PromptAgent) -> PromptState {
         let screen = self.parser.screen();
         let (cursor_row, cursor_col) = screen.cursor_position();
         let (_, cols) = screen.size();
         let rows: Vec<String> = screen.rows(0, cols.get()).collect();
+        if agent == PromptAgent::Cursor {
+            if let Some(prompt) = crate::providers::cursor::composer(&rows) {
+                return prompt;
+            }
+        }
         let cursor = cursor_row as usize;
-        let rule = |row: &String| {
-            let text = row.trim();
-            text.chars().count() >= 8 && text.chars().all(|ch| ch == '─')
-        };
-        let claude_frame = if agent == PromptAgent::Claude && !rows.get(cursor).is_some_and(rule) {
-            rows[..cursor]
-                .iter()
-                .rposition(rule)
-                .zip(rows[cursor + 1..].iter().position(rule))
-                .map(|(top, bottom)| (top + 1, cursor + bottom))
-                .filter(|(start, _)| rows[*start].trim_start().starts_with(['❯', '›', '>']))
-        } else {
-            None
-        };
-        let mut at = claude_frame.map_or(cursor, |(start, _)| start);
-        if claude_frame.is_none() {
+        let frame = agent.frame(&rows, cursor);
+        let mut at = frame.map_or(cursor, |(start, _)| start);
+        if frame.is_none() {
             while at > 0 && screen.row_wrapped((at - 1) as u16) {
                 at -= 1;
             }
@@ -167,52 +191,29 @@ impl Screen {
             Some(rest) => {
                 let mut last = at;
                 let mut text = rest.to_owned();
-                let frame_end = claude_frame.map_or(at, |(_, end)| end);
+                let frame_end = frame.map_or(at, |(_, end)| end);
                 while last + 1 < rows.len() && (last < frame_end || screen.row_wrapped(last as u16))
                 {
                     last += 1;
                     text.push_str(&rows[last]);
                 }
-                let claude_chrome = at > 0
-                    && rows.get(at - 1).is_some_and(rule)
-                    && rows.get(last + 1).is_some_and(rule)
-                    && (agent == PromptAgent::Claude
-                        || rows
-                            .iter()
-                            .take(at)
-                            .any(|row| row.contains("Claude Code v")));
                 let placeholder_at_cursor = at == cursor
                     && cursor_col as usize
                         <= line.chars().take_while(|ch| ch.is_whitespace()).count() + 2;
                 let text = text.trim();
-                let placeholder =
-                    text.starts_with("Try \"") && text.ends_with('"') && placeholder_at_cursor;
-                let codex_marker = trimmed.starts_with('›') || trimmed.starts_with('❯');
-                let codex_chrome = agent == PromptAgent::Codex && codex_marker
-                    || rows
-                        .iter()
-                        .skip(last + 1)
-                        .take(8)
-                        .any(|row| row.contains("? for shortcuts"))
-                    || (codex_marker
-                        && rows.iter().take(at).any(|row| row.contains("OpenAI Codex")));
+                let (composer, suggestion) = agent.composer(&rows, at, last, text);
+                let placeholder = placeholder_at_cursor && suggestion;
                 let prompt_text_col = line.chars().take_while(|ch| ch.is_whitespace()).count()
                     + 1
                     + rest.chars().take_while(|ch| ch.is_whitespace()).count();
-                let dim_suggestion = (claude_chrome || codex_chrome)
+                let dim_suggestion = composer
                     && placeholder_at_cursor
                     && screen
                         .cell(at as u16, prompt_text_col as u16)
                         .is_some_and(|cell| cell.dim());
                 let gemini_composer =
                     placeholder_at_cursor && text == "Type your message or @path/to/file";
-                let empty = text.is_empty()
-                    || (claude_chrome && placeholder)
-                    || gemini_composer
-                    || (codex_chrome
-                        && placeholder_at_cursor
-                        && text == "Ask Codex to do anything")
-                    || dim_suggestion;
+                let empty = text.is_empty() || placeholder || gemini_composer || dim_suggestion;
                 let done_lines: Vec<_> = rows
                     .iter()
                     .take(at)
@@ -230,8 +231,8 @@ impl Screen {
                 PromptState {
                     visible: true,
                     empty,
-                    agent_composer: claude_chrome || codex_chrome || gemini_composer,
-                    startup_ready: empty && (claude_chrome || codex_chrome),
+                    agent_composer: composer || gemini_composer,
+                    startup_ready: empty && composer,
                     gemini_composer,
                     completion_visible: completion_fingerprint.is_some(),
                     completion_fingerprint,
@@ -280,6 +281,80 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn same(a: PromptState, b: PromptState) -> bool {
+        (
+            a.visible,
+            a.empty,
+            a.agent_composer,
+            a.startup_ready,
+            a.gemini_composer,
+        ) == (
+            b.visible,
+            b.empty,
+            b.agent_composer,
+            b.startup_ready,
+            b.gemini_composer,
+        ) && a.completion_visible == b.completion_visible
+            && a.completion_fingerprint == b.completion_fingerprint
+    }
+    #[test]
+    fn prompt_fast_path_matches_full_scan() {
+        let inputs = [
+            "plain output\r\nmore text",
+            "> hello",
+            "   ❯ indented",
+            "› codex\r\n",
+            "한글 출력 > not a prompt",
+            "\x1b[2J\x1b[H> typed",
+            "done for 3s · done\r\n> ",
+            "",
+            "line\r\n\r\n   ",
+            "> wrapped prompt text that is longer than the width of the narrow screen ok",
+        ];
+        for width in [20u16, 120] {
+            for input in inputs {
+                let mut s = Screen::default();
+                s.resize(width, 8);
+                s.process(input);
+                for agent in [
+                    PromptAgent::Unknown,
+                    PromptAgent::Codex,
+                    PromptAgent::Gemini,
+                    PromptAgent::Claude,
+                    PromptAgent::Cursor,
+                ] {
+                    assert!(
+                        same(
+                            s.agent_prompt_state(agent),
+                            s.agent_prompt_state_full(agent)
+                        ),
+                        "{input:?} width {width}"
+                    );
+                }
+            }
+        }
+    }
+    /// Run with `cargo test --lib prompt_state_bench -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn prompt_state_bench() {
+        let mut s = Screen::default();
+        for i in 0..40 {
+            s.process(&format!("log line {i} with some ordinary output text\r\n"));
+        }
+        for (name, full) in [("fast", false), ("full", true)] {
+            let start = std::time::Instant::now();
+            for _ in 0..20_000 {
+                let state = if full {
+                    s.agent_prompt_state_full(PromptAgent::Unknown)
+                } else {
+                    s.agent_prompt_state(PromptAgent::Unknown)
+                };
+                std::hint::black_box(state.visible);
+            }
+            println!("{name}: {:?}", start.elapsed());
+        }
+    }
     #[test]
     fn restores_both_buffers_modes_and_korean() {
         let mut s = Screen::default();

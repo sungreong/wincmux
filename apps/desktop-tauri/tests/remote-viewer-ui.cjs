@@ -52,6 +52,28 @@ async function run() {
     assert.ok(searchControls.summary.includes('2'));
     await cdp.eval('document.getElementById("searchOptionsToggle").click()');
     assert.equal(await cdp.eval('document.getElementById("searchForm").getBoundingClientRect().height < 115'), true, 'search toolbar stays compact');
+    const copyControls = await cdp.eval(`(() => {
+      const copy = document.getElementById('remoteCopyOptions');
+      const menu = document.getElementById('remoteCopyMenu');
+      const header = document.getElementById('previewHeader');
+      const download = document.getElementById('downloadRemoteFile');
+      header.hidden = copy.hidden = download.hidden = false;
+      document.getElementById('remoteCopyPathText').textContent = '/app/reports/entrypoint.sh';
+      copy.click();
+      const anchor = copy.getBoundingClientRect();
+      const rect = menu.getBoundingClientRect();
+      const result = {
+        icons: [copy, ...['downloadRemoteFile', 'closePreview'].map(id => document.getElementById(id))]
+          .every(button => button.querySelector('svg') && button.getAttribute('aria-label') && button.offsetWidth === 32),
+        anchored: menu.matches(':popover-open') && rect.top >= anchor.bottom && Math.abs(rect.right - anchor.right) < 2 && rect.left >= 0,
+        fullPath: document.getElementById('remoteCopyPathText').textContent === '/app/reports/entrypoint.sh',
+        choices: menu.querySelectorAll('button').length
+      };
+      menu.hidePopover();
+      header.hidden = copy.hidden = download.hidden = true;
+      return result;
+    })()`);
+    assert.deepEqual(copyControls, { icons: true, anchored: true, fullPath: true, choices: 2 });
     const folderLayout = await cdp.eval(`(() => {
       document.getElementById('workspace').hidden = false;
       document.getElementById('setup').hidden = true;
@@ -66,14 +88,14 @@ async function run() {
       const code = document.getElementById('openCode').getBoundingClientRect();
       const sidebar = document.getElementById('workspaceSidebar').getBoundingClientRect();
       const center = rect => rect.y + rect.height / 2;
-      return { inputAbove: input.bottom <= browse.top, actionsAligned: Math.abs(center(browse)-center(open))<2 && Math.abs(center(open)-center(save))<2 && Math.abs(center(save)-center(code))<2, fits: code.right <= sidebar.right && input.right <= sidebar.right };
+      return { inputAligned: input.right <= browse.left && Math.abs(center(input)-center(browse)) < 2 && Math.abs(center(input)-center(open)) < 2, actionsAligned: Math.abs(center(browse)-center(open))<2 && Math.abs(center(open)-center(save))<2 && Math.abs(center(save)-center(code))<2, fits: code.right <= sidebar.right && input.right <= sidebar.right };
     })()`);
     if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
       const screenshot = await cdp.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
       fs.mkdirSync(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, { recursive: true });
       fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, 'folder-actions.png'), Buffer.from(screenshot.data, 'base64'));
     }
-    assert.deepEqual(folderLayout, { inputAbove: true, actionsAligned: true, fits: true });
+    assert.deepEqual(folderLayout, { inputAligned: true, actionsAligned: true, fits: true });
     const result = await cdp.eval(`(() => {
       document.getElementById('workspace').hidden = false;
       document.getElementById('setup').hidden = true;
@@ -84,7 +106,7 @@ async function run() {
       document.getElementById('location').textContent = '/app';
       document.getElementById('previewTitle').textContent = 'entrypoint.sh';
       document.getElementById('previewHeader').hidden = false;
-      document.getElementById('copyRemotePath').hidden = false;
+      document.getElementById('remoteCopyOptions').hidden = false;
       document.getElementById('downloadRemoteFile').hidden = false;
       document.getElementById('previewPlaceholder').hidden = true;
       preview.hidden = false;
@@ -130,6 +152,46 @@ async function run() {
       sideBySide: true, treeIndented: true, independentScroll: true, selected: true, placeholderHidden: true,
       listParent: 'viewer-sidebar', previewParent: 'viewer-detail'
     }, JSON.stringify(geometry));
+    await until(() => cdp.eval('Boolean(document.querySelector(".viewer-sidebar .viewer-list-scroll-jump:not([hidden])"))'), 'file list jump controls');
+    const jumps = await cdp.eval(`(() => {
+      const list = document.getElementById('entries');
+      const preview = document.getElementById('preview');
+      const controls = list.parentElement.querySelector('.viewer-list-scroll-jump');
+      const previewTop = preview.scrollTop;
+      controls.querySelector('[data-scroll-edge=bottom]').click();
+      const reachedBottom = Math.abs(list.scrollTop - (list.scrollHeight - list.clientHeight)) <= 1;
+      controls.querySelector('[data-scroll-edge=top]').click();
+      return reachedBottom && list.scrollTop === 0 && preview.scrollTop === previewTop;
+    })()`);
+    assert.equal(jumps, true, 'file list jumps preserve the independent preview scroll');
+    await until(() => cdp.eval('Boolean(document.querySelector(".viewer-detail .viewer-preview-scroll-jump:not([hidden])"))'), 'file preview jump controls');
+    const previewJumps = await cdp.eval(`(() => {
+      const preview = document.getElementById('preview');
+      const list = document.getElementById('entries');
+      const controls = preview.parentElement.querySelector('.viewer-preview-scroll-jump');
+      const wide = document.createElement('pre');
+      wide.style.cssText = 'margin:0;white-space:pre;width:max-content';
+      wide.textContent = 'line-with-a-very-long-horizontal-run-' + 'x'.repeat(240);
+      preview.append(wide);
+      list.scrollTop = 25;
+      const listTop = list.scrollTop;
+      preview.scrollLeft = 80;
+      const keptLeft = preview.scrollLeft;
+      controls.querySelector('[data-scroll-edge=bottom]').click();
+      const reachedBottom = Math.abs(preview.scrollTop - (preview.scrollHeight - preview.clientHeight)) <= 1;
+      const leftAfterBottom = preview.scrollLeft;
+      controls.querySelector('[data-scroll-edge=top]').click();
+      return {
+        reachedBottom,
+        atTop: preview.scrollTop === 0,
+        listUntouched: list.scrollTop === listTop,
+        keptHorizontal: keptLeft > 0 && leftAfterBottom === keptLeft && preview.scrollLeft === keptLeft,
+        overscrollContain: getComputedStyle(preview).overscrollBehaviorY === 'contain'
+      };
+    })()`);
+    assert.deepEqual(previewJumps, {
+      reachedBottom: true, atTop: true, listUntouched: true, keptHorizontal: true, overscrollContain: true
+    }, 'file preview jumps keep list scroll and horizontal offset');
     assert.equal(await cdp.eval('document.getElementById("remoteListTitle").textContent'), '파일 목록');
     const compactHit = await cdp.eval(`(() => {
       const preview = document.getElementById('preview');
@@ -180,6 +242,7 @@ async function run() {
     }
     console.log('Docker file list and preview rendered side by side with independent scrolling.');
   } finally {
+    if (cdp) await cdp.request('Emulation.clearDeviceMetricsOverride').catch(() => {});
     cdp?.close();
     child.kill();
   }

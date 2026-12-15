@@ -39,7 +39,10 @@ async fn run() -> Result<()> {
         let sid = std::env::var("WINCMUX_HOOK_SESSION_ID").unwrap_or_default();
         let token = std::env::var("WINCMUX_HOOK_TOKEN").unwrap_or_default();
         let hook_pipe = std::env::var("WINCMUX_HOOK_PIPE").unwrap_or(name);
-        if !sid.is_empty() && !token.is_empty() && matches!(provider, "codex" | "claude") {
+        if !sid.is_empty()
+            && !token.is_empty()
+            && wincmux_runtime::providers::events(provider).is_ok()
+        {
             let mut bytes = Vec::new();
             const MAX_HOOK_INPUT: usize = 1024 * 1024;
             let read = std::io::stdin()
@@ -50,20 +53,25 @@ async fn run() -> Result<()> {
                     if payload["hook_event_name"].as_str() != Some(event) {
                         return Ok(());
                     }
-                    let signal = if provider == "claude" && event == "Notification" {
-                        if payload["notification_type"] != "permission_prompt" {
-                            return Ok(());
-                        }
-                        "PermissionRequest"
-                    } else {
-                        event
+                    let Some(signal) = wincmux_runtime::providers::hook_signal(
+                        provider,
+                        event,
+                        if provider == "cursor-agent" {
+                            payload["status"].as_str()
+                        } else {
+                            payload["notification_type"].as_str()
+                        },
+                    ) else {
+                        return Ok(());
                     };
                     let agent_id = payload["session_id"]
                         .as_str()
+                        .or_else(|| payload["conversation_id"].as_str())
                         .or_else(|| payload["thread_id"].as_str())
                         .or_else(|| payload["thread-id"].as_str());
                     let turn_id = payload["turn_id"]
                         .as_str()
+                        .or_else(|| payload["generation_id"].as_str())
                         .or_else(|| payload["turn-id"].as_str());
                     if let Ok(Ok(connection)) = tokio::time::timeout(
                         Duration::from_secs(2),
@@ -71,15 +79,11 @@ async fn run() -> Result<()> {
                     )
                     .await
                     {
-                        let field = match event {
-                            "UserPromptSubmit" => "prompt",
-                            "Stop" => "last_assistant_message",
-                            _ => "",
-                        };
+                        let field = wincmux_runtime::providers::excerpt_field(event);
                         let excerpt = args
                             .iter()
                             .any(|a| a == "--work-report")
-                            .then(|| payload[field].as_str())
+                            .then(|| field.and_then(|name| payload[name].as_str()))
                             .flatten()
                             .map(|text| {
                                 text.trim()
@@ -176,7 +180,7 @@ async fn run() -> Result<()> {
                     let delivered = if suppressed { false } else {
                         match platform::notify(&core, n.clone()) {
                             Ok(()) => true,
-                            Err(error) => { platform::log(&format!("notification delivery failed: {error}")); false }
+                            Err(error) => { platform::log_failure(platform::Failure::NotificationDelivery, &error); false }
                         }
                     };
                     let _ = core.rpc("notify.delivery_ack", json!({"notification_id":n["id"],"suppressed":suppressed,"delivered":delivered}));
@@ -188,6 +192,7 @@ async fn run() -> Result<()> {
     while !core.should_exit() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    platform::flush_failures();
     platform::log("core stopping");
     platform::stop();
     core.flush();

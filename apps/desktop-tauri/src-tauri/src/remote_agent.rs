@@ -21,6 +21,7 @@ pub enum Launch {
     Claude,
     Codex,
     Gemini,
+    Cursor,
 }
 
 const USER_BIN_PATH: &str = "PATH=\"$HOME/.local/bin:$PATH\"; export PATH;";
@@ -117,16 +118,18 @@ impl Launch {
             "shell" => Ok(Self::Shell),
             "claude" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
+            "cursor-agent" => Ok(Self::Cursor),
             "gemini" => Ok(Self::Gemini),
             _ => Err("실행할 도구를 선택하세요.".into()),
         }
     }
 
-    fn program(self) -> Option<&'static str> {
+    pub fn program(self) -> Option<&'static str> {
         match self {
             Self::Shell => None,
             Self::Claude => Some("claude"),
             Self::Codex => Some("codex"),
+            Self::Cursor => Some("cursor-agent"),
             Self::Gemini => Some("gemini"),
         }
     }
@@ -188,11 +191,10 @@ impl Launch {
 
     fn agent_command(self, fallback: &str, id: Option<&str>, picker: bool) -> String {
         let agent = self.program().expect("agent command requires a CLI");
-        let command = match (self, id, picker) {
-            (Self::Claude, Some(id), _) => format!("\"$executable\" --resume {id}"),
-            (Self::Codex, Some(id), _) => format!("\"$executable\" resume {id}"),
-            (Self::Claude, None, true) => "\"$executable\" --resume".into(),
-            (Self::Codex, None, true) => "\"$executable\" resume".into(),
+        let flag = wincmux_runtime::providers::get(agent).and_then(|p| p.resume);
+        let command = match (flag, id, picker) {
+            (Some(flag), Some(id), _) => format!("\"$executable\" {flag} {id}"),
+            (Some(flag), None, true) => format!("\"$executable\" {flag}"),
             _ => "\"$executable\"".into(),
         };
         let run = if matches!(self, Self::Codex) {
@@ -233,7 +235,7 @@ impl Launch {
 
     fn install_tools(self) -> &'static [&'static str] {
         match self {
-            Self::Claude => &["curl", "bash"],
+            Self::Claude | Self::Cursor => &["curl", "bash"],
             Self::Codex => &["curl", "mktemp"],
             Self::Gemini => &["node", "npm"],
             Self::Shell => &[],
@@ -254,6 +256,11 @@ impl Launch {
                 codex_install,
                 "curl, mktemp",
             ),
+            Self::Cursor => (
+                "bash -o pipefail -c 'curl -fsSL https://cursor.com/install | bash'",
+                "bash -o pipefail -c 'curl -fsSL https://cursor.com/install | bash' && PATH=\"$HOME/.local/bin:$PATH\" cursor-agent --version",
+                "curl, Bash",
+            ),
             Self::Gemini => (
                 "npm install -g @google/gemini-cli",
                 "npm install -g @google/gemini-cli && gemini --version",
@@ -272,7 +279,7 @@ impl Launch {
             })
             .collect();
         let prepare = |command: &str| match self {
-            Self::Claude | Self::Codex => format!(
+            Self::Claude | Self::Codex | Self::Cursor => format!(
                 "sh -c {} wincmux {} && ( {} )",
                 quote(&include_str!("agent_dependencies.sh").replace("\r\n", "\n")),
                 self.install_tools().join(" "),
@@ -300,6 +307,7 @@ impl Launch {
         match self {
             Self::Claude => "이 환경에서 Claude Code를 찾을 수 없습니다. 해당 서버나 컨테이너에 설치된 CLI와 PATH를 확인하세요.",
             Self::Codex => "이 환경에서 Codex를 찾을 수 없습니다. 해당 서버나 컨테이너에 설치된 CLI와 PATH를 확인하세요.",
+            Self::Cursor => "이 환경에서 Cursor를 찾을 수 없습니다.",
             Self::Gemini => "이 환경에서 Gemini CLI를 찾을 수 없습니다. 해당 서버나 컨테이너에 설치된 CLI와 PATH를 확인하세요.",
             Self::Shell => "원격 셸을 실행할 수 없습니다.",
         }
@@ -483,6 +491,19 @@ impl AgentSession {
                     None,
                     excerpt.as_deref(),
                 ) {
+                    if provider == "cursor-agent" && event == "SessionStart" {
+                        self.detector
+                            .observe_screen(self.screen.agent_prompt_state(self.prompt_agent));
+                    }
+                    // A new turn, permission prompt or session change invalidates the pasted draft.
+                    if matches!(self.draft_submit, Some(DraftSubmit::AwaitingEcho(_)))
+                        && (matches!(event.as_str(), "SessionStart" | "SessionEnd")
+                            || !self.detector.remote_echo_can_submit())
+                    {
+                        self.draft_submit = None;
+                        self.error =
+                            Some("에이전트 상태가 바뀌었습니다. 터미널의 초안을 확인하세요.");
+                    }
                     if event == "UserPromptSubmit" {
                         self.confirm_manual_submit();
                     }
@@ -549,7 +570,7 @@ impl AgentSession {
         let prompt = self.screen.agent_prompt_state(self.prompt_agent);
         if !self.queue.is_empty()
             || self.draft_submit.is_some()
-            || !self.detector.terminal_ready()
+            || !self.detector.remote_ready()
             || !prompt.visible
             || !prompt.empty
         {
@@ -615,7 +636,7 @@ impl AgentSession {
                 data.push(b'\r');
                 self.queue.remove(index);
                 self.quota.input(&format!("{text}\n"));
-                self.detector.scheduled_terminal_input();
+                self.detector.scheduled_remote_input();
                 return Some(data);
             }
             Composer::Insert(text) => {
@@ -649,12 +670,13 @@ impl AgentSession {
             } else if since.elapsed() >= Duration::from_millis(350)
                 && prompt.visible
                 && !prompt.empty
+                && self.detector.remote_echo_can_submit()
             {
                 self.draft_submit = None;
                 if let Some(item) = self.queue.pop_front() {
                     self.quota.input(&format!("{}\n", item.text));
                 }
-                self.detector.scheduled_terminal_input();
+                self.detector.scheduled_remote_input();
                 return Some(vec![b'\r']);
             }
             return None;
@@ -666,7 +688,7 @@ impl AgentSession {
         if item.pasted
             || item.paused
             || item.due_at.is_some_and(|at| at > now)
-            || !self.detector.terminal_ready()
+            || !self.detector.remote_ready()
             || !prompt.empty
         {
             return None;
@@ -690,6 +712,8 @@ impl AgentSession {
 
     pub fn notify(&mut self, stream: &Channel<Value>) {
         let mut state = self.detector.snapshot();
+        state["terminal_ready"] = json!(self.detector.remote_ready());
+        state["followup_ready"] = state["terminal_ready"].clone();
         if state["terminal_ready"] == true && state["state"] == "unknown" {
             state["state"] = json!("idle");
         }
@@ -721,6 +745,68 @@ mod tests {
     use super::*;
 
     const READY: &str = "\x1b[2J\x1b[1;1HOpenAI Codex\x1b[10;1H› Ask Codex to do anything\x1b[14;1H? for shortcuts\x1b[10;3H\x1b[?2004h";
+
+    #[test]
+    fn remote_hook_queue_waits_for_completion_and_submits_once() {
+        let mut sessions = vec![];
+        for (launch, screen) in [
+            (Launch::Codex, READY),
+            (Launch::Cursor, "\x1b[?2004h\x1b[10;1H  → Plan, search, build anything\x1b[14;1H  Ask (shift+tab to cycle)"),
+            (Launch::Claude, "\x1b[?2004h\x1b[8;1HClaude Code\x1b[10;1H────────────────────\x1b[11;1H❯ \x1b[12;1H────────────────────\x1b[13;1H  ⏵⏵ auto mode on (shift+tab to cycle)\x1b[11;3H"),
+            (Launch::Gemini, "\x1b[?2004h\x1b[10;1H> Type your message or @path/to/file\x1b[10;3H\x1b]0;◇  Ready (fixture)\x07"),
+        ] {
+            let p = launch.program().unwrap();
+            let mut agent = AgentSession::new(launch, 100, 24).unwrap();
+            agent.bind_hook("t".into(), p.into());
+            let events = match launch {
+                Launch::Cursor => ["sessionStart", "beforeSubmitPrompt", "stop"],
+                Launch::Gemini => ["SessionStart", "BeforeAgent", "AfterAgent"],
+                _ => ["SessionStart", "UserPromptSubmit", "Stop"],
+            };
+            for event in events {
+                agent.output(format!("\x1b]7502;t;{p};{event}\x07").as_bytes());
+            }
+            agent.output(screen.as_bytes());
+            agent.apply(Composer::Add { text:"hello".into(), due_at:None });
+            assert!(agent.tick().is_none());
+            sessions.push((agent,p));
+        }
+        std::thread::sleep(Duration::from_millis(1600));
+        for (mut agent, p) in sessions {
+            assert_eq!(
+                agent.tick(),
+                Some(b"\x1b[200~hello\x1b[201~".to_vec()),
+                "{p}"
+            );
+            assert!(agent.tick().is_none());
+            if p == "codex" {
+                agent.output(b"\x1b[10;3Hhello\x1b[K");
+                agent.draft_submit = Some(DraftSubmit::AwaitingEcho(
+                    Instant::now() - Duration::from_secs(1),
+                ));
+                assert_eq!(agent.tick(), Some(vec![b'\r']));
+                agent.output(b"\x1b]7502;t;codex;Stop\x07");
+                assert!(!agent.detector.remote_echo_can_submit());
+                assert!(agent.queue.is_empty());
+            } else if p == "claude" {
+                agent.output(b"\x1b[11;3Hhello\x1b[K\x1b]7502;t;claude;PermissionRequest\x07");
+                agent.draft_submit = Some(DraftSubmit::AwaitingEcho(
+                    Instant::now() - Duration::from_secs(1),
+                ));
+                assert!(agent.tick().is_none());
+                assert_eq!(agent.queue.len(), 1);
+            } else {
+                let end = if p == "cursor-agent" {
+                    "sessionEnd"
+                } else {
+                    "SessionEnd"
+                };
+                agent.output(format!("\x1b]7502;t;{p};{end}\x07").as_bytes());
+                assert!(agent.draft_submit.is_none());
+                assert_eq!(agent.queue.len(), 1);
+            }
+        }
+    }
 
     #[test]
     fn cli_command_requires_an_empty_ready_agent_and_no_queue() {
@@ -1043,6 +1129,10 @@ mod tests {
         agent.output(b"\x1b]7502;session123;claude;UserPromptSubmit\x07");
         assert_eq!(agent.detector.snapshot()["state"], "working");
         agent.output(b"\x1b]7502;session123;claude;Notification\x07");
+        assert_eq!(agent.detector.snapshot()["state"], "working");
+        agent.output(
+            b"\x1b]7502;session123;claude;Notification;7065726d697373696f6e5f70726f6d7074\x07",
+        );
         assert_eq!(agent.detector.snapshot()["state"], "blocked");
         agent.output(b"\x1b]7502;session123;claude;Stop\x07");
         assert_eq!(agent.detector.snapshot()["state"], "done");

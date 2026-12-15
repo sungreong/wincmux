@@ -218,6 +218,7 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
             let provider = params["provider"]
                 .as_str()
                 .ok_or("에이전트를 선택하세요.")?;
+            wincmux_runtime::providers::require_enabled(provider)?;
             if action == "hooks-status" {
                 remote_hooks::status(&host, &project.path, project.container.as_deref(), provider)
                     .await
@@ -370,6 +371,8 @@ pub async fn ssh_pty(
         Some("codex-login") => Some("codex login --device-auth"),
         Some("claude-status") => Some("claude auth status"),
         Some("codex-status") => Some("codex login status"),
+        Some("cursor-agent-login") => Some("NO_OPEN_BROWSER=1 cursor-agent login"),
+        Some("cursor-agent-status") => Some("cursor-agent status"),
         Some(_) => return Err("Unknown login tool".into()),
         None => None,
     };
@@ -377,6 +380,9 @@ pub async fn ssh_pty(
     let resume_picker = params["resume_picker"] == true;
     let launch = Launch::parse(&params["launch"])?;
     let install_tool = params["install_tool"].as_str();
+    for id in [launch.program(), install_tool].into_iter().flatten() {
+        wincmux_runtime::providers::require_enabled(id)?;
+    }
     if install_tool.is_some() && launch != Launch::Shell {
         return Err("설치는 셸 터미널에서 실행하세요.".into());
     }
@@ -388,8 +394,14 @@ pub async fn ssh_pty(
     } else {
         None::<String>
     };
-    if (resume_id.is_some() || resume_picker) && !matches!(launch, Launch::Claude | Launch::Codex) {
-        return Err("Claude 또는 Codex 대화를 선택하세요.".into());
+    if (resume_id.is_some() || resume_picker)
+        && launch
+            .program()
+            .and_then(wincmux_runtime::providers::get)
+            .and_then(|p| p.resume)
+            .is_none()
+    {
+        return Err("재개할 수 있는 대화를 선택하세요.".into());
     }
     let resume_path = if let Some(id) = resume_id {
         Some(
@@ -437,7 +449,12 @@ pub async fn ssh_pty(
         prefix.push('\n');
     }
     let mut agent = AgentSession::new(launch, cols as u16, rows as u16);
-    let hook_token = if matches!(launch, Launch::Claude | Launch::Codex) {
+    let hook_token = if launch
+        .program()
+        .and_then(wincmux_runtime::providers::get)
+        .and_then(|p| p.hook_path)
+        .is_some()
+    {
         Some(Uuid::new_v4().simple().to_string())
     } else {
         None

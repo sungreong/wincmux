@@ -60,7 +60,7 @@ test('terminal output distinguishes file paths from web URLs and requires Ctrl t
       return {
         isWrapped: index === 1 || index === 9 || index === 17, length: Math.max(80, cells.length),
         translateToString: () => text,
-        getCell: column => ({ getChars: () => cells[column].char, getWidth: () => cells[column].width })
+        getCell: column => ({ getChars: () => cells[column]?.char ?? '', getWidth: () => cells[column]?.width ?? 1 })
       };
     }
   };
@@ -192,4 +192,105 @@ test('terminal output distinguishes file paths from web URLs and requires Ctrl t
   assert.deepEqual(errors, []);
   rows.push(String.raw`C:\workspace\report.md, frontend/next.jsx`);
   assert.deepEqual(names(rows.length), [String.raw`C:\workspace\report.md`, 'frontend/next.jsx']);
+});
+
+// Minimal xterm model: explicit newlines start logical lines, full rows wrap (wide cells never straddle the edge).
+function terminalOf(width, input, platform = 'posix') {
+  const wide = char => /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60]/u.test(char);
+  const rows = [];
+  for (const logical of input.split('\r\n')) {
+    let cells = [], used = 0, first = true;
+    const flush = () => { rows.push({ cells, wrapped: !first }); cells = []; used = 0; first = false; };
+    for (const char of logical) {
+      const size = wide(char) ? 2 : 1;
+      if (used + size > width) flush();
+      cells.push({ char, size });
+      used += size;
+    }
+    flush();
+  }
+  const buffer = {
+    getLine(index) {
+      const row = rows[index];
+      if (!row) return undefined;
+      const columns = row.cells.flatMap(cell => cell.size === 2 ? [cell, { char: '', size: 0 }] : [cell]);
+      return {
+        isWrapped: row.wrapped, length: width,
+        translateToString: () => row.cells.map(cell => cell.char).join('').trimEnd(),
+        getCell: column => ({ getChars: () => columns[column]?.char ?? '', getWidth: () => columns[column]?.size ?? 1 })
+      };
+    }
+  };
+  const context = { URL, window: { WebLinksAddon: { WebLinksAddon: class {} } } };
+  vm.runInNewContext(readFileSync(resolve(__dirname, '../renderer/terminal-links.js'), 'utf8'), context);
+  const revealed = [];
+  let provider;
+  context.window.wincmuxTerminalLinks.create(() => {}, async (path, line) => revealed.push([path, line]), platform)
+    .attach({ buffer: { active: buffer }, loadAddon(addon) { addon.activate?.(this); }, registerLinkProvider(value) { provider = value; } });
+  const at = row => { let items; provider.provideLinks(row, found => { items = found; }); return Array.from(items); };
+  return { rows: rows.length, revealed, at, names: row => at(row).map(link => link.text), all: () => rows.map((_, index) => at(index + 1).map(link => link.text)) };
+}
+const everyRow = (screen, path) => Array.from({ length: screen.rows }, () => [path]);
+
+test('a path hard-wrapped by the producer and wrapped again by the terminal is restored from any row', async () => {
+  const full = 'frontend/src/components/SafeMarkdown.jsx';
+  const screen = terminalOf(25, '- project root: frontend/src/comp\r\n  onents/SafeMarkdown.jsx');
+  assert.equal(screen.rows, 3);
+  assert.deepEqual(screen.all(), everyRow(screen, full));
+  for (const row of [1, 2, 3]) await screen.at(row)[0].activate({ ctrlKey: true });
+  assert.deepEqual(screen.revealed, [[full, undefined], [full, undefined], [full, undefined]]);
+
+  const located = terminalOf(25, '- project root: frontend/src/comp\r\n  onents/SafeMarkdown.jsx:12:3');
+  assert.deepEqual(located.all(), everyRow(located, full));
+  await located.at(4)[0].activate({ ctrlKey: true });
+  assert.deepEqual(located.revealed, [[full, 12]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(located.at(2)[0].range)), { start: { x: 17, y: 1 }, end: { x: 5, y: 4 } });
+
+  const deep = terminalOf(25, '- root: frontend/src/components/ui/but\r\n  tons/Primary.tsx');
+  assert.deepEqual(deep.all(), everyRow(deep, 'frontend/src/components/ui/buttons/Primary.tsx'));
+  const numbered = terminalOf(25, '2. root: frontend/src/comp\r\n   onents/Safe.jsx');
+  assert.deepEqual(numbered.all()[0], ['frontend/src/components/Safe.jsx']);
+  const prose = terminalOf(25, '- file: frontend/src/comp\r\n  onents/A.jsx (modified)');
+  assert.deepEqual(prose.all(), everyRow(prose, 'frontend/src/components/A.jsx'));
+});
+
+test('hard-wrapped paths keep quotes, Windows separators, Korean wide cells and trailing text', () => {
+  const quoted = terminalOf(25, '- root: "frontend/src/my comp\r\n  onents/Safe Markdown.jsx"');
+  assert.deepEqual(quoted.all(), everyRow(quoted, 'frontend/src/my components/Safe Markdown.jsx'));
+  const code = terminalOf(25, '- root: `frontend/src/comp\r\n  onents/A.jsx`');
+  assert.deepEqual(code.all(), everyRow(code, 'frontend/src/components/A.jsx'));
+  const windows = terminalOf(25, '- root: C:\\Users\\me\\proj\\comp\r\n  onents\\A.jsx:4', 'windows');
+  assert.deepEqual(windows.all(), everyRow(windows, 'C:\\Users\\me\\proj\\components\\A.jsx'));
+  const korean = terminalOf(25, '- 경로: 프로젝트/문서/설명\r\n  서/내용.md');
+  assert.deepEqual(korean.all(), everyRow(korean, '프로젝트/문서/설명서/내용.md'));
+  const edge = terminalOf(26, '- file: 프로젝트/문서/설명서/컴\r\n  포넌트.md');
+  assert.deepEqual(edge.all(), everyRow(edge, '프로젝트/문서/설명서/컴포넌트.md'));
+  const mixed = terminalOf(25, '- 루트: frontend/src/컴포넌트/comp\r\n  onents/A.jsx:12:3 오류');
+  assert.deepEqual(mixed.all(), everyRow(mixed, 'frontend/src/컴포넌트/components/A.jsx'));
+});
+
+test('independent lines and URLs are never joined into a path', () => {
+  assert.deepEqual(terminalOf(40, '- src/foo\r\n  bar.md').all(), [['src/foo'], []]);
+  assert.deepEqual(terminalOf(25, '- first: frontend/src/comp\r\n  README.md').names(3), []);
+  assert.deepEqual(terminalOf(25, '- see: src/components and then\r\n  edit').all(), [['src/components'], [], []]);
+  assert.deepEqual(terminalOf(25, '- root: frontend/src/comp\r\n    onents/A.jsx').all(), [['frontend/src/comp'], ['onents/A.jsx']]);
+  assert.deepEqual(terminalOf(25, '- root: frontend/src/comp\r\nonents/A.jsx').all(), [['frontend/src/comp'], ['onents/A.jsx']]);
+  const separate = terminalOf(25, '- root: frontend/src/comp\r\n  onents/A.jsx\r\n- next: a/b.md');
+  assert.deepEqual(separate.all(), [['frontend/src/components/A.jsx'], ['frontend/src/components/A.jsx'], ['a/b.md']]);
+  assert.deepEqual(terminalOf(25, '- root: https://example.com/a/b/c\r\n  d/e.html').all(), [[], [], []]);
+  assert.deepEqual(terminalOf(30, 'https://example.com/a/b.html src/ok.md').names(2), ['src/ok.md']);
+});
+
+test('path recognition survives wrap-edge spaces, diagnostics punctuation and flag prefixes', () => {
+  assert.deepEqual(terminalOf(30, 'see ~/projects/app/main.rs:10 and /etc/hosts.').all(), [['~/projects/app/main.rs'], ['/etc/hosts']]);
+  assert.deepEqual(terminalOf(80, 'src/a.ts: error').names(1), ['src/a.ts']);
+  const diagnostic = terminalOf(80, 'error: ./x/y.rs:3:4: foo');
+  assert.deepEqual(diagnostic.names(1), ['./x/y.rs']);
+  diagnostic.at(1)[0].activate({ ctrlKey: true });
+  assert.deepEqual(diagnostic.revealed, [['./x/y.rs', 3]]);
+  assert.deepEqual(terminalOf(80, '--file=src/a.ts and --out=/tmp/b.log').names(1), ['src/a.ts', '/tmp/b.log']);
+  assert.deepEqual(terminalOf(80, './Makefile .gitignore a/.env').names(1), ['./Makefile', 'a/.env']);
+  assert.deepEqual(terminalOf(20, 'src/a.ts and src/b.ts and src/c.ts').all(), [['src/a.ts', 'src/b.ts'], ['src/b.ts', 'src/c.ts']]);
+  assert.deepEqual(terminalOf(30, 'C:\\Users\\me\\a b\\c.txt:12:3 and D:/x/y.md', 'windows').all(), [['C:\\Users\\me\\a b\\c.txt'], ['D:/x/y.md']]);
+  assert.deepEqual(terminalOf(30, '`frontend/src/components/Safe Markdown.jsx` and src/a.md:5.').names(2), ['frontend/src/components/Safe Markdown.jsx', 'src/a.md']);
 });

@@ -741,8 +741,68 @@ fn git_diff(root: &Path, p: &Value) -> Result<Value> {
     Err("Git diff failed".into())
 }
 
+const MAX_PROBE_PATHS: usize = 64;
+
+/// Change stamp for one workspace-relative path ("" = root): `kind:mtime_ns:len`, where
+/// kind is `f` (file) or `d` (folder). None when the path is missing, unreadable, outside
+/// the workspace, or reached through a symlink or junction. Folders are not listed: their
+/// own mtime changes when direct children are added, removed or renamed.
+fn probe_stamp(canonical_root: &Path, relative: &str) -> Option<String> {
+    safe_relative(relative).ok()?;
+    let mut path = canonical_root.to_path_buf();
+    let mut meta = fs::symlink_metadata(&path).ok()?;
+    for part in Path::new(relative).components() {
+        let Component::Normal(name) = part else {
+            continue;
+        };
+        // "name:stream" would address an NTFS alternate data stream, not an entry.
+        if name.to_string_lossy().contains(':') {
+            return None;
+        }
+        path.push(name);
+        // symlink_metadata never follows the link, so each step is checked on its own.
+        meta = fs::symlink_metadata(&path).ok()?;
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+    }
+    if !path.canonicalize().ok()?.starts_with(canonical_root) {
+        return None;
+    }
+    let kind = if meta.is_dir() {
+        'd'
+    } else if meta.is_file() {
+        'f'
+    } else {
+        return None;
+    };
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    Some(format!("{kind}:{modified}:{}", meta.len()))
+}
+
+fn probe(root: &Path, p: &Value) -> Result<Value> {
+    let paths = p["paths"].as_array().ok_or("missing paths")?;
+    if paths.len() > MAX_PROBE_PATHS {
+        return Err(format!("at most {MAX_PROBE_PATHS} paths can be probed at once").into());
+    }
+    let canonical_root = root.canonicalize()?;
+    let stamps = paths
+        .iter()
+        .map(|path| -> Result<Option<String>> {
+            let relative = path.as_str().ok_or("paths must be strings")?;
+            Ok(probe_stamp(&canonical_root, relative))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!({ "stamps": stamps }))
+}
+
 pub fn action(name: &str, root: &Path, p: &Value) -> Result<Value> {
     match name {
+        "viewer-probe" => probe(root, p),
         "viewer-list" => list(root, p),
         "viewer-locate-path" => locate_terminal_path(root, p),
         "viewer-search" => search(root, p),
@@ -818,6 +878,115 @@ mod tests {
         assert_eq!(next["hasMore"], false);
         fs::remove_dir_all(root)?;
         Ok(())
+    }
+
+    fn probe_stamps(root: &Path, paths: &[&str]) -> Result<Vec<Option<String>>> {
+        let result = probe(root, &json!({ "paths": paths }))?;
+        Ok(serde_json::from_value(result["stamps"].clone())?)
+    }
+
+    #[test]
+    fn probe_stamps_files_and_folders_in_order() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("wincmux-probe-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("src"))?;
+        fs::write(root.join("src/a.txt"), "one")?;
+        let paths = [
+            "src/a.txt",
+            "missing.txt",
+            "",
+            "src",
+            "./src/a.txt",
+            "src\\a.txt",
+        ];
+        let stamps = probe_stamps(&root, &paths)?;
+        assert_eq!(stamps.len(), paths.len());
+        let file = stamps[0].clone().expect("file stamp");
+        assert!(file.starts_with("f:") && file.ends_with(":3"), "{file}");
+        assert_eq!(stamps[1], None);
+        assert!(stamps[2].as_deref().is_some_and(|s| s.starts_with("d:")));
+        assert!(stamps[3].as_deref().is_some_and(|s| s.starts_with("d:")));
+        assert_eq!(stamps[4].as_deref(), Some(file.as_str()));
+        assert_eq!(stamps[5].as_deref(), Some(file.as_str()));
+
+        // A content change shows up even when the mtime is too coarse to differ.
+        fs::write(root.join("src/a.txt"), "three")?;
+        let changed = probe_stamps(&root, &["src/a.txt"])?;
+        assert_ne!(changed[0].as_deref(), Some(file.as_str()));
+        // Adding a direct child changes the folder's stamp; nothing is read recursively.
+        let folder = stamps[3].clone();
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(root.join("src/b.txt"), "")?;
+        assert_ne!(probe_stamps(&root, &["src"])?[0], folder);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn probe_returns_null_for_escapes_and_streams() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("wincmux-probe-{}", uuid::Uuid::new_v4()));
+        let inner = root.join("ws");
+        fs::create_dir_all(&inner)?;
+        fs::write(root.join("secret.txt"), "x")?;
+        fs::write(inner.join("a.txt"), "x")?;
+        let stamps = probe_stamps(
+            &inner,
+            &[
+                "../secret.txt",
+                "a/../../secret.txt",
+                "C:/Windows",
+                "/Windows",
+                "C:secret.txt",
+                "a.txt:hidden",
+                "a.txt::$DATA",
+            ],
+        )?;
+        assert!(stamps.iter().all(Option::is_none), "{stamps:?}");
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn probe_does_not_follow_junctions() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("wincmux-probe-{}", uuid::Uuid::new_v4()));
+        let inner = root.join("ws");
+        fs::create_dir_all(root.join("outside"))?;
+        fs::create_dir_all(&inner)?;
+        fs::write(root.join("outside/secret.txt"), "x")?;
+        // Junctions need no privilege on Windows, unlike symlinks.
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(inner.join("link"))
+            .arg(root.join("outside"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if made {
+            assert_eq!(
+                probe_stamps(&inner, &["link", "link/secret.txt"])?,
+                vec![None, None]
+            );
+            fs::remove_dir(inner.join("link"))?;
+        } else {
+            eprintln!("junction could not be created; skipped");
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn probe_validates_input() {
+        let root = std::env::temp_dir();
+        assert!(probe(&root, &json!({})).is_err());
+        assert!(probe(&root, &json!({ "paths": [1] })).is_err());
+        let too_many = vec![""; MAX_PROBE_PATHS + 1];
+        assert!(probe(&root, &json!({ "paths": too_many })).is_err());
+        let limit = vec![""; MAX_PROBE_PATHS];
+        assert!(probe(&root, &json!({ "paths": limit })).is_ok());
+        assert_eq!(
+            probe_stamps(&root, &[]).unwrap(),
+            Vec::<Option<String>>::new()
+        );
     }
 
     #[test]

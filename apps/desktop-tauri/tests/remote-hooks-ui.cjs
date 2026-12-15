@@ -49,7 +49,7 @@ PY
     await until(() => page.eval('document.readyState === "complete" && !!document.getElementById("container")').catch(() => false), 'Docker page');
     await until(() => page.eval(`!![...document.getElementById('container').options].find(o => o.value === '${container}')`).catch(() => false), 'test container in picker');
     await page.eval(`(() => {const choice=document.getElementById('container'); choice.value='${container}'; choice.dispatchEvent(new Event('change',{bubbles:true})); document.getElementById('directory').value='/tmp/wincmux-project'; document.getElementById('targetForm').requestSubmit();})()`);
-    await until(() => page.eval(`document.getElementById('environmentTabs').textContent.includes('/tmp/wincmux-project')`), 'Docker project opened');
+    await until(() => page.eval(`[...document.querySelectorAll('#environmentTabs [title]')].some(tab => tab.title.includes('/tmp/wincmux-project'))`), 'Docker project opened');
     await until(() => page.eval(`!document.getElementById('newClaude').disabled && document.querySelectorAll('.pane').length > 0`), 'Docker shell ready');
     const before = await page.eval(`window.__TAURI__.core.invoke('ssh_workspace',{action:'hooks-status',params:{provider:'claude'}})`);
     assert.equal(before.os, 'Linux');
@@ -82,6 +82,56 @@ PY
     const codex = await page.eval(`window.__TAURI__.core.invoke('ssh_workspace',{action:'hooks-ensure',params:{provider:'codex'}})`);
     assert.equal(codex.registered, true);
     assert.equal(codex.total, 6);
+    assert.equal(await page.eval("document.getElementById('newCursor-agent').ariaLabel"), 'Cursor 터미널 추가');
+    const cursor = await page.eval("window.__TAURI__.core.invoke('ssh_workspace',{action:'hooks-ensure',params:{provider:'cursor-agent'}})");
+    assert.equal(cursor.registered, true);
+    await page.eval("document.getElementById('newCursor-agent').click()");
+    await until(() => page.eval("document.getElementById('agentInstallDialog').open"), 'missing Cursor installer dialog');
+    assert.ok(await page.eval("document.getElementById('agentInstallCommand').textContent.includes('cursor.com/install')"));
+    await page.eval("document.getElementById('agentInstallDialog').close()");
+    const cursorConfig = JSON.parse(docker([container,'cat','/tmp/wincmux-project/.cursor/hooks.json']));
+    assert.equal(cursorConfig.version, 1);
+    const cursorFrame = docker(['-t',container,'sh','-c',cursorConfig.hooks.sessionStart[0].command]);
+    assert.ok(!cursorFrame.includes('7502;'));
+    const cursorBound = docker(['-t','-e','WINCMUX_HOOK_TOKEN=cursor-test',container,'sh','-c',cursorConfig.hooks.sessionStart[0].command]);
+    assert.ok(cursorBound.includes('7502;cursor-test;cursor-agent;sessionStart'));
+    const disabled = await page.eval("window.__TAURI__.core.invoke('ssh_workspace',{action:'hooks-ensure',params:{provider:'gemini'}}).then(()=>'',String)");
+    assert.match(disabled,/disabled/);
+    docker([container,'test','!','-e','/tmp/wincmux-project/.gemini/settings.json']);
+    // Exercise real generated commands in a container PTY. The JSON body must
+    // never leak into the terminal beyond the encoded notification type.
+    for (const [provider, file, permission] of [
+      ['claude', '.claude/settings.local.json', 'permission_prompt'],
+    ]) {
+      const frames = docker(['-t', container, 'python3', '-c', `
+import json, os, subprocess, sys, shlex
+cmd = json.load(open('/tmp/wincmux-project/' + sys.argv[1]))['hooks']['Notification'][0]['hooks'][0]['command']
+os.environ['WINCMUX_HOOK_TOKEN'] = 'test'
+for kind in ('idle_prompt', sys.argv[2]):
+    payload = dict(hook_event_name='Notification', notification_type=kind, message='private text')
+    subprocess.run(cmd, shell=True, input=json.dumps(payload).encode(), check=True)
+for raw in (b'{', b'{}', b'{"hook_event_name":"Stop","notification_type":"ToolPermission"}', b'x'*1048577):
+    subprocess.run(cmd, shell=True, input=raw, check=True)
+subprocess.run(['/bin/sh','-c',shlex.split(cmd)[2]], env=dict(os.environ, PATH='/absent'), input=json.dumps(payload).encode(), check=True)
+`, file, permission]);
+      const expected = ['idle_prompt', permission].map(kind =>
+        '\x1b]7502;test;' + provider + ';Notification;' + Buffer.from(kind).toString('hex') + '\x07');
+      assert.equal(frames,expected.join(''));
+    }
+    const configFile = '/tmp/wincmux-project/.claude/settings.local.json';
+    const claudeSettings = JSON.parse(docker([container,"cat",configFile]));
+    const group = claudeSettings.hooks.Notification[0];
+    delete group.matcher;
+    group.hooks.push({type:'command',command:'echo keep'});
+    docker(['-i',container,'sh','-c','cat > '+configFile],JSON.stringify(claudeSettings));
+    const hookAction = action => page.eval(`window.__TAURI__.core.invoke('ssh_workspace',{action:'${action}',params:{provider:'claude'}})`);
+    assert.equal((await hookAction('hooks-status')).registered,false);
+    assert.equal((await hookAction('hooks-ensure')).changed,true);
+    assert.equal((await hookAction('hooks-ensure')).changed,false);
+    const repaired = JSON.parse(docker([container,'cat',configFile])).hooks.Notification;
+    assert.deepEqual(repaired[0],{hooks:[{type:'command',command:'echo keep'}]});
+    assert.equal(repaired[1].matcher,'permission_prompt');
+    assert.equal(await page.eval("document.querySelector('#newGemini,[data-split-launch=gemini]') === null"), true);
     docker([container, 'rm', '/tmp/wincmux-home/.local/bin/claude']);
     const fakeCurl = `#!/bin/sh
 sleep 2
@@ -114,7 +164,7 @@ INSTALL
     assert.equal(await page.eval('document.getElementById("remoteHookRegister").disabled'), false);
     await page.eval(`document.getElementById('remoteHookWithout').click()`);
     await until(() => page.eval('!document.getElementById("remoteHookDialog").open'), 'continue without hooks');
-    console.log('Docker hooks, registration error alert, and Claude install progress/completion passed.');
+    console.log('Docker Cursor hooks and install guide, Claude hooks, Gemini disabled, registration error alert, and Claude install progress/completion passed.');
   } finally {
     page?.close(); main?.close(); child.kill();
   }

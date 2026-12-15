@@ -10,9 +10,10 @@
   ];
   const labels = { blocked: "Input needed", error: "Failed", working: "Working",
     done: "Completed", idle: "Idle", unknown: "Status unavailable" };
+  const statusIcons = { blocked: "!", error: "×", working: "◷", done: "✓" };
   function setupProvider(agent, name) {
     const provider = name?.toLowerCase();
-    return ["codex", "claude"].includes(provider) && !agent?.hook?.received ? provider : null;
+    return (window.wincmuxProviders || []).some(p => p.id === provider && p.uiEnabled !== false) && !agent?.hook?.received ? provider : null;
   }
   const translate = text => window.wincmuxI18n.t(text);
   function stateLabel(item) {
@@ -20,7 +21,22 @@
   }
 
   function providerName(provider) {
-    return { claude: "Claude Code", codex: "Codex" }[provider];
+    return (window.wincmuxProviders || []).find(p => p.id === provider)?.label;
+  }
+
+  function toolChoices() {
+    const providers = (window.wincmuxProviders || []).filter(p => p.uiEnabled !== false);
+    return [["all", "All tools"], ...providers.map(p => [p.id, p.label]), ["other", "Other terminals"]];
+  }
+
+  // Local desktop open is only wired for Claude Desktop and Codex. Do not invent captions for other CLIs.
+  function conversationOpenLabel(row) {
+    const provider = row.conversationProvider || row.provider;
+    if (!row.conversationId || !providerName(provider)) return null;
+    if (row.remoteConversation) return "Open conversation in remote CLI";
+    if (provider === "codex") return "Open in Codex";
+    if (provider === "claude") return "Open in Claude Desktop";
+    return null;
   }
 
   function description(agent, provider) {
@@ -40,30 +56,39 @@
       counts.set(row.state, (counts.get(row.state) || 0) + 1);
     }
     return ["blocked", "error", "working", "done"].filter(key => counts.has(key))
-      .map(key => [key, translate(labels[key]) + " " + counts.get(key)]);
+      .map(key => [key, translate(labels[key]) + " " + counts.get(key), counts.get(key)]);
   }
 
   function summary(rows) {
     return statusCounts(rows).map(([, label]) => label).join(" · ");
   }
 
-  function renderSummary(node, rows) {
+  function renderSummary(node, rows, { compact = false } = {}) {
     const counts = statusCounts(rows);
     const title = counts.map(([, label]) => label).join(" · ");
     if (node.title === title) return;
     node.title = title;
-    node.replaceChildren(...counts.map(([state, label]) => {
+    const visible = compact && counts.length > 2
+      ? [counts[0], counts.find(([state]) => state === "done") ?? counts[1]]
+      : counts;
+    if (compact) node.setAttribute("aria-label", title);
+    node.replaceChildren(...visible.map(([state, label, count], index) => {
       const badge = document.createElement("span");
       badge.className = "activity-badge";
       badge.dataset.state = state;
-      badge.textContent = label;
+      if (compact) {
+        const icon = document.createElement("span");
+        icon.textContent = statusIcons[state];
+        badge.append(icon, count > 99 ? "99+" : String(count));
+        if (index === visible.length - 1 && counts.length > visible.length) badge.append("…");
+      } else badge.textContent = label;
       return badge;
     }));
   }
 
   const filterOptions = {
     status: ["Task status", [["all","All statuses"], ["unread","Unread results"], ["read","Read results"], ["attention","Needs attention"], ["working","Working"], ["completed","Completed"], ["idle","Idle"]]],
-    tool: ["Agent", [["all","All tools"], ["claude","Claude Code"], ["codex","Codex"], ["other","Other terminals"]]],
+    tool: ["Agent", toolChoices()],
     order: ["Sort order", [["priority","Status priority"], ["completed","Latest completion"], ["recent","Latest activity"], ["oldest","Oldest activity"], ["name","Name"]]],
     grouping: ["Group by", [["workspace","Workspace"], ["none","Combined list"]]]
   };
@@ -293,13 +318,12 @@
             card.className = "activity-agent-card";
             card.append(button);
             group.append(card);
-            if (item.conversationId && providerName(item.conversationProvider)) {
+            const openCaption = conversationOpenLabel(item);
+            if (openCaption) {
               const app = document.createElement("button");
               app.type = "button";
               app.dataset.appId = rowKey(item);
-              const caption = item.remoteConversation ? "Open conversation in remote CLI"
-                : item.conversationProvider === "codex" ? "Open in Codex" : "Open in Claude Desktop";
-              app.textContent = translate(caption);
+              app.textContent = translate(openCaption);
               app.title = [app.textContent, item.workspaceName, item.conversationId].filter(Boolean).join(" · ");
               app.setAttribute("aria-label", app.title);
               card.append(app);
@@ -384,5 +408,5 @@
     select(false);
     return refresh;
   }
-  window.wincmuxActivity = { mount, summary, renderSummary, description, providerName, setupProvider, stateLabel, activityTool, matchesActivity };
+  window.wincmuxActivity = { mount, summary, renderSummary, description, providerName, setupProvider, stateLabel, activityTool, matchesActivity, toolChoices, conversationOpenLabel };
 })();

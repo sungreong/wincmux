@@ -32,3 +32,13 @@ legacy-dotnet
 
 /artifacts/background-core/
 /apps/desktop-tauri/src-tauri/binaries/
+
+# Local agent settings: WinCMux hook registration writes absolute core paths
+.codex/
+.gemini/
+.agents/
+
+# Local test output, downloaded packages and scratch files
+/artifacts/
+/*.deb
+/skill_workspace.json

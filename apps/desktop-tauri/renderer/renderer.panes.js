@@ -721,7 +721,11 @@ function overlayShellArgs(shellCmd, commandText) {
 async function startShellCommandForPane(paneId, commandText, options = {}) {
   const ws = selectedWorkspace();
   const provider = workspaceHookProvider(commandText);
+  const selected = {...(options.accountProfiles ?? (ws?.id ? window.wincmuxLocalAccounts?.selection(ws.id) : undefined))};
+  if (provider !== "cursor-agent") delete selected["cursor-agent"];
   if (provider && ws?.id && !options.silent && !options.accountAuth) {
+    commandText = await window.wincmuxHookRegistration.prepareLocal(paneId, ws, provider, commandText, selected);
+    if (!commandText) return null;
     const choice = await window.wincmuxHookRegistration.promptForLaunch(ws, provider);
     if (choice === 'cancel') {
       const view = state.paneViews.get(paneId);
@@ -740,8 +744,7 @@ async function startShellCommandForPane(paneId, commandText, options = {}) {
     }
   }
   const cwdCandidates = uniqueOverlayStrings(options.strictCwd ? [options.cwd] : [options.cwd, ws?.path]);
-  const selected = options.accountProfiles ?? (ws?.id ? window.wincmuxLocalAccounts?.selection(ws.id) : undefined);
-  const profileShell = options.accountAuth || (provider === "claude" && selected?.claude);
+  const profileShell = options.accountAuth || (provider === "claude" && selected.claude) || (provider === "cursor-agent" && selected[provider]);
   const shells = profileShell ? ["powershell.exe","pwsh.exe"] : overlayShellCommands();
   let lastErr = null;
   for (const cwd of cwdCandidates.length > 0 ? cwdCandidates : [undefined]) {
@@ -755,6 +758,7 @@ async function startShellCommandForPane(paneId, commandText, options = {}) {
           cwd,
           workspaceId: options.workspaceId ?? ws?.id,
           accountProfiles: selected,
+          accountProfileTool: provider,
           hookPromptChecked: Boolean(provider),
           focusTerm: options.focusTerm !== false
         });
@@ -764,12 +768,6 @@ async function startShellCommandForPane(paneId, commandText, options = {}) {
     }
   }
   throw lastErr ?? new Error("Failed to start shell command.");
-}
-
-function workspaceHookProvider(commandText) {
-  const first = String(commandText ?? '').trim().match(/^(?:&\s*)?(?:"([^"]+)"|'([^']+)'|([^\s]+))/);
-  const name = (first?.[1] ?? first?.[2] ?? first?.[3] ?? '').split(/[\\/]/).pop().replace(/\.(exe|cmd|bat)$/i, '').toLowerCase();
-  return ['claude', 'codex'].includes(name) ? name : null;
 }
 
 async function ensureWorkspaceHook(workspaceId, provider) {
@@ -1041,7 +1039,7 @@ async function renderPaneOverlayRecentSessions(view, mode) {
     if (view.overlayRecentToken !== token || recentEl.hidden) {
       return;
     }
-    recentEl.innerHTML = `<div class="pane-terminal-overlay-recent-title">Pane ${view.paneId.slice(0, 8)} sessions</div>`;
+    recentEl.innerHTML = '<div class="pane-terminal-overlay-recent-title">Sessions</div>';
     if (items.length === 0) {
       const empty = document.createElement("div");
       empty.className = "pane-terminal-overlay-recent-muted";
@@ -1095,7 +1093,7 @@ async function renderPaneOverlayRecentSessions(view, mode) {
     recentEl.appendChild(form);
   } catch {
     if (view.overlayRecentToken === token) {
-      recentEl.innerHTML = '<div class="pane-terminal-overlay-recent-title">Pane sessions</div>';
+      recentEl.innerHTML = '<div class="pane-terminal-overlay-recent-title">Sessions</div>';
     }
   }
 }
@@ -1144,10 +1142,12 @@ function markPaneDetached(view, detail = "Terminal process is no longer attached
     return;
   }
   view.detached = true;
+  view.scrollJump?.refresh();
   setPaneOverlay(view, "detached", "Session detached", detail, "Restart");
   const meta = state.paneMeta.get(view.paneId);
   if (meta) {
     meta.statusEl.textContent = "Detached";
+    meta.statusEl.dataset.connection = "detached";
     meta.statusEl.title = detail;
     meta.startBtn.dataset.fullLabel = "Restart";
     meta.closeBtn.disabled = false;
@@ -1407,7 +1407,11 @@ function normalizePaneSessions() {
 }
 
 function applyPaneSelectionClasses(paneId, card, moveSourcePaneId, moveTargetPaneId, placement) {
-  card.classList.toggle("active", paneId === state.selectedPaneId);
+  const current = paneId === state.selectedPaneId;
+  card.classList.toggle("active", current);
+  const title = state.paneMeta.get(paneId)?.idEl;
+  if (current) title?.setAttribute("aria-current", "true");
+  else title?.removeAttribute("aria-current");
   card.classList.toggle("pane-move-source", paneId === moveSourcePaneId);
   card.classList.toggle("pane-move-target", Boolean(moveSourcePaneId) && paneId !== moveSourcePaneId);
   card.classList.toggle("pane-drop-active", paneId === moveTargetPaneId);
@@ -1530,13 +1534,13 @@ function paneBindingState(paneId, sessionId, runningMap, dormant, fontSize, unre
   const session = sessionId ? runningMap.get(sessionId) : null;
   const group = typeof groupForPane === "function" ? groupForPane(paneId) : null;
   const statusText = sessionId
-    ? (session ? `Running - pid ${session.pid}` : "Attached")
-    : (dormant?.spawn_cmd ? `Dormant - ${dormant.spawn_cmd}` : "No session");
-  const statusTitle = sessionId ? "" : (dormant?.spawn_cmd ? "Restore available" : "");
+    ? (session ? "Running" : "Attached")
+    : (dormant?.spawn_cmd ? "Restore available" : "No session");
+  const statusTitle = session?.pid ? `PID ${session.pid}` : dormant?.spawn_cmd || statusText;
   const startLabel = sessionId ? "Restart" : (dormant?.spawn_cmd ? "Restore" : "Start");
   const closeDisabled = !sessionId;
   const unreadText = unreadCount > 99 ? "99+" : String(unreadCount);
-  const groupText = group ? `${group.name} ▾` : "";
+  const groupText = group?.name ?? "";
   const groupTitle = group ? `Move this terminal from ${group.name} to another group` : "Move this terminal to a group";
   const key = [
     sessionId ?? "",
@@ -2041,6 +2045,7 @@ function togglePaneOverflowMenu(paneId, forceOpen = null) {
   meta.actionsOverflowBtn.setAttribute("aria-expanded", "true");
   paneOverflowOpenPaneId = paneId;
   positionPaneOverflowMenu(paneId);
+  meta.actionsOverflowMenu.querySelector("button:enabled")?.focus({ preventScroll: true });
   return true;
 }
 
@@ -2074,7 +2079,17 @@ function updatePaneActionLayout(paneId) {
   }
 
   const startFullLabel = meta.startBtn?.dataset?.fullLabel || "Start";
-  const layoutKey = `${level}|${autoEnabled ? "1" : "0"}|${startFullLabel}`;
+  const pinOrder = [
+    ["fontDown", meta.fontDownBtn], ["fontUp", meta.fontUpBtn], ["splitRight", meta.splitHBtn],
+    ["splitDown", meta.splitVBtn], ["start", meta.startBtn], ["sessions", meta.sessionPickerBtn],
+    ["closeSession", meta.closeBtn], ["movePane", meta.movePaneBtn], ["hidePane", meta.hidePaneBtn],
+    ["find", meta.searchBtn], ["quick", meta.quickBtn], ["closePane", meta.closePaneBtn]
+  ].filter(([, button]) => button);
+  const headerApi = window.wincmuxPaneHeader;
+  const groupInMenu = meta.groupBadgeEl && !meta.groupBadgeEl.hidden && getComputedStyle(meta.groupBadgeEl).display === "none";
+  // 선택한 고정 동작 중 제목 최소 폭을 지키며 들어가는 만큼만 앞에 둔다. 나머지는 항상 더보기에 있다.
+  const pinnedIds = headerApi ? headerApi.visible(pinOrder.map(([id]) => id), card.querySelector(".pane-header") ?? card, { titleMin: 132 }) : [];
+  const layoutKey = `${level}|${autoEnabled ? "1" : "0"}|${startFullLabel}|${pinnedIds.join(",")}|${groupInMenu}`;
   if (meta._actionLayoutKey === layoutKey) {
     if (!meta.actionsOverflowWrap.hidden && paneOverflowOpenPaneId === paneId && meta.actionsOverflowMenu.classList.contains("open")) {
       window.requestAnimationFrame(() => positionPaneOverflowMenu(paneId));
@@ -2098,27 +2113,12 @@ function updatePaneActionLayout(paneId) {
     meta.closePaneBtn
   ].filter(Boolean);
 
-  const primarySet = new Set();
-  if (level === 0) {
-    for (const button of allActionButtons) {
-      primarySet.add(button);
-    }
-  } else if (level === 1) {
-    [meta.startBtn, meta.movePaneBtn, meta.sessionPickerBtn, meta.quickBtn].forEach((button) => {
-      if (button) {
-        primarySet.add(button);
-      }
-    });
-  } else {
-    [meta.startBtn, meta.movePaneBtn, meta.quickBtn].forEach((button) => {
-      if (button) {
-        primarySet.add(button);
-      }
-    });
-  }
+  const primarySet = new Set(pinOrder.filter(([id]) => pinnedIds.includes(id)).map(([, button]) => button));
 
-  meta.actionsPrimary.innerHTML = "";
-  meta.actionsOverflowMenu.innerHTML = "";
+  // 같은 버튼 노드를 옮기므로 단축키·클릭 동작이 중복되지 않는다. 설정 항목에 포커스가 있으면 유지한다.
+  const focused = document.activeElement;
+  meta.actionsPrimary.replaceChildren();
+  meta.actionsOverflowMenu.replaceChildren();
 
   for (const button of allActionButtons) {
     if (primarySet.has(button)) {
@@ -2126,6 +2126,16 @@ function updatePaneActionLayout(paneId) {
       continue;
     }
     meta.actionsOverflowMenu.appendChild(button);
+  }
+
+  if (groupInMenu && meta.compactGroupBtn) meta.actionsOverflowMenu.appendChild(meta.compactGroupBtn);
+  if (meta.pinSettingsBtn) {
+    meta.actionsOverflowMenu.appendChild(meta.pinSettingsBtn);
+  }
+  if (focused instanceof HTMLElement && focused !== document.body && document.activeElement !== focused
+    && (meta.actionsPrimary.contains(focused) || meta.actionsOverflowMenu.contains(focused))) {
+    const target = focused.getClientRects().length ? focused : meta.actionsOverflowBtn;
+    target?.focus({ preventScroll: true });
   }
 
   if (meta.autoResizeBtn) {
@@ -2137,23 +2147,14 @@ function updatePaneActionLayout(paneId) {
     meta.autoResizeBtn.title = autoEnabled
       ? "Automatic compact layout is enabled"
       : "Automatic compact layout is disabled";
-    if (level === 0) {
-      meta.actionsPrimary.appendChild(meta.autoResizeBtn);
-    } else {
-      meta.actionsOverflowMenu.prepend(meta.autoResizeBtn);
-    }
+    meta.actionsOverflowMenu.prepend(meta.autoResizeBtn);
   }
 
-  const hasOverflow = meta.actionsOverflowMenu.childElementCount > 0;
-  meta.actionsOverflowWrap.hidden = !hasOverflow;
-  if (hasOverflow) {
-    meta.actionsPrimary.appendChild(meta.actionsOverflowWrap);
-  } else {
-    meta.actionsOverflowMenu.classList.remove("open");
-    meta.actionsOverflowBtn?.setAttribute("aria-expanded", "false");
-  }
+  // 더보기는 설정 항목이 있으므로 항상 헤더에 남긴다.
+  meta.actionsOverflowWrap.hidden = false;
+  meta.actionsPrimary.appendChild(meta.actionsOverflowWrap);
 
-  if (hasOverflow && paneOverflowOpenPaneId === paneId && meta.actionsOverflowMenu.classList.contains("open")) {
+  if (paneOverflowOpenPaneId === paneId && meta.actionsOverflowMenu.classList.contains("open")) {
     window.requestAnimationFrame(() => positionPaneOverflowMenu(paneId));
   }
 
@@ -2558,6 +2559,39 @@ function isLocalShellView(view) {
   return !agent || (!agent.agent_process_attached && agent.source === "none" && !agent.hook?.active);
 }
 
+function paneCommandProvider(view) {
+  const agent = state.agentStates.get(view?.sessionId);
+  const launch = state.sessionsById.get(view?.sessionId)?.spawn_cmd || "";
+  const program = commandBaseNameForOverlay(launch);
+  const launched = program.includes("claude") ? "claude" : program.includes("codex") ? "codex" : "";
+  const hooked = agent?.hook?.active ? agent.hook.provider : "";
+  const attached = agent?.agent_process_attached ? agent.agent_process_provider : "";
+  return [attached, hooked, launched].find(value => window.wincmuxProviders.some(p => p.quick && p.id === value));
+}
+
+async function writeQuickCommandToPane(view, text, run) {
+  const sessionId = view.sessionId;
+  const write = (data) => {
+    if (view.sessionId !== sessionId || view.detached || !isPaneViewAttached(view)
+      || state.paneViews.get(view.paneId) !== view) {
+      throw new Error("The terminal session changed. Open Quick command again.");
+    }
+    if (view.pendingPromptWrite) throw new Error("Terminal input is in progress. Try again.");
+    return new Promise((resolve, reject) => {
+      view.pendingPromptWrite = { resolve, reject };
+      queuePaneInput(view, data);
+    });
+  };
+  if (!run) return write(text);
+  if (!isLocalShellView(view)) throw new Error("Select a shell terminal to run this command.");
+  const multiline = /[\r\n\t]/.test(text);
+  const payload = terminalPromptPayload(text, multiline, view.term.modes.bracketedPasteMode);
+  if (!multiline) return write(`${payload}\r`);
+  await write(payload);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  await write("\r");
+}
+
 function syncLocalShellComposers() {
   for (const [paneId, meta] of state.paneMeta) {
     const shell = meta.shellComposer;
@@ -2586,15 +2620,45 @@ function bindTerminalPrompt() {
     const scan = await window.wincmux.agentAssetsScan(workspace.path);
     return { title: workspace.name, items: window.wincmuxAgentCommandInput.fromAgentAssets(scan, provider) };
   });
-  editor.insertAdjacentElement("afterend", commandInput.panel);
+  const toolbar = $("terminalPromptToolbar");
+  toolbar.prepend(commandInput.modeBar);
+  toolbar.after(commandInput.panel);
   const targetLabel = $("terminalPromptTarget");
+  // Name of the pane that receives this input, shown in the toolbar's free left side (not in a separate row).
+  targetLabel.setAttribute("data-i18n-ignore", "");
+  toolbar.prepend(targetLabel);
+  editor.setAttribute("aria-describedby", targetLabel.id);
+  // The pane title is the source of truth; it is renumbered/translated after layout changes, so follow it.
+  let targetView = null;
+  let targetReady = true;
+  let targetTitleEl = null;
+  const targetTitleObserver = new MutationObserver(() => renderTarget(targetView, targetReady));
+  const renderTarget = (view, ready) => {
+    targetView = view;
+    targetReady = ready;
+    const t = window.wincmuxI18n.t;
+    const titleEl = view ? state.paneMeta.get(view.paneId)?.idEl ?? null : null;
+    if (titleEl !== targetTitleEl) {
+      targetTitleObserver.disconnect();
+      targetTitleEl = titleEl;
+      if (titleEl) targetTitleObserver.observe(titleEl, { childList: true, characterData: true, subtree: true });
+    }
+    const raw = view ? (titleEl?.textContent?.trim() || `Terminal ${leafPanes().findIndex((p) => p.pane_id === view.paneId) + 1}`) : "";
+    const name = t(raw); // Default names translate; user-defined names have no catalog entry and stay as typed.
+    if (targetLabel.textContent !== name) targetLabel.textContent = name;
+    targetLabel.dataset.state = ready === false ? "idle" : "ready";
+    targetLabel.title = name ? ready === false ? `${name} · Start a terminal first` : `${name} · Ctrl+Enter to send or queue` : "";
+  };
+  window.addEventListener("wincmux:languagechange", () => renderTarget(targetView, targetReady));
   const error = $("terminalPromptError");
   const close = $("terminalPromptClose");
   const expand = $("terminalPromptExpand");
   const insert = $("terminalPromptInsert");
   const followup = $("terminalPromptFollowup");
   const send = $("terminalPromptSend");
-  send.parentElement.prepend(commandInput.modeBar);
+  const sendLabel = send.querySelector(".composer-submit-label");
+  const options = $("terminalPromptOptions");
+  const optionsButton = $("terminalPromptOptionsButton");
   const insertSingleLine = $("terminalPromptSingleLine");
   const multilineHint = $("terminalPromptMultilineHint");
   let target = null;
@@ -2612,33 +2676,24 @@ function bindTerminalPrompt() {
     let label = "전송 / 대기열";
     if (queued || agent?.state === "working") label = "대기열에 추가";
     else if (agent?.terminal_ready === true) label = agent.terminal_prompt_empty ? "전송" : "대기열에 추가";
-    send.textContent = commandInput.mode() === "command" ? "CLI 명령 실행" : editor.value.trim() ? label : "터미널 제출";
+    sendLabel.textContent = commandInput.mode() === "command" ? "CLI 명령 실행" : editor.value.trim() ? label : "터미널 제출";
   };
   waiting.addEventListener("queuechange", updateSendLabel);
   const updateInsertActions = () => {
     const hasLineBreaks = /[\n\t]/.test(editor.value);
-    insert.textContent = "삽입만";
     insert.title = hasLineBreaks ? "줄바꿈과 들여쓰기를 유지해 삽입합니다. 제출하지 않습니다." : "입력 내용을 삽입합니다. 제출하지 않습니다.";
     updateSendLabel();
     insertSingleLine.hidden = multilineHint.hidden = !hasLineBreaks;
-    editor.style.height = "auto";
-    const card = composer.parentElement;
-    const maxHeight = dialog.open ? 320 : Math.max(30, Math.min(120, (card?.clientHeight ?? 400) * 0.25));
-    editor.style.height = `${Math.min(maxHeight, editor.scrollHeight)}px`;
   };
   const composerObserver = new ResizeObserver(() => {
-    if (!dialog.open) updateInsertActions();
     window.wincmuxFollowups?.reposition();
   });
   const syncAgentControls = (view) => {
+    const provider = paneCommandProvider(view);
     const agent = state.agentStates.get(view?.sessionId);
-    const launch = state.sessionsById.get(view?.sessionId)?.spawn_cmd || "";
-    const program = commandBaseNameForOverlay(launch);
-    const launched = program.includes("claude") ? "claude" : program.includes("codex") ? "codex" : "";
-    const hooked = agent?.hook?.active ? agent.hook.provider : "";
-    const attached = agent?.agent_process_attached ? agent.agent_process_provider : "";
-    const provider = [attached, hooked, launched].find(value => ["claude", "codex"].includes(value));
-    if (view) window.wincmuxLocalAccounts?.sync(view,provider);
+    const launched = workspaceHookProvider(state.sessionsById.get(view?.sessionId)?.spawn_cmd || "");
+    const cursor = [agent?.agent_process_provider, agent?.hook?.provider, launched].includes("cursor-agent");
+    if (view) window.wincmuxLocalAccounts?.sync(view,provider || (cursor ? "cursor-agent" : null));
     const beforeMode = commandInput.mode();
     commandInput.setActive(Boolean(view?.sessionId && !view.detached && provider));
     if (provider) commandInput.setProvider(provider);
@@ -2653,6 +2708,7 @@ function bindTerminalPrompt() {
     const changed = target?.view !== view || target?.sessionId !== view?.sessionId;
     const moved = composer.parentElement !== card || form.parentElement !== composer;
     if (changed) {
+      options.hidePopover();
       commandInput.resetTarget();
       target = view ? { view, sessionId: view.sessionId } : null;
       editor.value = view?.promptDraft ?? "";
@@ -2664,6 +2720,7 @@ function bindTerminalPrompt() {
       card.appendChild(composer);
       composerObserver.disconnect();
       composerObserver.observe(card);
+      composerObserver.observe(composer);
     }
     if (!card) {
       composerObserver.disconnect();
@@ -2671,9 +2728,8 @@ function bindTerminalPrompt() {
     }
     composer.hidden = !card || !view || isLocalShellView(view);
     const ready = Boolean(view?.sessionId && !view.detached && isPaneViewAttached(view));
-    editor.disabled = insert.disabled = insertSingleLine.disabled = expand.disabled = send.disabled = followup.disabled = !ready;
-    targetLabel.textContent = view
-      ? `Pane ${view.paneId.slice(0, 8)} · ${ready ? "Ctrl+Enter로 전송 / 대기열 추가" : "터미널을 먼저 실행하세요"}` : "";
+    editor.disabled = insert.disabled = insertSingleLine.disabled = expand.disabled = send.disabled = followup.disabled = optionsButton.disabled = !ready;
+    renderTarget(view, ready);
     if (form.parentElement !== composer) composer.appendChild(form);
     window.wincmuxFollowups?.bindComposer(view?.paneId, view?.sessionId);
     if (changed || moved) updateInsertActions();
@@ -2692,11 +2748,9 @@ function bindTerminalPrompt() {
     updateInsertActions();
     composing = false;
     showError("");
-    targetLabel.textContent = `Terminal ${leafPanes().findIndex((p) => p.pane_id === view.paneId) + 1}`;
-    targetLabel.title = "Ctrl+Enter로 전송 / 대기열 추가";
+    renderTarget(view, true);
     dialog.appendChild(form);
     dialog.showModal();
-    updateInsertActions();
     editor.focus();
   };
 
@@ -2704,6 +2758,7 @@ function bindTerminalPrompt() {
   followup.addEventListener("click", () => {
     const view = state.paneViews.get(state.selectedPaneId);
     if (!view?.sessionId || view.detached || !isPaneViewAttached(view)) return;
+    options.hidePopover();
     if (dialog.open) dialog.close();
     void window.wincmuxFollowups?.open(view.paneId);
   });
@@ -2738,6 +2793,7 @@ function bindTerminalPrompt() {
   });
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
+    editor.style.removeProperty("height");
     syncTerminalPrompt();
     if (target && !editor.disabled) editor.focus();
   });
@@ -2745,6 +2801,7 @@ function bindTerminalPrompt() {
     ev.preventDefault();
     const shouldSubmit = !ev.submitter || ev.submitter === send;
     if (!target || writing || composing || (!editor.value && !shouldSubmit)) return;
+    options.hidePopover();
     const { view, sessionId } = target;
     let pasted = false;
     showError("");
@@ -2765,7 +2822,7 @@ function bindTerminalPrompt() {
       const preserveLineBreaks = ev.submitter !== insertSingleLine && /[\n\t]/.test(prepared);
       const data = terminalPromptPayload(prepared, preserveLineBreaks, view.term.modes.bracketedPasteMode);
       writing = true;
-      editor.readOnly = close.disabled = insert.disabled = insertSingleLine.disabled = expand.disabled = send.disabled = followup.disabled = true;
+      editor.readOnly = close.disabled = insert.disabled = insertSingleLine.disabled = expand.disabled = send.disabled = followup.disabled = optionsButton.disabled = true;
       if (shouldSubmit && editor.value.trim()) {
         const [agents, followups] = await Promise.all([
           rpc("agent.list", { include_process_presence: true }), rpc("followup.list", { session_id: sessionId, queue_only: true })
@@ -2827,7 +2884,7 @@ function bindTerminalPrompt() {
       editor.focus();
     } finally {
       writing = false;
-      editor.readOnly = close.disabled = insert.disabled = insertSingleLine.disabled = expand.disabled = send.disabled = followup.disabled = false;
+      editor.readOnly = close.disabled = insert.disabled = insertSingleLine.disabled = expand.disabled = send.disabled = followup.disabled = optionsButton.disabled = false;
       syncTerminalPrompt();
     }
   });
@@ -3056,14 +3113,14 @@ async function pollPaneOutput(view) {
 function createPaneLeaf(node, hosts) {
   const paneId = node.pane_id;
   const card = document.createElement("div");
-  card.className = "pane-leaf";
+  card.className = "pane-leaf terminal-pane-frame";
   card.dataset.paneId = paneId;
   const header = document.createElement("div");
-  header.className = "pane-header";
+  header.className = "pane-header terminal-pane-header";
   const idEl = document.createElement("span");
-  idEl.className = "pane-id";
+  idEl.className = "pane-id terminal-pane-name";
   idEl.textContent = `Terminal ${Math.max(0, leafPanes().findIndex((p) => p.pane_id === paneId)) + 1}`;
-  idEl.title = `Pane ${paneId}`;
+  idEl.title = idEl.textContent;
   idEl.tabIndex = 0;
   terminalManager.bindMenu(header, idEl, () => [
     { label: terminalMetadata.get(localTerminalSession(paneId) ?? paneId).favorite ? "Remove favorite" : "Add favorite",
@@ -3078,6 +3135,10 @@ function createPaneLeaf(node, hosts) {
   groupBadgeEl.type = "button";
   groupBadgeEl.className = "pane-group-badge";
   groupBadgeEl.hidden = true;
+  const groupName = document.createElement("span");
+  groupName.setAttribute("data-i18n-ignore", "");
+  groupBadgeEl.append(groupName);
+  groupBadgeEl.insertAdjacentHTML("beforeend", paneIcon.expand);
   groupBadgeEl.addEventListener("click", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
@@ -3088,7 +3149,7 @@ function createPaneLeaf(node, hosts) {
   idWrap.append(idEl, groupBadgeEl, unreadBadgeEl);
   window.wincmuxLocalAccounts?.attach(idWrap,paneId);
   const statusEl = document.createElement("span");
-  statusEl.className = "pane-session";
+  statusEl.className = "pane-session terminal-pane-connection";
   statusEl.textContent = "No session";
   const statusWrap = document.createElement("div");
   statusWrap.className = "pane-status-wrap";
@@ -3161,7 +3222,7 @@ function createPaneLeaf(node, hosts) {
     openSessionPicker(paneId, sessionPickerBtn);
   }, "pane-btn", paneIcon.sessions, "Menu");
   sessionPickerBtn.className = "pane-btn session-picker-btn";
-  const closeBtn = makeBtn("Close Session", "Close terminal session", (ev) => {
+  const closeBtn = makeBtn("Close Session", "Close session (pane stays open)", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     paneHandlers.closeSessionForPane(paneId).catch((err) => setStatus(String(err), true));
@@ -3172,7 +3233,7 @@ function createPaneLeaf(node, hosts) {
     closePaneOverflowMenus(null);
     paneHandlers.startPaneMove(paneId).catch((err) => setStatus(String(err), true));
   }, "pane-btn", paneIcon.movePane, "Ctrl+Alt+P");
-  const closePaneBtn = makeBtn("Close Pane", "Close pane", (ev) => {
+  const closePaneBtn = makeBtn("Close Pane", "Close pane and end its running session", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     paneHandlers.closePane(paneId).catch((err) => setStatus(String(err), true));
@@ -3199,12 +3260,30 @@ function createPaneLeaf(node, hosts) {
     setPaneAutoResizeEnabled(!(state.paneAutoResize !== false));
     setStatus(state.paneAutoResize !== false ? "Compact header enabled" : "Compact header disabled");
   }, "pane-btn pane-btn-auto", paneIcon.auto);
+  const pinSettingsBtn = makeBtn("Pinned header actions…", "Choose which actions stay in the pane header", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const meta = state.paneMeta.get(paneId);
+    const entries = [
+      ["fontDown", fontDownBtn], ["fontUp", fontUpBtn], ["splitRight", splitHBtn], ["splitDown", splitVBtn],
+      ["start", startBtn], ["sessions", sessionPickerBtn], ["closeSession", closeBtn], ["movePane", movePaneBtn],
+      ["hidePane", hidePaneBtn], ["find", searchBtn], ["quick", quickBtn], ["closePane", closePaneBtn]
+    ].map(([id, node]) => ({ id, label: window.wincmuxI18n?.t(node.title) || node.title, node }));
+    closePaneOverflowMenus(null);
+    window.wincmuxPaneHeader?.openSettings(meta?.actionsOverflowBtn ?? actionsOverflowBtn, entries);
+  }, "pane-btn pane-pin-settings-btn", paneIcon.more);
+  const compactGroupBtn = makeBtn("Move to group…", "Move to group…", (event) => {
+    event.stopPropagation();
+    closePaneOverflowMenus(null);
+    openPaneGroupMenu(paneId, actionsOverflowBtn);
+  }, "pane-btn", paneIcon.group);
   actionsOverflowBtn.addEventListener("click", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     togglePaneOverflowMenu(paneId);
   });
   actionsOverflowMenu.addEventListener("click", () => {
+    const restoreFocus = actionsOverflowMenu.contains(document.activeElement);
     actionsOverflowMenu.classList.remove("open");
     actionsOverflowMenu.style.left = "";
     actionsOverflowMenu.style.top = "";
@@ -3215,6 +3294,7 @@ function createPaneLeaf(node, hosts) {
     actionsOverflowMenu.style.maxHeight = "";
     paneOverflowOpenPaneId = null;
     actionsOverflowBtn.setAttribute("aria-expanded", "false");
+    if (restoreFocus) actionsOverflowBtn.focus({ preventScroll: true });
   });
 
   if (!paneOverflowCloseBound) {
@@ -3225,6 +3305,20 @@ function createPaneLeaf(node, hosts) {
         return;
       }
       closePaneOverflowMenus();
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape" || !paneOverflowOpenPaneId) {
+        return;
+      }
+      const opener = state.paneMeta.get(paneOverflowOpenPaneId)?.actionsOverflowBtn;
+      closePaneOverflowMenus(null);
+      ev.stopPropagation();
+      opener?.focus({ preventScroll: true });
+    }, true);
+    window.addEventListener(window.wincmuxPaneHeader?.EVENT ?? "wincmux:paneheaderchange", () => {
+      for (const id of state.paneCards.keys()) {
+        updatePaneActionLayout(id);
+      }
     });
   }
   if (!paneOverflowPositionBound) {
@@ -3237,7 +3331,10 @@ function createPaneLeaf(node, hosts) {
     window.addEventListener("resize", reposition);
     window.addEventListener("scroll", reposition, true);
   }
-  header.append(idWrap, statusWrap, actions);
+  const identity = document.createElement("div");
+  identity.className = "pane-header-identity";
+  identity.append(idWrap, statusWrap);
+  header.append(identity, actions);
   const quickPanel = document.createElement("div");
   quickPanel.className = "quickcmd-popover";
   document.body.appendChild(quickPanel);
@@ -3260,6 +3357,7 @@ function createPaneLeaf(node, hosts) {
     return node;
   });
   shellComposer.panel.classList.add("pane-shell-composer");
+  window.wincmuxComposerTarget(shellComposer.panel, idEl);
   shellComposer.panel.hidden = true;
   card.append(header, terminalHost, shellComposer.panel);
   card.addEventListener("pointermove", (ev) => {
@@ -3274,6 +3372,9 @@ function createPaneLeaf(node, hosts) {
   });
   card.addEventListener("focusin", event => {
     if (event.target !== idEl) markLocalTerminalUse(paneId);
+    if (state.selectedPaneId !== paneId && !state.paneMove?.sourcePaneId) {
+      selectPane(paneId, { persist: true, focusTerm: false }).catch(err => setStatus(String(err), true));
+    }
   });
   card.addEventListener("keydown", event => {
     if (event.target !== idEl) markLocalTerminalUse(paneId);
@@ -3322,6 +3423,7 @@ function createPaneLeaf(node, hosts) {
     actionsOverflowMenu,
     statusEl,
     groupBadgeEl,
+    groupName,
     splitHBtn,
     splitVBtn,
     startBtn,
@@ -3334,6 +3436,8 @@ function createPaneLeaf(node, hosts) {
     fontDownBtn,
     fontUpBtn,
     autoResizeBtn,
+    pinSettingsBtn,
+    compactGroupBtn,
     quickBtn,
     quickPanel,
     unreadBadgeEl,
@@ -3500,6 +3604,9 @@ function createPaneView(paneId, host) {
     overlayDetailEl: null,
     overlayActionEl: null
   };
+  view.scrollJump = window.wincmuxTerminalScrollJump(term, host, () => {
+    if (view.sessionId && !view.detached && !view.restoringSnapshot && !state.coreDisconnected) return paneCommandProvider(view);
+  });
   ensurePaneOverlay(view);
   setPaneOverlay(view, "empty", "No session running", "Start a terminal in this pane", "Start");
 
@@ -3809,6 +3916,7 @@ function renderPaneSurface(force = false) {
         item.host.appendChild(existing.term.element);
       }
       if (existing.search?.panel) item.host.appendChild(existing.search.panel);
+      if (existing.scrollJump) item.host.appendChild(existing.scrollJump.controls);
       existing.host = item.host;
       if (existing._boundToStream) wincmuxTauriRestoreOutput(existing);
       existing.lastFitWidth = 0;
@@ -3891,11 +3999,16 @@ function refreshPaneBindings() {
     const card = state.paneCards.get(paneId);
     const shouldUpdateBinding = meta?._bindingKey !== binding.key;
     if (meta) {
-      if (meta.idEl) meta.idEl.textContent = `Terminal ${leaves.findIndex((p) => p.pane_id === paneId) + 1}`;
+      if (meta.idEl) {
+        const label = `Terminal ${leaves.findIndex((p) => p.pane_id === paneId) + 1}`;
+        meta.idEl.textContent = label;
+        meta.idEl.title = label;
+      }
       updateLocalFavoriteMark(paneId);
       if (shouldUpdateBinding) {
         meta.statusEl.textContent = binding.statusText;
         meta.statusEl.title = binding.statusTitle;
+        meta.statusEl.dataset.connection = sessionId ? "running" : dormant?.spawn_cmd ? "dormant" : "idle";
         meta.startBtn.dataset.fullLabel = binding.startLabel;
         meta.closeBtn.disabled = binding.closeDisabled;
         meta.fontDownBtn.disabled = fontSize <= PANE_FONT_LIMITS.min;
@@ -3908,7 +4021,7 @@ function refreshPaneBindings() {
       if (meta.groupBadgeEl) {
         if (shouldUpdateBinding) {
           meta.groupBadgeEl.hidden = !binding.group;
-          meta.groupBadgeEl.textContent = binding.groupText;
+          meta.groupName.textContent = binding.groupText;
           meta.groupBadgeEl.title = binding.groupTitle;
           meta.groupBadgeEl.setAttribute("aria-label", binding.groupTitle);
           meta.groupBadgeEl.style.setProperty("--group-color", binding.group?.color ?? "#6b7c93");
@@ -3996,7 +4109,7 @@ async function openSessionPicker(paneId, anchorBtn) {
 
   const conversationsBtn = document.createElement("button");
   conversationsBtn.className = "session-picker-conversations";
-  conversationsBtn.textContent = "Claude · Codex 이전 대화 불러오기";
+  conversationsBtn.textContent = "Load previous Claude, Codex, and Cursor conversations";
   conversationsBtn.addEventListener("click", () => { dropdown.remove(); void window.wincmuxConversations.open(paneId); });
   dropdown.appendChild(conversationsBtn);
 
@@ -4092,13 +4205,15 @@ async function openSessionPicker(paneId, anchorBtn) {
       resumeBtn.className = "session-attach-btn";
       resumeBtn.textContent = "Resume";
       resumeBtn.dataset.action = "resume";
+      resumeBtn.disabled = window.wincmuxProviders.some(p => p.id === ai.tool && p.uiEnabled === false);
       resumeBtn.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         dropdown.remove();
         try {
-          const match = String(ai.resume_cmd).match(/^(claude\s+--resume|codex\s+resume)\s+([0-9a-f-]{36})\s*$/i);
-          if (!match) { await window.wincmuxConversations.open(paneId); return; }
-          await window.wincmuxConversations.resume({ provider: match[1].toLowerCase().startsWith("claude") ? "claude" : "codex", id: match[2].toLowerCase() }, { workspaceId: ws.id, paneId, includeChildren: true });
+          const [provider, flag, id, extra] = String(ai.resume_cmd).trim().toLowerCase().split(/\s+/);
+          const known = window.wincmuxProviders.some(p => p.id === provider && p.resume && p.resume === flag);
+          if (!known || extra || !/^[0-9a-f-]{36}$/.test(id)) { await window.wincmuxConversations.open(paneId); return; }
+          await window.wincmuxConversations.resume({ provider, id }, { workspaceId: ws.id, paneId, includeChildren: true });
         } catch (err) {
           setStatus(String(err?.message ?? err), true);
         }

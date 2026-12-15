@@ -36,6 +36,46 @@ fn locate_path_script(relative: &str) -> String {
     )
 }
 
+/// Direct-child name the caller wants to land on; anything that is not a plain name is ignored.
+fn wanted_name(params: &Value) -> Option<&str> {
+    params["wantedName"].as_str().filter(|name| {
+        !name.is_empty()
+            && name.len() <= 255
+            && !matches!(*name, "." | "..")
+            && !name
+                .chars()
+                .any(|ch| ch == '/' || ch == '\\' || ch.is_control())
+    })
+}
+
+/// Same enumeration order and filters as `list_entries`, but only prints the 1-based position of `name`.
+fn locate_entry_script(name: &str, extensions: Option<&str>) -> String {
+    let extension_check = extensions
+        .map(|pattern| format!("if [ \"$kind\" = f ]; then case \"$name\" in {pattern}) ;; *) continue;; esac; fi; "))
+        .unwrap_or_default();
+    format!(
+        "LC_ALL=C; export LC_ALL; want={}; n=0;
+        for name in * .[!.]* ..?*; do
+            if [ -L \"$name\" ]; then kind=l;
+            elif [ -d \"$name\" ]; then kind=d;
+            elif [ -f \"$name\" ]; then kind=f;
+            elif [ -e \"$name\" ]; then kind=s;
+            else continue; fi;
+            {extension_check}n=$((n+1));
+            [ \"$name\" = \"$want\" ] && {{ printf '%s' \"$n\"; break; }};
+        done; true",
+        quote(name)
+    )
+}
+
+fn safe_path_prefix(item: &str) -> String {
+    format!("base=$(pwd -P) && item=$(readlink -f -- {}) && case \"$item\" in \"$base\"|\"${{base%/}}\"/*) ;; *) exit 19;; esac && ", quote(if item.is_empty() { "." } else { item }))
+}
+
+fn page_of_position(position: usize) -> Option<usize> {
+    (position > 0).then(|| ((position - 1) / PAGE).min(500))
+}
+
 async fn file_exec(
     state: &SshWindow,
     host: &WorkspaceHost,
@@ -44,6 +84,7 @@ async fn file_exec(
     script: &str,
     limit: usize,
 ) -> Result<Vec<u8>, String> {
+    let _user = UserFile::enter(&state.user_files);
     let _permit = match host {
         WorkspaceHost::Ssh(_) => Some(state.file_gate.acquire().await.map_err(|e| e.to_string())?),
         WorkspaceHost::Docker(_) => None,
@@ -71,6 +112,10 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
     {
         return Err("원격 폴더 안의 경로를 선택하세요.".into());
     }
+    if action == "viewer-probe" {
+        let paths = probe_paths(params)?;
+        return probe_exec(state, &host, root, container, &paths).await;
+    }
     if action == "locate-path" {
         let bytes = file_exec(state, &host, root, container, &locate_path_script(item), 32).await?;
         let kind = match bytes.as_slice() {
@@ -83,9 +128,7 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
         };
         return Ok(json!({ "kind": kind }));
     }
-    let page = params["page"].as_u64().unwrap_or(0).min(500) as usize;
-    let first = page * PAGE + 1;
-    let last = first + PAGE;
+    let mut page = params["page"].as_u64().unwrap_or(0).min(500) as usize;
     let extensions = selected_extensions(params)?;
     let extension_case = extensions
         .iter()
@@ -99,6 +142,36 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
         })
         .collect::<Vec<_>>()
         .join("|");
+    let mut located = None;
+    if action == "files" {
+        if let Some(name) = wanted_name(params) {
+            // One cheap pass finds the page holding the wanted child, instead of paging through the folder.
+            let script = format!(
+                "{} cd \"$item\" && ( {} )",
+                safe_path_prefix(item),
+                locate_entry_script(
+                    name,
+                    if extension_case.is_empty() {
+                        None
+                    } else {
+                        Some(&extension_case)
+                    }
+                )
+            );
+            let found = file_exec(state, &host, root, container, &script, 64)
+                .await
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .and_then(|text| text.trim().parse::<usize>().ok())
+                .and_then(page_of_position);
+            if let Some(found) = found {
+                page = found;
+            }
+            located = Some(found.is_some());
+        }
+    }
+    let first = page * PAGE + 1;
+    let last = first + PAGE;
     let extension_find = if extensions.is_empty() {
         String::new()
     } else {
@@ -111,7 +184,7 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
                 .join(" -o ")
         )
     };
-    let safe_path = format!("base=$(pwd -P) && item=$(readlink -f -- {}) && case \"$item\" in \"$base\"|\"${{base%/}}\"/*) ;; *) exit 19;; esac && ", quote(if item.is_empty() { "." } else { item }));
+    let safe_path = safe_path_prefix(item);
     let mut rule_prune = String::new();
     if matches!(action, "search" | "search-names") {
         let rules = crate::workspace_viewer::folder_rules(params)?;
@@ -254,6 +327,7 @@ printf '%s' "$out""#)
                 .split(|&byte| byte == 0)
                 .filter(|entry| entry.len() > 1)
                 .peekable();
+            let page_index = page;
             let page: Vec<_> = items
                 .by_ref()
                 .take(PAGE)
@@ -273,7 +347,12 @@ printf '%s' "$out""#)
                     Some(json!({"name":name,"relative":relative,"kind":kind}))
                 })
                 .collect();
-            Ok(json!({"items":page,"hasMore":items.peek().is_some()}))
+            let mut result =
+                json!({"items":page,"hasMore":items.peek().is_some(),"page":page_index});
+            if let Some(found) = located {
+                result["located"] = json!(found);
+            }
+            Ok(result)
         }
         "git-status" => {
             let end = bytes
@@ -337,6 +416,158 @@ printf '%s' "$out""#)
                 json!({"kind":kind,"text":if is_binary { String::new() } else { String::from_utf8_lossy(&bytes).into_owned() },"binary":is_binary,"truncated":truncated}),
             )
         }
+    }
+}
+
+const PROBE_MAX_PATHS: usize = 64;
+const PROBE_MAX_BYTES: usize = 16 * 1024;
+const PROBE_LIMIT: usize = 24 * 1024;
+
+/// Validates the project-relative paths of a viewer-probe request ("" is the project root).
+fn probe_paths(params: &Value) -> Result<Vec<String>, String> {
+    let list = params["paths"]
+        .as_array()
+        .ok_or("확인할 경로 목록이 필요합니다.")?;
+    if list.len() > PROBE_MAX_PATHS {
+        return Err(format!(
+            "한 번에 최대 {PROBE_MAX_PATHS}개 경로만 확인할 수 있습니다."
+        ));
+    }
+    let paths = list
+        .iter()
+        .map(|value| {
+            let path = value.as_str().ok_or("경로는 문자열이어야 합니다.")?;
+            if path.len() > 4096
+                || path.starts_with('/')
+                || path.chars().any(char::is_control)
+                || (!path.is_empty() && path.split('/').any(|part| matches!(part, "" | "." | "..")))
+            {
+                return Err("원격 폴더 안의 경로를 선택하세요.".to_owned());
+            }
+            Ok(path.to_owned())
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if paths.iter().map(String::len).sum::<usize>() > PROBE_MAX_BYTES {
+        return Err("확인할 경로의 전체 길이가 너무 깁니다.".into());
+    }
+    Ok(paths)
+}
+
+/// One shell run for all paths, one output line each: "+stamp" or "-" (missing, unreadable,
+/// outside the project, or reached through a symlink). Paths are single-quoted and never echoed.
+/// The root skips resolution (pwd -P is already physical); other paths need readlink -f to stay
+/// inside the root with no symlink component. stat is tried with the GNU format, then a BusyBox-safe
+/// one; the stamp is type|size|inode|mtime[.ns]|ctime[.ns] straight from stat, no extra processes.
+fn probe_script(paths: &[String]) -> String {
+    let args = paths
+        .iter()
+        .map(|path| quote(path))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        r#"base=$(pwd -P) || exit 1
+set -- {args}
+for rel do
+  if [ -z "$rel" ]; then
+    stat -c '+%F|%s|%i|%Y|%y|%Z|%z' -- . 2>/dev/null || stat -c '+%F|%s|%i|%Y|%Z' -- . 2>/dev/null || echo -
+    continue
+  fi
+  path="./$rel"
+  resolved=$(readlink -f -- "$path" 2>/dev/null) || {{ echo -; continue; }}
+  case "$resolved" in
+    "${{base%/}}"/*) ;;
+    *) echo -; continue ;;
+  esac
+  if [ -L "$path" ] || [ "$resolved" != "${{base%/}}${{path#.}}" ]; then echo -; continue; fi
+  stat -c '+%F|%s|%i|%Y|%y|%Z|%z' -- "$resolved" 2>/dev/null || stat -c '+%F|%s|%i|%Y|%Z' -- "$resolved" 2>/dev/null || echo -
+done"#
+    )
+}
+
+fn probe_stamps(bytes: &[u8], expected: usize) -> Result<Value, String> {
+    let lines: Vec<&[u8]> = if bytes.is_empty() {
+        Vec::new()
+    } else {
+        bytes
+            .strip_suffix(b"\n")
+            .ok_or("경로 상태를 확인할 수 없습니다.")?
+            .split(|&byte| byte == b'\n')
+            .collect()
+    };
+    if lines.len() != expected {
+        return Err("경로 상태를 확인할 수 없습니다.".into());
+    }
+    let stamps: Vec<Value> = lines
+        .into_iter()
+        .map(|line| match line.split_first() {
+            Some((b'+', stamp)) if !stamp.is_empty() => Value::String(
+                String::from_utf8_lossy(stamp.strip_suffix(b"\r").unwrap_or(stamp)).into_owned(),
+            ),
+            _ => Value::Null,
+        })
+        .collect();
+    Ok(json!({ "stamps": stamps }))
+}
+
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Marks a user-initiated file request as in flight (SSH and Docker) so automatic probes yield.
+/// Created before the request waits for the SSH gate, so a queued user request also wins.
+struct UserFile<'a>(&'a std::sync::atomic::AtomicUsize);
+
+impl<'a> UserFile<'a> {
+    fn enter(counter: &'a std::sync::atomic::AtomicUsize) -> Self {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(counter)
+    }
+}
+
+impl Drop for UserFile<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn user_files_active(counter: &std::sync::atomic::AtomicUsize) -> bool {
+    counter.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+/// Never queues: returns None (busy) while the SSH gate is taken.
+fn probe_permit(gate: &tokio::sync::Semaphore) -> Option<tokio::sync::SemaphorePermit<'_>> {
+    gate.try_acquire().ok()
+}
+
+/// Automatic check: answers {busy:true} at once if a user request is running or waiting, or if the
+/// probe itself takes longer than PROBE_TIMEOUT, instead of delaying normal file requests.
+async fn probe_exec(
+    state: &SshWindow,
+    host: &WorkspaceHost,
+    root: &str,
+    container: Option<&str>,
+    paths: &[String],
+) -> Result<Value, String> {
+    let busy = || Ok(json!({ "busy": true }));
+    if user_files_active(&state.user_files) {
+        return busy();
+    }
+    let _permit = match host {
+        WorkspaceHost::Ssh(_) => match probe_permit(&state.file_gate) {
+            Some(permit) => Some(permit),
+            None => return busy(),
+        },
+        WorkspaceHost::Docker(_) => None,
+    };
+    if !state.host().await?.same_connection(host) {
+        return Err("작업공간 연결이 변경되었습니다. 파일 목록을 다시 불러오세요.".into());
+    }
+    match tokio::time::timeout(
+        PROBE_TIMEOUT,
+        host.exec(root, container, &probe_script(paths), PROBE_LIMIT),
+    )
+    .await
+    {
+        Ok(bytes) => probe_stamps(&bytes?, paths.len()),
+        Err(_) => busy(),
     }
 }
 
@@ -499,8 +730,44 @@ fn media_mime(path: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_html, media_mime, name_filter, search_excludes, search_results, selected_extensions,
+        is_html, locate_entry_script, media_mime, name_filter, page_of_position, probe_paths,
+        probe_permit, probe_script, probe_stamps, search_excludes, search_results,
+        selected_extensions, user_files_active, wanted_name, UserFile, PAGE,
     };
+
+    #[test]
+    fn wanted_child_maps_to_its_page() {
+        assert_eq!(page_of_position(0), None);
+        assert_eq!(page_of_position(1), Some(0));
+        assert_eq!(page_of_position(PAGE), Some(0));
+        assert_eq!(page_of_position(PAGE + 1), Some(1));
+        assert_eq!(page_of_position(PAGE * 3 + 7), Some(3));
+    }
+
+    #[test]
+    fn wanted_name_rejects_paths_and_controls() {
+        assert_eq!(
+            wanted_name(&serde_json::json!({"wantedName":"a b.txt"})),
+            Some("a b.txt")
+        );
+        for bad in ["", ".", "..", "a/b", "a\\b", "x\ny"] {
+            assert_eq!(
+                wanted_name(&serde_json::json!({"wantedName":bad})),
+                None,
+                "{bad:?}"
+            );
+        }
+        assert_eq!(wanted_name(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn locate_script_quotes_name_and_keeps_listing_order() {
+        let script = locate_entry_script("it's", Some("*.[rR][sS]"));
+        assert!(script.contains("want='it'\"'\"'s'"));
+        assert!(script.contains("for name in * .[!.]* ..?*"));
+        assert!(script.contains("case \"$name\" in *.[rR][sS])"));
+        assert!(script.contains("[ \"$name\" = \"$want\" ]"));
+    }
 
     #[test]
     fn media_types_are_limited_to_viewable_formats() {
@@ -534,6 +801,138 @@ mod tests {
             ["md", "py"]
         );
         assert!(selected_extensions(&serde_json::json!({"extensions":["../sh"]})).is_err());
+    }
+
+    #[test]
+    fn probes_yield_to_user_requests_without_queueing() {
+        use std::sync::atomic::AtomicUsize;
+        let counter = AtomicUsize::new(0);
+        assert!(!user_files_active(&counter));
+        let first = UserFile::enter(&counter);
+        let second = UserFile::enter(&counter);
+        assert!(user_files_active(&counter));
+        drop(first);
+        assert!(user_files_active(&counter));
+        drop(second);
+        assert!(!user_files_active(&counter));
+    }
+
+    #[test]
+    fn probe_never_waits_for_the_ssh_file_gate() {
+        let gate = tokio::sync::Semaphore::new(1);
+        let held = gate.try_acquire().unwrap();
+        assert!(probe_permit(&gate).is_none());
+        drop(held);
+        assert!(probe_permit(&gate).is_some());
+    }
+
+    #[test]
+    fn probe_accepts_root_and_limits_the_batch() {
+        let ok = serde_json::json!({"paths":["", "src/main.rs", "a b/c'd"]});
+        assert_eq!(probe_paths(&ok).unwrap(), ["", "src/main.rs", "a b/c'd"]);
+        let many: Vec<String> = (0..65).map(|i| format!("f{i}")).collect();
+        assert!(probe_paths(&serde_json::json!({"paths":many[..64]})).is_ok());
+        assert!(probe_paths(&serde_json::json!({"paths":many})).is_err());
+        assert!(probe_paths(&serde_json::json!({})).is_err());
+        assert!(probe_paths(&serde_json::json!({"paths":[1]})).is_err());
+    }
+
+    #[test]
+    fn probe_limits_total_path_size() {
+        let long = "a".repeat(1000);
+        let fits: Vec<&str> = std::iter::repeat(long.as_str()).take(16).collect();
+        assert!(probe_paths(&serde_json::json!({"paths":fits})).is_ok());
+        let over: Vec<&str> = std::iter::repeat(long.as_str()).take(17).collect();
+        assert!(probe_paths(&serde_json::json!({"paths":over})).is_err());
+    }
+
+    #[test]
+    fn probe_rejects_escapes_and_control_characters() {
+        for bad in [
+            "/etc/passwd",
+            "../x",
+            "a/../b",
+            "./a",
+            "a//b",
+            "a/",
+            "a\nb",
+            "a\0b",
+        ] {
+            assert!(
+                probe_paths(&serde_json::json!({"paths":[bad]})).is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn probe_script_is_quoted_light_and_skips_root_resolution() {
+        let script = probe_script(&["a'; rm -rf ~; '".into(), "$(id)".into(), String::new()]);
+        assert!(script.contains(r#"set -- 'a'"'"'; rm -rf ~; '"'"'' '$(id)' ''"#));
+        assert!(script.contains("readlink -f"));
+        assert!(script.contains("[ -L \"$path\" ]"));
+        // Root: stat runs directly on "." before any readlink.
+        let root_branch = script.split("path=\"./$rel\"").next().unwrap();
+        assert!(root_branch.contains("-- . 2>/dev/null"));
+        assert!(!root_branch.contains("readlink"));
+        // GNU format first, BusyBox-safe fallback, no per-path helper processes or ls output.
+        assert!(script.contains("%y|%Z|%z") && script.contains("'+%F|%s|%i|%Y|%Z'"));
+        for forbidden in ["eval", "| tr", "printf", "ls -", "find "] {
+            assert!(!script.contains(forbidden), "{forbidden}");
+        }
+    }
+
+    #[test]
+    fn probe_output_keeps_order_and_maps_missing_to_null() {
+        let bytes = b"+regular file|3|9|1|2\n-\n+directory|4096|2|5|6\n";
+        assert_eq!(
+            probe_stamps(bytes, 3).unwrap()["stamps"],
+            serde_json::json!(["regular file|3|9|1|2", null, "directory|4096|2|5|6"])
+        );
+        assert_eq!(
+            probe_stamps(b"+\n", 1).unwrap()["stamps"],
+            serde_json::json!([null])
+        );
+        assert_eq!(
+            probe_stamps(b"", 0).unwrap()["stamps"],
+            serde_json::json!([])
+        );
+        assert!(probe_stamps(b"-\n", 2).is_err());
+        assert!(probe_stamps(b"-", 1).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_script_runs_in_a_project_root() {
+        use std::{fs, os::unix::fs::symlink, process::Command};
+        let root = std::env::temp_dir().join(format!("wincmux-probe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("dir")).unwrap();
+        fs::write(root.join("dir/file.txt"), "hi").unwrap();
+        symlink("/etc", root.join("link")).unwrap();
+        symlink("dir", root.join("alias")).unwrap();
+        let paths: Vec<String> = [
+            "",
+            "dir",
+            "dir/file.txt",
+            "missing",
+            "link",
+            "alias/file.txt",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(probe_script(&paths))
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        let stamps = probe_stamps(&output.stdout, paths.len()).unwrap()["stamps"].clone();
+        let _ = fs::remove_dir_all(&root);
+        assert!(stamps[0].is_string() && stamps[1].is_string() && stamps[2].is_string());
+        assert!(stamps[3].is_null() && stamps[4].is_null() && stamps[5].is_null());
+        assert_ne!(stamps[1], stamps[2]);
     }
 
     #[test]

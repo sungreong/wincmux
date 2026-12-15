@@ -719,7 +719,7 @@ async function loadPaneGroups(workspaceId = state.selectedWorkspaceId, transitio
 
 function assistantLaunchGroupId(cmd, args) {
   const text = [cmd, ...(Array.isArray(args) ? args : [])].filter(Boolean).join(" ");
-  if (/\b(?:claude|codex)\b/i.test(text)) {
+  if (/\b(?:claude|codex|gemini|cursor-agent)\b/i.test(text)) {
     return aiPaneGroup()?.id ?? null;
   }
   return null;
@@ -913,9 +913,17 @@ async function startSessionForPane(paneId, options = {}) {
     }
     effectiveCwd = dormant.spawn_cwd ?? undefined;
   }
+  const provider = effectiveCmd && workspaceHookProvider(effectiveCmd);
+  const accountProfiles = {...(options.accountProfiles ?? window.wincmuxLocalAccounts?.selection(workspaceId))};
+  if (provider !== "cursor-agent" && options.accountProfileTool !== "cursor-agent") delete accountProfiles["cursor-agent"];
+  if (provider && window.wincmuxProviders.some(p => p.id === provider && p.uiEnabled === false)) {
+    if (silent) return null;
+    assertProviderEnabled(provider);
+  }
   if (effectiveCmd && !silent && !options.hookPromptChecked) {
-    const provider = workspaceHookProvider(effectiveCmd);
     if (provider) {
+      effectiveCmd = await window.wincmuxHookRegistration.prepareLocal(paneId, ws, provider, effectiveCmd, accountProfiles);
+      if (!effectiveCmd) return null;
       const choice = await window.wincmuxHookRegistration.promptForLaunch(ws, provider);
       if (choice === 'cancel') {
         const view = state.paneViews.get(paneId);
@@ -924,7 +932,6 @@ async function startSessionForPane(paneId, options = {}) {
       }
     }
   }
-  const accountProfiles = options.accountProfiles ?? window.wincmuxLocalAccounts?.selection(workspaceId);
   if (existing && force) {
     await rpc("session.close", { session_id: existing }).catch(() => {});
     delete state.paneSessions[paneId];
@@ -1351,7 +1358,7 @@ async function onCreateWorkspace() {
     rememberWorkspacePath(pathValue);
     const workspaceId = created?.workspace?.id;
     if (workspaceId) {
-      const providers = ['claude', 'codex'];
+      const providers = window.wincmuxProviders.filter(p => p.hookPath && p.uiEnabled !== false).map(p => p.id);
       const missing = await Promise.all(providers.map(async provider => {
         try { return !(await rpc('workspace.hooks.status', { workspace_id: workspaceId, provider })).registered; }
         catch { return true; }
@@ -1475,6 +1482,7 @@ async function onClosePane(paneId) {
     return;
   }
   const sessionId = state.paneSessions[paneId];
+  if (sessionId && !window.confirm("Close this pane and end its running session?\nUse Close Session to end only the session, or Hide Pane to keep it running.")) return;
   if (sessionId) {
     await rpc("session.close", { session_id: sessionId }).catch(() => {});
     delete state.paneSessions[paneId];
@@ -1997,17 +2005,30 @@ async function onAdjustPaneFont(paneId, delta) {
   applyPaneFontToView(paneId, nextSize);
   paneApi.refreshPaneBindings();
 }
-async function onInsertQuickCommand(paneId, text) {
+async function onInsertQuickCommand(paneId, text, run = false) {
   if (!paneId || typeof text !== "string" || !text) {
-    return;
+    return false;
   }
-  if (!leafPanes().some((p) => p.pane_id === paneId)) {
-    setStatus("Pane not found.", true);
-    return;
+  const workspaceId = state.selectedWorkspaceId;
+  const view = state.paneViews.get(paneId);
+  if (!view || !leafPanes().some((p) => p.pane_id === paneId)) {
+    throw new Error("Pane not found.");
   }
-  await ensurePaneSessionReady(state.selectedWorkspaceId, paneId);
-  paneApi.writeToPane(paneId, text);
-  setStatus("Quick command inserted");
+  const sessionId = view.sessionId;
+  if (!sessionId && run && ["empty", "dormant"].includes(view.overlayEl.dataset.mode)) {
+    const options = { workspaceId, force: false, focusTerm: true };
+    const started = /^(powershell|pwsh)(?:\.exe)?$/i.test(text)
+      ? await startSessionForPane(paneId, { ...options, cmd: text, args: overlayShellArgs(text, "") })
+      : await startShellCommandForPane(paneId, text, options);
+    return Boolean(started);
+  }
+  if (!sessionId) throw new Error("No running session in selected pane.");
+  await ensurePaneSessionReady(workspaceId, paneId);
+  if (workspaceId !== state.selectedWorkspaceId || view !== state.paneViews.get(paneId) || view.sessionId !== sessionId) {
+    throw new Error("The terminal session changed. Open Quick command again.");
+  }
+  await writeQuickCommandToPane(view, text, run);
+  setStatus(run ? "Quick command sent" : "Quick command inserted");
 }
 async function onMarkWorkspaceRead() {
   if (state.notifications.length === 0) {
@@ -3933,7 +3954,7 @@ async function bootstrap() {
       closePane: (paneId) => onClosePane(paneId),
       hidePane: (paneId) => onHidePane(paneId),
       adjustPaneFont: (paneId, delta) => onAdjustPaneFont(paneId, delta),
-      insertQuickCommand: (paneId, text) => onInsertQuickCommand(paneId, text),
+      insertQuickCommand: onInsertQuickCommand,
       markPaneNotificationsRead: (paneId) => markPaneNotificationsRead(paneId),
       startPaneMove: (paneId) => startPaneMove(paneId),
       swapPanePositions: (firstPaneId, secondPaneId) => swapPanePositions(firstPaneId, secondPaneId),

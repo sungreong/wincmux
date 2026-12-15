@@ -15,7 +15,7 @@
   function pathPattern(absolute, separator) {
     const head = String.raw`(?:${absolute}|(?:\.{1,2}|[\p{L}\p{N}_~-]+)${separator})`;
     const part = String.raw`(?:[^\s<>"'()[\]{}│┃║|\x60]|\[[^\s<>"'\\/\[\]│┃║|\x60]*\])`;
-    return new RegExp(String.raw`(?<fileUri>file:\/\/[^\s<>"'()[\]{}\x60│┃║|]+)|[a-z][a-z\d+.-]*:\/\/[^\s<>"'\x60]+|(?<![^\s([{<>])(?:"(?<double>${head}[^"]*)"|'(?<single>${head}[^']*)'|\x60(?<code>${head}[^\x60]*)\x60|(?<plain>${head}${part}*)|(?<diagnostic>[\p{L}\p{N}_.-]+\.[a-z][a-z\d]{0,11}:\d{1,8}(?::\d{1,8})?)(?![\p{L}\p{N}:]))`, "giu");
+    return new RegExp(String.raw`(?<fileUri>file:\/\/[^\s<>"'()[\]{}\x60│┃║|]+)|[a-z][a-z\d+.-]*:\/\/[^\s<>"'\x60]+|(?<![^\s([{<>=])(?:"(?<double>${head}[^"]*)"|'(?<single>${head}[^']*)'|\x60(?<code>${head}[^\x60]*)\x60|(?<plain>${head}${part}*)|(?<diagnostic>[\p{L}\p{N}_.-]+\.[a-z][a-z\d]{0,11}:\d{1,8}(?::\d{1,8})?)(?![\p{L}\p{N}:]))`, "giu");
   }
   const pathText = pathPattern(posixRoot, "/");
   const windowsPathText = pathPattern(windowsRoot, String.raw`[\\/]`);
@@ -38,7 +38,7 @@
         // A single space can be part of a path. Use a filename suffix as the
         // boundary and leave padding, prose and subsequent paths to the lexer.
         const extra = text.slice(end, start + pathLimit).match(/^(?: [^\s<>"':()[\]{}│┃║|@=!\x60]+)+/u)?.[0];
-        const extension = extra?.match(/\.[a-z][a-z\d_-]{0,15}(?=$|[ ,.;!?])/iu);
+        const extension = extra?.match(/(?<=[^\s./\\])\.[a-z][a-z\d_-]{0,15}(?=$|[ ,.;!?])/iu);
         if (extension) {
           path += extra.slice(0, extension.index + extension[0].length);
           end = start + path.length;
@@ -49,13 +49,12 @@
         path = path.replace(/[.,;!]+$/u, "");
         end = start + path.length;
       } else if (plain || diagnostic) {
-        path = path.replace(/[.,;!?]+$/u, "");
+        path = path.replace(/[.,;!?:]+$/u, "");
+        end = start + path.length;
         const suffix = /:(\d{1,8})(?::\d{1,8})?$/u.exec(path);
         if (suffix && extensionAtEnd.test(path.slice(0, suffix.index))) {
           path = path.slice(0, suffix.index);
           line = Number(suffix[1]) || undefined;
-        } else {
-          end = start + path.length;
         }
       }
       if (!line && !fileUri) {
@@ -75,7 +74,13 @@
   function displayRow(buffer, y) {
     const line = buffer.getLine(y);
     if (!line) return undefined;
-    const text = line.translateToString(true);
+    let text = line.translateToString(true);
+    if (text && buffer.getLine(y + 1)?.isWrapped) {
+      // translateToString(true) drops a real space at the wrap edge ("main.rs and" -> "main.rsand").
+      let column = line.length - 1;
+      while (column >= 0 && !line.getCell(column)?.getChars()) column--;
+      if (column >= 0 && line.getCell(column).getChars() === " ") text += " ";
+    }
     const cells = [];
     for (let column = 0, offset = 0; column < line.length && offset < text.length; column++) {
       const cell = line.getCell(column);
@@ -118,24 +123,36 @@
 
   function nearWrapEdge(previous, next) {
     const continuation = next.text.slice(next.indent);
-    return previous.right >= previous.width - 4 &&
+    // A wrapped row may also end early: the producer hard-wrapped a logical line wider than this terminal.
+    return (previous.wrapped || previous.right >= previous.width - 4) &&
       (/^[\p{L}\p{N}_.~]/u.test(continuation) || (next.left > 0 && /^[\\/](?![\\/])/u.test(continuation)));
   }
 
+  const continuationToken = /^[^\s<>"'()[\]{}|:\x60]+(?::\d{1,8}){0,2}[)\]>,;!?:.]?$/u;
+  const continuationHead = /^(?<name>[^\s<>"'()[\]{}|:\x60]*\.[a-z][a-z\d_-]{0,15})(?::\d{1,8}){0,2}[,;.:]?(?: |$)/iu;
   function continuationIndent(text, cells, previous, next, pattern) {
     if (!nearWrapEdge(previous, next)) return undefined;
+    const early = previous.right < previous.width - 4;
     // Some CLI formatters emit a real newline and repeat the list item's indentation.
-    for (const [closing, group] of [["", "plain"], ['"', "double"], ["'", "single"], ["\x60", "code"]]) {
+    for (const [closing, group] of [["", "plain"], ['"', "double"], ["'", "single"], ["\x60", "code"], ["", "url"]]) {
       if (closing && next.wrapped) continue;
       const candidate = text + closing;
       const match = [...candidate.matchAll(pattern)].at(-1);
-      if (!match?.groups[group] || match.index + match[0].length !== candidate.length) continue;
+      // Wrapped URLs stay consumed as URLs; otherwise their tail ("d/e.html") would look like a file.
+      const value = group === "url" ? (!match?.groups.double && !match?.groups.single && !match?.groups.code && !match?.groups.plain &&
+        !match?.groups.diagnostic && /^[a-z][a-z\d+.-]*:\/\//iu.test(match?.[0] ?? "") ? match[0] : "") : match?.groups[group];
+      if (!value || match.index + match[0].length !== candidate.length) continue;
       const start = cells.find(cell => cell.start === match.index);
-      const listPrefix = text.match(/^ *[-*•] +/u)?.[0];
+      const listPrefix = text.match(/^ *(?:[-*•]|\d{1,3}[.)]) +/u)?.[0];
       const listStart = listPrefix && cells.find(cell => cell.start === listPrefix.length);
       const startColumn = next.left + next.indent + 1;
       if (!start || (start.x !== startColumn && listStart?.x !== startColumn)) continue;
-      if (!closing && !/^[^\s<>"'()[\]{}|:\x60]+[)\]>,;!?]?$/u.test(next.text.slice(next.indent))) continue;
+      const rest = next.text.slice(next.indent);
+      // A hard-wrapped path may be followed by prose, but only when its tail already ends in a file name.
+      const tail = !closing && continuationHead.test(rest) && !extensionAtEnd.test(value);
+      if (!closing && !continuationToken.test(rest) && !tail) continue;
+      // The previous row ended early, so require a path that is still unfinished.
+      if (early && (extensionAtEnd.test(value) || !(/[\\/]/u.test(rest) || !/^[A-Z]/u.test(rest)))) continue;
       if (next.left && /\.[a-z\d]{2,12}$/i.test(match.groups.plain || "") &&
           [...next.text.matchAll(pattern)].some(link => Object.values(link.groups).some(Boolean))) continue;
       return next.indent;

@@ -12,10 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-static PROVIDER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(claude|codex|gemini)(?:\.cmd|\.exe)?\b").unwrap());
+static PROVIDER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(claude|codex|gemini|cursor-agent)(?:\.cmd|\.exe)?\b").unwrap()
+});
 static LAUNCH_COMMAND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*(?:&\s+)?(claude|codex|gemini)(?:\.cmd|\.exe)?(?:\s+--[^\r\n]*)?\s*$")
+    Regex::new(r"(?i)^\s*(?:&\s+)?(claude|codex|gemini|cursor-agent)(?:\.cmd|\.exe)?(?:\s+--[^\r\n]*)?\s*$")
         .unwrap()
 });
 static LIMIT: LazyLock<Regex> = LazyLock::new(|| {
@@ -133,7 +134,7 @@ pub fn save(db: &Connection, p: &Value, now: i64) -> Result<Value> {
         return Err("제목은 1~200자, 내용은 4096자 이내로 입력하세요.".into());
     }
     let provider = p["provider"].as_str().unwrap_or("custom");
-    if !["claude", "codex", "gemini", "custom"].contains(&provider) {
+    if !["claude", "codex", "gemini", "cursor-agent", "custom"].contains(&provider) {
         return Err("invalid provider".into());
     }
     let tz_name = store::text(p, "timezone")?;
@@ -558,6 +559,7 @@ fn display_provider(provider: &str) -> &str {
         "claude" => "Claude",
         "codex" => "Codex",
         "gemini" => "Gemini",
+        "cursor-agent" => "Cursor",
         _ => "사용자",
     }
 }

@@ -128,9 +128,16 @@ function migrateQuickPresetsToLatestSeedVersion() {
     return;
   }
 
-  const replacedIds = new Set([...QUICK_LEGACY_DEFAULT_IDS, ...QUICK_DEFAULT_IDS]);
-  const preservedCustom = state.quickPresets.filter((preset) => !replacedIds.has(preset.id));
-  state.quickPresets = [...preservedCustom, ...defaultQuickPresets()];
+  if (currentSeed < 3) {
+    const replacedIds = new Set([...QUICK_LEGACY_DEFAULT_IDS, ...QUICK_DEFAULT_IDS]);
+    const preservedCustom = state.quickPresets.filter((preset) => !replacedIds.has(preset.id));
+    state.quickPresets = [...preservedCustom, ...defaultQuickPresets()];
+  } else {
+    const savedIds = new Set(state.quickPresets.map(preset => preset.id));
+    const additions = currentSeed < 4 ? ["gemini-only", "powershell-only", "cursor-agent-only"] : ["cursor-agent-only"];
+    state.quickPresets.push(...defaultQuickPresets().filter(preset =>
+      additions.includes(preset.id) && !savedIds.has(preset.id)));
+  }
   saveQuickPresets();
   writeQuickPresetSeedVersion(QUICK_PRESET_SEED_VERSION);
 }
@@ -180,7 +187,9 @@ function positionQuickCommandPanel(paneId) {
     return;
   }
   const panel = meta.quickPanel;
-  const anchor = meta.quickBtn;
+  // 빠른 명령이 더보기 메뉴 안에 있으면 숨은 버튼 대신 항상 보이는 더보기 버튼에 붙인다.
+  const anchor = meta.quickBtn.closest(".pane-overflow-menu") || !meta.quickBtn.getClientRects().length
+    ? (meta.actionsOverflowBtn ?? meta.quickBtn) : meta.quickBtn;
   const margin = 10;
   ensureQuickCommandPortal(panel);
 
@@ -257,9 +266,12 @@ function setQuickCommandPanelVisibility(paneId, isOpen) {
   }
   meta.quickPanel.classList.toggle("open", isOpen);
   meta.quickBtn.classList.toggle("active", isOpen);
+  meta.quickBtn.setAttribute("aria-expanded", String(isOpen));
   if (isOpen) {
     ensureQuickCommandPortal(meta.quickPanel);
-    window.requestAnimationFrame(() => positionQuickCommandPanel(paneId));
+    window.requestAnimationFrame(() => {
+      if (meta.quickPanel.classList.contains("open")) positionQuickCommandPanel(paneId);
+    });
   } else {
     meta.quickPanel.style.left = "";
     meta.quickPanel.style.top = "";
@@ -276,8 +288,7 @@ function closeQuickCommandPanels(exceptPaneId = null) {
     if (!meta?.quickPanel || paneId === exceptPaneId) {
       continue;
     }
-    meta.quickPanel.classList.remove("open");
-    meta.quickBtn?.classList.remove("active");
+    setQuickCommandPanelVisibility(paneId, false);
   }
   if (!exceptPaneId) {
     state.quickCommandOpenPaneId = null;
@@ -286,6 +297,11 @@ function closeQuickCommandPanels(exceptPaneId = null) {
 
 function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
   ensureQuickCommandGlobalCloseBinding();
+  quickPanel.id = `quickcmd-panel-${paneId}`;
+  quickPanel.setAttribute("role", "region");
+  quickPanel.setAttribute("aria-label", "Quick command");
+  quickBtn.setAttribute("aria-controls", quickPanel.id);
+  quickBtn.setAttribute("aria-expanded", "false");
   const quickState = {
     assistant: "codex",
     presetId: null,
@@ -297,35 +313,62 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
 
   const title = document.createElement("div");
   title.className = "quickcmd-title";
-  title.textContent = "Quick Command";
+  title.textContent = "Quick command";
+
+  const titleActions = document.createElement("div");
+  titleActions.className = "quickcmd-manage-actions";
+
+  const manageBtn = document.createElement("button");
+  manageBtn.className = "pane-btn";
+  manageBtn.type = "button";
+  manageBtn.textContent = "Manage list";
+  manageBtn.setAttribute("aria-expanded", "false");
+  manageBtn.setAttribute("aria-controls", `${quickPanel.id}-editor`);
 
   const closePanelBtn = document.createElement("button");
   closePanelBtn.className = "pane-btn";
   closePanelBtn.type = "button";
-  closePanelBtn.textContent = "x";
+  closePanelBtn.textContent = "×";
   closePanelBtn.title = "Close";
+  closePanelBtn.setAttribute("aria-label", "Close");
 
-  titleBar.append(title, closePanelBtn);
+  titleActions.append(manageBtn, closePanelBtn);
+  titleBar.append(title, titleActions);
 
   const recentWrap = document.createElement("div");
   recentWrap.className = "quickcmd-chip-row";
 
-  const tabs = document.createElement("div");
-  tabs.className = "quickcmd-tabs";
-
-  const codexTabBtn = document.createElement("button");
-  codexTabBtn.className = "pane-btn";
-  codexTabBtn.type = "button";
-  codexTabBtn.textContent = "codex";
-
-  const claudeTabBtn = document.createElement("button");
-  claudeTabBtn.className = "pane-btn";
-  claudeTabBtn.type = "button";
-  claudeTabBtn.textContent = "claude";
-  tabs.append(codexTabBtn, claudeTabBtn);
+  const tools = document.createElement("div");
+  tools.className = "launch-tool-strip quickcmd-tools";
+  tools.setAttribute("role", "group");
+  tools.setAttribute("aria-label", "Command tools");
+  for (const { id, label } of QUICK_TOOLS) {
+    if (window.wincmuxProviders.some(p => p.id === id && p.uiEnabled === false)) continue;
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "launch-profile-card";
+    card.dataset.icon = id;
+    card.title = label;
+    const icon = document.createElement("span");
+    icon.className = "launch-profile-icon";
+    icon.innerHTML = window.wincmuxLaunchProfiles.iconMarkup(id);
+    const name = document.createElement("span");
+    name.className = "launch-profile-name";
+    name.textContent = label;
+    card.append(icon, name);
+    card.addEventListener("click", () => {
+      if (quickState.assistant === id) return;
+      quickState.assistant = id;
+      quickState.presetId = null;
+      quickState.values = {};
+      render();
+    });
+    tools.append(card);
+  }
 
   const presetSelect = document.createElement("select");
   presetSelect.className = "quickcmd-select";
+  presetSelect.setAttribute("aria-label", "Saved commands");
 
   const paramsWrap = document.createElement("div");
   paramsWrap.className = "quickcmd-params";
@@ -334,22 +377,46 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
   preview.className = "quickcmd-preview";
   preview.rows = 2;
   preview.readOnly = true;
+  preview.setAttribute("aria-label", "Command preview");
+
+  const executeActions = document.createElement("div");
+  executeActions.className = "quickcmd-execute";
+
+  const runBtn = document.createElement("button");
+  runBtn.className = "pane-btn quickcmd-run";
+  runBtn.type = "button";
+  runBtn.textContent = "Run";
+  runBtn.title = "Run in this pane";
 
   const insertBtn = document.createElement("button");
   insertBtn.className = "pane-btn";
   insertBtn.type = "button";
   insertBtn.textContent = "Insert";
-  insertBtn.title = "Insert to this pane only";
+  insertBtn.title = "Insert into this pane";
+  executeActions.append(runBtn, insertBtn);
+
+  const editor = document.createElement("div");
+  editor.className = "quickcmd-editor";
+  editor.id = `${quickPanel.id}-editor`;
+  editor.hidden = true;
+  manageBtn.addEventListener("click", () => {
+    editor.hidden = !editor.hidden;
+    manageBtn.setAttribute("aria-expanded", String(!editor.hidden));
+    positionQuickCommandPanel(paneId);
+    if (!editor.hidden) labelInput.focus({ preventScroll: true });
+  });
 
   const labelInput = document.createElement("input");
   labelInput.className = "quickcmd-input";
   labelInput.type = "text";
   labelInput.placeholder = "Preset label";
+  labelInput.setAttribute("aria-label", "Preset label");
 
   const templateInput = document.createElement("textarea");
   templateInput.className = "quickcmd-template";
   templateInput.rows = 2;
-  templateInput.placeholder = "Template. Example: claude --model {{model}} {{task}}";
+  templateInput.placeholder = "Command template";
+  templateInput.setAttribute("aria-label", "Command template");
 
   const manageActions = document.createElement("div");
   manageActions.className = "quickcmd-manage-actions";
@@ -370,7 +437,31 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
   deleteBtn.textContent = "Delete";
 
   manageActions.append(addBtn, updateBtn, deleteBtn);
-  quickPanel.append(titleBar, recentWrap, tabs, presetSelect, paramsWrap, preview, insertBtn, labelInput, templateInput, manageActions);
+  editor.append(labelInput, templateInput, manageActions);
+  quickPanel.append(titleBar, tools, presetSelect, paramsWrap, preview, executeActions, recentWrap, editor);
+
+  let writing = false;
+  const closePanel = () => {
+    setQuickCommandPanelVisibility(paneId, false);
+    if (state.quickCommandOpenPaneId === paneId) state.quickCommandOpenPaneId = null;
+  };
+
+  const sendCommand = async (text, run = false) => {
+    if (writing || !text) return;
+    const assistant = quickState.assistant;
+    writing = true;
+    syncExecution();
+    try {
+      if (await paneHandlers.insertQuickCommand(paneId, text, run) === false) return;
+      addQuickHistory(assistant, text);
+      closePanel();
+    } catch (err) {
+      setStatus(String(err), true);
+    } finally {
+      writing = false;
+      syncExecution();
+    }
+  };
 
   const activePreset = () => {
     const list = quickPresetsForAssistant(quickState.assistant);
@@ -391,20 +482,26 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
     .join("\n")
     .trim();
 
-  const syncPreviewOnly = () => {
+  const syncExecution = () => {
     const preset = activePreset();
     preview.value = preset ? buildPreviewText(preset.template, quickState.values) : "";
+    const needsParams = preset && quickPresetParams(preset.template).some(name => !quickState.values[name]?.trim());
+    runBtn.disabled = writing || !preview.value || Boolean(needsParams);
+    insertBtn.disabled = writing || !preview.value;
   };
 
   const renderRecent = () => {
     recentWrap.innerHTML = "";
     const items = quickHistoryForAssistant(quickState.assistant);
-    if (items.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "quickcmd-empty";
-      empty.textContent = "No recent commands yet";
-      recentWrap.appendChild(empty);
-      return;
+    recentWrap.hidden = items.length === 0;
+    recentWrap.setAttribute("role", "group");
+    recentWrap.setAttribute("aria-label", "Recent commands");
+
+    if (items.length) {
+      const label = document.createElement("span");
+      label.className = "quickcmd-recent-label";
+      label.textContent = "Recent commands";
+      recentWrap.append(label);
     }
 
     for (const cmdText of items) {
@@ -413,17 +510,7 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
       chip.type = "button";
       chip.textContent = cmdText.slice(0, 48);
       chip.title = cmdText;
-      chip.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        paneHandlers.insertQuickCommand(paneId, cmdText)
-          .then(() => {
-            addQuickHistory(quickState.assistant, cmdText);
-            setQuickCommandPanelVisibility(paneId, false);
-            state.quickCommandOpenPaneId = null;
-          })
-          .catch((err) => setStatus(String(err), true));
-      });
+      chip.addEventListener("click", () => void sendCommand(cmdText));
       recentWrap.appendChild(chip);
     }
   };
@@ -432,8 +519,9 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
     const list = quickPresetsForAssistant(quickState.assistant);
     const preset = activePreset();
 
-    codexTabBtn.classList.toggle("active", quickState.assistant === "codex");
-    claudeTabBtn.classList.toggle("active", quickState.assistant === "claude");
+    for (const card of tools.children) {
+      card.setAttribute("aria-pressed", String(card.dataset.icon === quickState.assistant));
+    }
 
     presetSelect.innerHTML = "";
     if (list.length === 0) {
@@ -464,6 +552,7 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
         input.className = "quickcmd-input";
         input.type = "text";
         input.placeholder = name;
+        input.setAttribute("aria-label", name);
         input.value = quickState.values[name] ?? "";
         const hints = quickParamHints(quickState.assistant, name);
         if (hints.length > 0) {
@@ -480,39 +569,22 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
         }
         input.addEventListener("input", () => {
           quickState.values[name] = input.value;
-          syncPreviewOnly();
+          syncExecution();
         });
         row.appendChild(input);
         paramsWrap.appendChild(row);
       }
     }
 
-    preview.value = preset ? buildPreviewText(preset.template, quickState.values) : "";
+    paramsWrap.hidden = !paramsWrap.childElementCount;
+    syncExecution();
     labelInput.value = preset?.label ?? "";
     templateInput.value = preset?.template ?? "";
-    insertBtn.disabled = !preset;
     updateBtn.disabled = !preset;
     deleteBtn.disabled = !preset;
     renderRecent();
+    positionQuickCommandPanel(paneId);
   };
-
-  codexTabBtn.addEventListener("click", (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    quickState.assistant = "codex";
-    quickState.presetId = null;
-    quickState.values = {};
-    render();
-  });
-
-  claudeTabBtn.addEventListener("click", (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    quickState.assistant = "claude";
-    quickState.presetId = null;
-    quickState.values = {};
-    render();
-  });
 
   presetSelect.addEventListener("change", () => {
     quickState.presetId = presetSelect.value || null;
@@ -520,22 +592,8 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
     render();
   });
 
-  insertBtn.addEventListener("click", (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    const text = preview.value;
-    if (!text) {
-      setStatus("Quick command is empty.", true);
-      return;
-    }
-    paneHandlers.insertQuickCommand(paneId, text)
-      .then(() => {
-        addQuickHistory(quickState.assistant, text);
-        setQuickCommandPanelVisibility(paneId, false);
-        state.quickCommandOpenPaneId = null;
-      })
-      .catch((err) => setStatus(String(err), true));
-  });
+  runBtn.addEventListener("click", () => void sendCommand(preview.value, true));
+  insertBtn.addEventListener("click", () => void sendCommand(preview.value));
 
   addBtn.addEventListener("click", (ev) => {
     ev.preventDefault();
@@ -595,8 +653,8 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
   closePanelBtn.addEventListener("click", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
-    setQuickCommandPanelVisibility(paneId, false);
-    state.quickCommandOpenPaneId = null;
+    closePanel();
+    (quickBtn.getClientRects().length ? quickBtn : state.paneMeta.get(paneId)?.actionsOverflowBtn)?.focus();
   });
 
   quickBtn.addEventListener("click", (ev) => {
@@ -613,7 +671,10 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
     setQuickCommandPanelVisibility(paneId, opening);
     state.quickCommandOpenPaneId = opening ? paneId : null;
     if (opening) {
+      editor.hidden = true;
+      manageBtn.setAttribute("aria-expanded", "false");
       render();
+      tools.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
     }
   });
 }

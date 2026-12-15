@@ -67,7 +67,7 @@ async function run() {
     assert.deepEqual(result, {
       movedLeft: true, left: true, movedUp: true, up: true, skewed: true, equal: true,
       horizontalEqual: true, verticalEqual: true, intact: true, remaining: 2,
-      equalizeLabel: 'pane 배치', moveDialog: true
+      equalizeLabel: '터미널 칸 배치', moveDialog: true
     });
     console.log('Docker pane move, equalize, and removal passed in WebView2.');
   } finally {

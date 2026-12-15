@@ -386,6 +386,8 @@ fn hidden_benchmark() -> bool {
 
 fn main() {
     let hidden_test = hidden_benchmark();
+    let context = tauri::generate_context!();
+    toast::identify(&context.config().identifier);
     let mut builder = tauri::Builder::default();
     if !hidden_test && !cfg!(debug_assertions) {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -409,7 +411,6 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let handle = app.handle().clone();
-            toast::identify(&handle);
             let data_dir = match std::env::var_os("WINCMUX_TAURI_DATA_DIR") {
                 Some(path) => PathBuf::from(path),
                 None => app.path().data_dir()?.join(if cfg!(debug_assertions) {
@@ -454,8 +455,9 @@ fn main() {
             }) {
                 eprintln!("WinCMux skill MCP server could not start: {error}");
             }
-            if !hidden_test {
-                if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview_window("main") {
+                desktop::set_taskbar_icon(&window)?;
+                if !hidden_test {
                     window.show()?;
                 }
             }
@@ -488,7 +490,7 @@ fn main() {
             ssh_window::ssh_workspace,
             ssh_terminal::ssh_pty
         ]))
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("WinCMux startup failed");
     app.run(|_, _| {});
 }

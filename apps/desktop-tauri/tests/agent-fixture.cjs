@@ -1,6 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const core = process.env.WINCMUX_TEST_CORE_EXE;
-const provider = process.argv.includes('--claude') ? 'claude' : 'codex';
+const provider = process.argv.includes('--gemini') ? 'gemini' : process.argv.includes('--claude') ? 'claude' : 'codex';
 process.stdin.setRawMode(true);
 process.stdin.setEncoding('utf8');
 let pending = '';
@@ -9,17 +9,17 @@ let reportTurn = 0;
 process.stdout.write('AGENT_FIXTURE_READY\r\n');
 process.stdin.on('data', data => {
   pending += data;
-  const hook = /#hook:(SessionStart|UserPromptSubmit|PermissionRequest|Notification|PostToolUse|Stop|StopFailure|SessionEnd)#/.exec(pending);
+  const hook = /#hook:(SessionStart|BeforeAgent|AfterAgent|AfterTool|UserPromptSubmit|PermissionRequest|Notification|PostToolUse|Stop|StopFailure|SessionEnd)#/.exec(pending);
   if (hook) {
     pending = pending.replace(hook[0], '');
     const payload = { session_id: process.env.WINCMUX_TEST_CONVERSATION_ID || (process.argv.includes('--registered-command') ? '5aa68522-d211-4803-b291-357338a846ad' : 'fixture-agent'), turn_id: 'fixture-turn', hook_event_name: hook[1],
       prompt: 'must never reach WinCMux', tool_input: { secret: 'must never reach WinCMux' } };
-    if (hook[1] === 'Notification') payload.notification_type = 'permission_prompt';
+    if (hook[1] === 'Notification') payload.notification_type = provider === 'gemini' ? 'ToolPermission' : 'permission_prompt';
     const args = ['--agent-hook', provider, hook[1]];
     if (process.argv.includes('--work-report')) {
       args.push('--work-report');
       payload.prompt = 'Run checks\nMore text';
-      payload.last_assistant_message = 'All checks passed\nMore results';
+      payload.prompt_response = payload.last_assistant_message = 'All checks passed\nMore results';
       if (process.argv.includes('--numbered-reports')) {
         if (hook[1] === 'UserPromptSubmit') reportTurn++;
         payload.turn_id = 'team-turn-' + reportTurn;
@@ -30,7 +30,7 @@ process.stdin.on('data', data => {
     const options = { input: JSON.stringify(payload), encoding: 'utf8', windowsHide: true };
     let result;
     if (process.argv.includes('--registered-command')) {
-      const config = JSON.parse(require('node:fs').readFileSync('.codex/hooks.json', 'utf8'));
+      const config = JSON.parse(require('node:fs').readFileSync(provider === 'gemini' ? '.gemini/settings.json' : '.codex/hooks.json', 'utf8'));
       const command = config.hooks[hook[1]][0].hooks[0].command;
       result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], options);
     } else {

@@ -1,17 +1,23 @@
 "use strict";
 (() => {
   const catalog = window.wincmuxTranslations;
+  // Legacy source text -> current English key, so old hardcoded wording still translates.
+  const aliases = window.wincmuxTranslationAliases || {};
   const english = new Map();
   const korean = new Map();
   const patterns = [];
+  const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const compile = text => new RegExp(`^${escape(text).replace(/\\\{(\w+)\\\}/g, (_, name) => `(?<${name}>${/^(count|page|pages|total|start|end|hidden)$/.test(name) ? "[0-9]+" : ".*?"})`)}$`);
+  // Aliases first: they also pin the reverse lookup when two keys share one Korean text.
+  for (const [legacy, en] of Object.entries(aliases)) {
+    if (!Object.hasOwn(catalog, en)) continue;
+    korean.set(legacy, en);
+    if (/\{\w+\}/.test(en)) patterns.push({ en, ko: catalog[en], enRe: compile(en), koRe: compile(legacy), legacy: true });
+  }
   for (const [en, ko] of Object.entries(catalog)) {
     english.set(en, en);
     if (!korean.has(ko)) korean.set(ko, en);
-    if (/\{\w+\}/.test(en)) {
-      const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const compile = text => new RegExp(`^${escape(text).replace(/\\\{(\w+)\\\}/g, (_, name) => `(?<${name}>${/^(count|page|pages|total|start|end|hidden)$/.test(name) ? "[0-9]+" : ".*?"})`)}$`);
-      patterns.push({ en, ko, enRe: compile(en), koRe: compile(ko) });
-    }
+    if (/\{\w+\}/.test(en)) patterns.push({ en, ko, enRe: compile(en), koRe: compile(ko) });
   }
   const textOriginal = new WeakMap();
   const textRendered = new WeakMap();
@@ -25,11 +31,11 @@
     if (typeof source !== "string") return source;
     const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(source);
     const value = match[2];
-    const direct = target === "ko" ? catalog[value] : korean.get(value);
+    const direct = target === "ko" ? catalog[Object.hasOwn(aliases, value) ? aliases[value] : value] : korean.get(value);
     if (direct !== undefined) return match[1] + direct + match[3];
     if (target === "ko" && korean.has(value) || target === "en" && english.has(value)) return source;
     for (const pattern of patterns) {
-      const found = (target === "ko" ? pattern.enRe : pattern.koRe).exec(value);
+      const found = (target === "ko" && !pattern.legacy ? pattern.enRe : pattern.koRe).exec(value);
       if (found) return match[1] + (target === "ko" ? pattern.ko : pattern.en).replace(/\{(\w+)\}/g, (_, name) => found.groups[name]) + match[3];
     }
     return source;

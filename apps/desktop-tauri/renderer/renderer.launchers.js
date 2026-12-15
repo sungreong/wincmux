@@ -1,21 +1,36 @@
+function assertProviderEnabled(id) {
+  const tool = window.wincmuxProviders.find(p => p.id === id);
+  if (tool?.uiEnabled === false) {
+    const message = tool.label + " is temporarily disabled.";
+    throw new Error(window.wincmuxI18n?.t(message) ?? message);
+  }
+}
+
+function workspaceHookProvider(commandText) {
+  const first = String(commandText ?? '').trim().match(/^(?:&\s*)?(?:"([^"]+)"|'([^']+)'|([^\s]+))/);
+  const name = (first?.[1] ?? first?.[2] ?? first?.[3] ?? '').split(/[\\/]/).pop().replace(/\.(exe|cmd|bat|ps1)$/i, '').toLowerCase();
+  return window.wincmuxProviders.find(p => (p.id === name || p.aliases?.includes(name)) && p.hookPath)?.id ?? null;
+}
+
 (() => {
   const storageKey = "wincmux.launchProfiles.v1";
   const icons = {
     claude: '<path d="M12 3v4m0 10v4M3 12h4m10 0h4M5.6 5.6l2.8 2.8m7.2 7.2 2.8 2.8M5.6 18.4l2.8-2.8m7.2-7.2 2.8-2.8"/><circle cx="12" cy="12" r="3"/>',
     codex: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/>',
     gemini: '<path d="M12 2c1.1 6 4 8.9 10 10-6 1.1-8.9 4-10 10C10.9 16 8 13.1 2 12c6-1.1 8.9-4 10-10Z"/>',
+    "cursor-agent": '<path d="M4 3l15 9-7 1-3 7z"/>',
     powershell: '<path d="m6 7 5 5-5 5m7 0h5"/><rect x="2" y="3" width="20" height="18" rx="3"/>',
     terminal: '<path d="m5 8 4 4-4 4m7 0h7"/><rect x="2" y="3" width="20" height="18" rx="2"/>',
     folder: '<path d="M2 6h7l2 2h11v11H2z"/><path d="M2 6V4h7l2 2"/>',
     git: '<circle cx="5" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="12" r="2"/><path d="M5 7v10M5 10h8a6 6 0 0 0 6 2"/>',
     bolt: '<path d="m13 2-9 12h7l-1 8 10-13h-7Z"/>'
   };
-  const iconLabels = { claude: "햇살 · Claude", codex: "코드 · Codex", gemini: "별 · Gemini", powershell: "PowerShell", terminal: "터미널", bolt: "번개" };
-  const defaults = () => ({ version: 1, defaultId: "powershell", items: [
-    { id: "claude", name: "Claude Code", command: "claude", icon: "claude" },
-    { id: "codex", name: "Codex", command: "codex", icon: "codex" },
+  const iconLabels = { "cursor-agent": "Cursor", claude: "햇살 · Claude", codex: "코드 · Codex", gemini: "별 · Gemini", powershell: "PowerShell", terminal: "터미널", bolt: "번개" };
+  const defaults = () => ({ version: 3, defaultId: "powershell", items: [
+    ...window.wincmuxProviders.filter(p => p.launcher && p.uiEnabled !== false).map(({ id, label }) => ({ id, name: label, command: id, icon: id })),
     { id: "powershell", name: "PowerShell", command: "powershell.exe", icon: "powershell" }
   ] });
+  const builtinTools = new Set(["claude", "codex", "gemini", "cursor-agent", "powershell"]);
   const clone = value => JSON.parse(JSON.stringify(value));
   function validate(value) {
     if (!value || !Array.isArray(value.items) || value.items.length > 40) throw new Error("실행 항목은 최대 40개까지 저장할 수 있습니다.");
@@ -29,15 +44,39 @@
       if (!command || command.length > 4096 || command.includes("\0")) throw new Error(`${name}: 실행 명령어를 1~4096자로 입력하세요.`);
       return { id: item.id, name, command, icon: Object.hasOwn(icons, item.icon) ? item.icon : "terminal" };
     });
-    return { version: 1, items, defaultId: items.some(item => item.id === value.defaultId) ? value.defaultId : items[0]?.id ?? null };
+    return { version: 3, items, defaultId: items.some(item => item.id === value.defaultId) ? value.defaultId : items[0]?.id ?? null };
   }
+  const disabledIds = new Set(window.wincmuxProviders.filter(p => p.uiEnabled === false).map(p => p.id));
+  const unavailable = item => disabledIds.has(item.id) || disabledIds.has(workspaceHookProvider(item.command));
+  // Keep unavailable profiles at their saved positions, outside the editable draft.
+  const archived = [];
+  let archivedDefault;
   function load() {
     try {
       const raw = localStorage.getItem(storageKey);
       if (raw == null) return defaults();
       const saved = JSON.parse(raw);
-      saved.items = saved.items.filter(p => !(p.id === "gemini" && p.name === "Gemini" && p.command === "gemini"));
-      return validate(saved);
+      if (!disabledIds.has("gemini") && saved.version === 1 && saved.items.length && saved.items.length < 40 && !saved.items.some(p => p.id === "gemini" || p.command === "gemini")) {
+        saved.items.push(defaults().items.find(p => p.id === "gemini"));
+      }
+      if (saved.version < 3 && saved.items.length && saved.items.length < 40 &&
+          !saved.items.some(p => p.id === "cursor-agent" || workspaceHookProvider(p.command) === "cursor-agent")) {
+        saved.items.push(defaults().items.find(p => p.id === "cursor-agent"));
+      }
+      const loaded = validate(saved);
+      for (const item of loaded.items) {
+        if (item.id === "cursor-agent" && item.command === item.id && /^Cursor\s+CLI$/.test(item.name)) {
+          item.name = "Cursor";
+        }
+      }
+      loaded.items = loaded.items.filter((item,index) => {
+        if (!unavailable(item)) return true;
+        archived.push({item,index});
+        if (item.id === loaded.defaultId) archivedDefault = item.id;
+        return false;
+      });
+      if (archivedDefault) loaded.defaultId = null;
+      return loaded;
     } catch (err) {
       console.warn("Could not load launch profiles", err);
       return defaults();
@@ -51,7 +90,16 @@
   }
   function save(value) {
     const next = validate(value);
-    localStorage.setItem(storageKey, JSON.stringify(next));
+    for (const item of next.items) {
+      assertProviderEnabled(item.id);
+      assertProviderEnabled(workspaceHookProvider(item.command));
+    }
+    const stored = clone(next);
+    for (const {item,index} of archived) stored.items.splice(index, 0, item);
+    if (archivedDefault && !value.defaultId) next.defaultId = null;
+    stored.defaultId = next.defaultId ?? archivedDefault;
+    localStorage.setItem(storageKey, JSON.stringify(validate(stored)));
+    if (next.defaultId) archivedDefault = null;
     config = next;
     refresh();
     return clone(config);
@@ -79,7 +127,17 @@
     const grid = document.createElement("div");
     grid.className = "launch-tool-strip";
     grid.setAttribute("role","group");
-    grid.setAttribute("aria-label",label.textContent);
+    const defaultLabel = label.textContent;
+    grid.setAttribute("aria-label",defaultLabel);
+    // Icon-only tools: show name and target in the heading on hover or keyboard focus.
+    const showHint = ev => {
+      const card = ev.target.closest?.(".launch-profile-card[data-hint]");
+      label.textContent = card ? card.dataset.hint : defaultLabel;
+    };
+    for (const type of ["mouseover", "focusin", "mouseout", "focusout"]) grid.addEventListener(type, ev => {
+      if (type.endsWith("out") && grid.contains(ev.relatedTarget)) return;
+      if (type.endsWith("out")) label.textContent = defaultLabel; else showHint(ev);
+    });
     if (!config.items.length) {
       const empty = document.createElement("p");
       empty.className = "launch-empty";
@@ -93,6 +151,9 @@
       card.dataset.profileId = profile.id;
       card.dataset.icon = profile.icon;
       card.disabled = busyPanes.has(view.paneId);
+      // Built-in tools are icon-only; custom profiles keep a visible name.
+      if (builtinTools.has(profile.id) && profile.icon === profile.id) card.dataset.compact = "true";
+      card.dataset.hint = profile.name + " · " + profile.command;
       card.title = `${profile.name} 실행: ${profile.command}`;
       card.setAttribute("aria-label",card.title);
       const icon = document.createElement("span");
@@ -101,6 +162,7 @@
       const name = document.createElement("span");
       name.className = "launch-profile-name";
       name.textContent = profile.name;
+      name.title = profile.name;
       card.append(icon, name);
       if (profile.id === config.defaultId) {
         const badge = document.createElement("span");
@@ -121,36 +183,43 @@
       const pair = window.wincmuxLocalAccounts?.launchChoice(view,profile,card);
       grid.append(pair ?? card);
     }
-    const history = document.createElement("button");
-    history.type = "button";
-    history.className = "launch-conversations";
-    history.textContent = "↶ 이전 대화 불러오기 · Claude / Codex";
-    history.addEventListener("click", ev => { ev.stopPropagation(); void window.wincmuxConversations.open(view.paneId); });
-    const viewerHeading = document.createElement("div");
-    viewerHeading.className = "launch-section-heading";
-    viewerHeading.textContent = "워크스페이스 보기";
-    const viewerGrid = document.createElement("div");
-    viewerGrid.className = "launch-profile-grid launch-viewer-grid";
+    const group = document.createElement("div");
+    group.className = "launch-quick-row";
+    group.setAttribute("role", "group");
+    const viewerLabel = "워크스페이스 보기";
+    group.setAttribute("aria-label", viewerLabel);
     for (const [tab, name, description, iconKind] of [
       ["files", "폴더 뷰어", "파일 트리 · 미리보기 · 파일 복사", "folder"],
       ["git", "Git", "변경 상태 · 파일별 diff", "git"]
     ]) {
       const card = document.createElement("button");
       card.type = "button";
-      card.className = "launch-profile-card launch-viewer-card";
+      card.className = "launch-quick-btn launch-viewer-card";
       card.dataset.viewerTab = tab;
       card.dataset.icon = iconKind;
-      card.innerHTML = `<span class="launch-profile-icon">${iconMarkup(iconKind)}</span><span class="launch-profile-text"><span class="launch-profile-name"></span><span class="launch-profile-command"></span></span>`;
+      card.title = name + " · " + description;
+      card.setAttribute("aria-label", card.title);
+      card.innerHTML = `<span class="launch-profile-icon">${iconMarkup(iconKind)}</span><span class="launch-profile-name"></span>`;
       card.querySelector(".launch-profile-name").textContent = name;
-      card.querySelector(".launch-profile-command").textContent = description;
       card.addEventListener("click", ev => {
         ev.preventDefault(); ev.stopPropagation();
         try { window.wincmuxWorkspaceViewer.open(tab); }
         catch (err) { setStatus(String(err?.message ?? err), true); }
       });
-      viewerGrid.append(card);
+      group.append(card);
     }
-    host.append(viewerHeading, viewerGrid, heading, grid, history);
+    const history = document.createElement("button");
+    history.type = "button";
+    history.className = "launch-quick-btn launch-conversations";
+    history.textContent = "↶ Load previous conversation · Claude / Codex / Cursor";
+    history.title = history.textContent;
+    history.addEventListener("click", ev => { ev.stopPropagation(); void window.wincmuxConversations.open(view.paneId); });
+    group.append(history);
+    // Launch tools lead; viewers and history share one compact row below.
+    const viewerHeading = document.createElement("div");
+    viewerHeading.className = "launch-section-heading";
+    viewerHeading.textContent = viewerLabel;
+    host.append(heading, grid, viewerHeading, group);
   }
   async function launch(view, id = config.defaultId) {
     const profile = config.items.find(item => item.id === id);
@@ -168,6 +237,10 @@
       return await startShellCommandForPane(view.paneId, profile.command, { force: false, focusTerm: true });
     } finally {
       busyPanes.delete(view.paneId);
+      // Cancel can restore the launcher while this pane is still marked busy.
+      for (const card of view.overlayLaunchEl?.querySelectorAll(".launch-profile-card[data-profile-id]") ?? []) {
+        card.disabled = false;
+      }
     }
   }
   function selected() { return draft.items.find(item => item.id === selectedId); }
@@ -196,7 +269,7 @@
     const item = selected();
     preview.dataset.icon = item?.icon ?? "terminal";
     preview.innerHTML = iconMarkup(item?.icon);
-    dialog.querySelector('[data-action="add"]').disabled = draft.items.length >= 40;
+    dialog.querySelector('[data-action="add"]').disabled = draft.items.length + archived.length >= 40;
     dialog.querySelector('[data-action="up"]').disabled = !item || draft.items.indexOf(item) === 0;
     dialog.querySelector('[data-action="down"]').disabled = !item || draft.items.indexOf(item) === draft.items.length - 1;
   }
@@ -224,6 +297,7 @@
     editor = dialog.querySelector("form"); list = dialog.querySelector(".launch-settings-list");
     preview = dialog.querySelector(".launch-icon-preview"); error = dialog.querySelector(".launch-settings-error");
     for (const [value, label] of Object.entries(iconLabels)) {
+      if (disabledIds.has(value)) continue;
       const option = document.createElement("option"); option.value = value; option.textContent = label; editor.elements.icon.append(option);
     }
     editor.addEventListener("submit", ev => ev.preventDefault());
@@ -243,9 +317,9 @@
       if (["close", "cancel"].includes(action)) { dialog.close(); return; }
       error.hidden = true;
       if (action === "add") {
-        if (draft.items.length >= 40) return;
+        if (draft.items.length + archived.length >= 40) return;
         const item = { id: crypto.randomUUID(), name: "", command: "", icon: "terminal" };
-        draft.items.push(item); selectedId = item.id; if (!draft.defaultId) draft.defaultId = item.id;
+        draft.items.push(item); selectedId = item.id; if (!draft.defaultId && !archivedDefault) draft.defaultId = item.id;
         renderEditor(); editor.elements.name.focus();
       } else if (action === "delete") {
         const index = draft.items.findIndex(item => item.id === selectedId);

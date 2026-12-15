@@ -110,6 +110,7 @@ pub(super) async fn inventory(
         };
         let claude = by_agent("claude");
         let codex = by_agent("codex");
+        let cursor = by_agent("cursor");
         for group in &groups {
             let count = |names: &std::collections::HashSet<&str>| {
                 group
@@ -120,10 +121,12 @@ pub(super) async fn inventory(
             };
             let claude = count(&claude);
             let codex = count(&codex);
-            if claude > 0 || codex > 0 {
+            let cursor = count(&cursor);
+            if claude > 0 || codex > 0 || cursor > 0 {
+                let all = group.skills.len();
                 placements.entry(group.id.clone()).or_default().push(json!({
                     "id":workspace["id"],"name":workspace["name"],"path":workspace["path"],
-                    "claude":claude,"codex":codex,"complete":claude == group.skills.len() || codex == group.skills.len()
+                    "claude":claude,"codex":codex,"cursor":cursor,"complete":claude == all || codex == all || cursor == all
                 }));
             }
         }
@@ -247,12 +250,7 @@ pub(super) async fn apply(
     remote: Option<&RemoteTarget>,
     p: &Value,
 ) -> Result<Value> {
-    let targets = match p["provider"].as_str() {
-        Some("claude") => &AGENTS[..1],
-        Some("codex") => &AGENTS[1..2],
-        Some("both") => &AGENTS[..2],
-        _ => return Err("Choose a supported agent.".into()),
-    };
+    let targets = install_targets(p["provider"].as_str(), true)?;
     let group = get(library, p)?;
     let installed = if p["missing_only"] == true {
         let listed = match remote {
