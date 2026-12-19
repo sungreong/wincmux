@@ -1,6 +1,30 @@
 # Changelog
 
-[README](README.md) · [GitHub Releases](https://github.com/sungreong/wincmux/releases)
+[README](README.md) · [한국어](CHANGELOG.kr.md) · [GitHub Releases](https://github.com/sungreong/wincmux/releases)
+
+## Repository changes since 0.2.294
+
+- Updated both READMEs with a mascot banner, animation, screenshots of a sample project in WinCMux, and a GIF showing the Team View modes. The contents link directly to setup, image attachments, and MCP examples.
+- Updated `.gitignore` to exclude personal Cursor settings, local agent, MCP and IDE configuration, environment files, and working notes.
+
+## [0.2.294](https://github.com/sungreong/wincmux/releases/tag/v0.2.294) — Team View and image editing (2026-12-19)
+
+- Use the one-, two-, and three-line icons in **Team View** to switch between Brief, Summary, and Detailed views. WinCMux remembers your selection across restarts.
+- Attach or paste multiple images and send them with a question in local, SSH, and Docker workspaces. WinCMux saves the images in the target workspace and passes paths the CLI can read in that environment.
+- Press **Ctrl+Shift+V** to preview before saving. Check dimensions and file size, crop, compress in batches, or add drawings, shapes, numbers, and text. Send an edited copy while keeping the original. The thumbnail × removes the attachment. **Delete file** removes the saved file.
+- Use `wincmux_upload_images` to send images to a specific terminal over MCP. Pass a tool or skill name to `wincmux_help` for details.
+- Improved Korean and English translations for buttons, help text, status messages, and screen reader labels.
+
+## [0.2.233](https://github.com/sungreong/wincmux/releases/tag/v0.2.233) — Workspaces and skills (2026-12-13)
+
+- Clone a Git repository and open the resulting folder as a workspace. WinCMux preserves existing destination folders.
+- Import workspace skills into the library and find them in the agent’s command list.
+
+## [0.2.169](https://github.com/sungreong/wincmux/releases/tag/v0.2.169) — Team View and account management (2026-12-06)
+
+- Review recent results across workspaces in **Team View** and jump back to the original terminal. Workspace cards show open terminals, active tasks, completed tasks, and unread results.
+- Register Claude Code and Codex profiles individually or in batches and compare usage and reset times across accounts.
+- The MCP tool `wincmux_list_terminals` now reports open terminal, active task, and completed task counts for each local workspace.
 
 ## 0.2.158 — Terminal cleanup, pane layouts, and remote sidebar
 
