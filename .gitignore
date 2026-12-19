@@ -37,6 +37,9 @@ legacy-dotnet
 .codex/
 .gemini/
 .agents/
+.cursor/
+.cursorrules
+skills-lock.json
 
 # Local test output, downloaded packages and scratch files
 /artifacts/
