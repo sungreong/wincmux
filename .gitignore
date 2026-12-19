@@ -40,6 +40,28 @@ legacy-dotnet
 .cursor/
 .cursorrules
 skills-lock.json
+.kiro/
+.opencode/
+/opencode.json
+/opencode.jsonc
+/.mcp.json
+/CLAUDE.local.md
+/AGENTS.override.md
+
+# Local IDE state and environment overrides
+.idea/
+.vs/
+*.code-workspace
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+!.env.*.example
+
+# Local working notes
+/TODO-current-ui.md
+/ToDoList.md
 
 # Local test output, downloaded packages and scratch files
 /artifacts/
