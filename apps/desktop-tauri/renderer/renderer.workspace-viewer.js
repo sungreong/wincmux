@@ -1,31 +1,14 @@
 // A small, on-demand companion pane. It creates no terminal and loads only open folders.
 (() => {
   const $v = (id) => document.getElementById(id);
-  const previewLimitKey = "wincmux.viewer.previewLimitMb";
-  const previewLimit = $v("viewerPreviewLimit");
-  previewLimit.value = ["8", "16", "32", "64"].includes(localStorage.getItem(previewLimitKey)) ? localStorage.getItem(previewLimitKey) : "8";
-  const maxPreviewBytes = () => Number(previewLimit.value) * 1024 * 1024;
+  const { limit: previewLimit, maxPreviewBytes } = window.wincmuxPreviewSize;
   const beginReveal = window.wincmuxViewerPanel.revealGate();
   const viewer = { open: false, tab: "files", workspaceId: null, selected: null, copied: null, previewText: null, markdownText: null, markdownSource: false, generation: 0, listGeneration: 0, highlightGeneration: 0, gitPage: 0, codeLines: [], findMatches: [], findIndex: -1, expandedByWorkspace: new Map(), agentCollapsedByWorkspace: new Map(), searchFolder: null, focusFolder: "", listMode: "tree", previewKind: null };
   const extensionFilter = window.wincmuxViewerExtensions($v("viewerSearchExtensions"), () => { updateSearchOptionsLabel(); if (viewer.open && viewer.tab === "files") void loadFiles(); });
   const savedFolderKey = () => `wincmux.viewer.savedFolders.${JSON.stringify(["local", typeof selectedWorkspace === "function" ? selectedWorkspace()?.path || "" : ""])}`;
   // Parsed once per stored value: tree rows ask for this on every folder, so avoid repeated JSON.parse.
-  let savedCache = { key: null, raw: null, list: [], set: new Set() };
-  const readSavedFolders = () => {
-    const key = savedFolderKey();
-    const raw = localStorage.getItem(key);
-    if (savedCache.key !== key || savedCache.raw !== raw) {
-      let list = [];
-      try {
-        const value = JSON.parse(raw || "[]");
-        if (Array.isArray(value)) list = value.filter(path => typeof path === "string" && path && !path.startsWith("/") && !path.split("/").some(part => part === "." || part === "..")).slice(0, 20);
-      } catch { list = []; }
-      savedCache = { key, raw, list, set: new Set(list) };
-    }
-    return savedCache;
-  };
-  const savedFolders = () => readSavedFolders().list.slice();
-  const savedFolderSet = () => readSavedFolders().set;
+  const { savedFolders, savedFolderSet, saveFolders, showSavedFolderFeedback, treeLoading } =
+    window.wincmuxViewerSavedFolders(savedFolderKey, $v("viewerSavedFolderFeedback"));
   const hiddenFolders = window.wincmuxHiddenFolders({
     trigger: $v("manageHiddenFolders"), getKey: () => JSON.stringify(["local", viewer.workspaceId]),
     absolutePath: path => fullPath(path), writeText: text => window.wincmux.clipboardWrite(text),
@@ -42,22 +25,11 @@
   });
   let folderPicker;
   const savedMode = () => folderPicker.mode() === "saved";
-  const saveFolders = paths => localStorage.setItem(savedFolderKey(), JSON.stringify(paths));
-  let savedFeedbackTimer;
-  const showSavedFolderFeedback = text => {
-    const node = $v("viewerSavedFolderFeedback");
-    node.textContent = text;
-    node.title = text;
-    node.hidden = false;
-    clearTimeout(savedFeedbackTimer);
-    savedFeedbackTimer = setTimeout(() => { node.hidden = true; }, 4500);
-  };
   folderPicker = window.wincmuxViewerFolderPicker({
     trigger: $v("viewerSavedFolderMode"), getFolders: savedFolders, getKey: savedFolderKey,
     onChange: () => { updateScope(); updateFolderBar(); if (viewer.open && viewer.tab === "files") void loadFiles(); }
   });
   previewLimit.addEventListener("change", () => {
-    localStorage.setItem(previewLimitKey, previewLimit.value);
     if (viewer.selected && !viewer.selected.directory && (viewer.tab === "files" || viewer.tab === "git")) select(viewer.selected);
   });
   const expanded = () => {
@@ -302,54 +274,11 @@
     }
   }
 
-  const paintCode = (code, text, tokens, active) => window.wincmuxViewerHighlighter.paint(code, text, tokens, active);
-
-  // A match keeps its line entry, so tokens that arrive later are used without remapping every match.
-  const clearFindMark = (match) => { if (match) paintCode(match.entry.code, match.entry.text, match.entry.tokens); };
-
-  function showFindMatch(scroll = true) {
-    const { findMatches, findIndex } = viewer;
-    $v("viewerFindCount").textContent = findMatches.length ? `${findIndex + 1}/${findMatches.length}` : "0/0";
-    const match = findMatches[findIndex];
-    if (!match) return;
-    const { entry, start, length } = match;
-    paintCode(entry.code, entry.text, entry.tokens, { start, length });
-    if (scroll) entry.row.scrollIntoView({ block: "center", inline: "nearest" });
-  }
-
-  // options.start keeps the same match on a live refresh; options.scroll=false leaves the view where it is.
-  function findInPreview(preferredLine, options = {}) {
-    clearFindMark(viewer.findMatches[viewer.findIndex]);
-    viewer.findMatches = [];
-    viewer.findIndex = -1;
-    const needle = $v("viewerFindInput").value.toLocaleLowerCase();
-    if (!needle) { $v("viewerFindCount").textContent = "0/0"; return; }
-    const matches = viewer.findMatches;
-    for (const entry of viewer.codeLines) {
-      const lower = entry.lower ??= entry.text.toLocaleLowerCase();
-      let from = 0;
-      while (from < lower.length) {
-        const start = lower.indexOf(needle, from);
-        if (start < 0) break;
-        matches.push({ entry, line: entry.line, start, length: needle.length });
-        from = start + Math.max(needle.length, 1);
-        if (matches.length >= 10000) break;
-      }
-      if (matches.length >= 10000) break;
-    }
-    if (matches.length) {
-      const same = options.start == null ? -1 : matches.findIndex((match) => match.line === preferredLine && match.start === options.start);
-      viewer.findIndex = same >= 0 ? same : Math.max(0, matches.findIndex((match) => match.line >= (preferredLine || 1)));
-    }
-    showFindMatch(options.scroll !== false);
-  }
-
-  function moveFind(delta) {
-    clearFindMark(viewer.findMatches[viewer.findIndex]);
-    if (!viewer.findMatches.length) return;
-    viewer.findIndex = (viewer.findIndex + delta + viewer.findMatches.length) % viewer.findMatches.length;
-    showFindMatch();
-  }
+  const { paintCode, findInPreview } = window.wincmuxViewerFind(viewer, () => {
+    if (viewer.markdownText === null || viewer.markdownSource) return false;
+    showMarkdownPreview(true);
+    return true;
+  });
 
   // Lines whose tokens did not change are not repainted (a live refresh repaints only edited lines).
   const sameTokens = (a, b) => a === b || Boolean(a && b && a.length === b.length && a.every((token, index) =>
@@ -671,9 +600,9 @@
         if (viewer.markdownText === null) addAgentEditor(body, item, result.text);
         viewer.previewText = result.text;
       } else {
-        body.textContent = result.kind === "large" ? `미리보기 크기 제한(${previewLimit.value}MB)을 넘었습니다. 위에서 한도를 높이거나 다운로드하세요.` : "이 파일은 미리보기를 지원하지 않습니다.";
+        if (result.kind === "large") window.wincmuxPreviewSize.explain(body);
+        else body.textContent = "이 파일은 미리보기를 지원하지 않습니다.";
       }
-      if (result.kind === "large") previewLimit.closest("details").open = true;
       viewer.previewKind = result.kind;
       updateActions();
     }).catch((error) => {
@@ -682,14 +611,6 @@
       $v("viewerPreview").textContent = "미리보기를 열 수 없습니다.";
       showError(error);
     });
-  }
-
-  function treeLoading(label) {
-    const loading = document.createElement("div");
-    loading.className = "viewer-tree-loading";
-    loading.setAttribute("role", "status");
-    loading.textContent = label;
-    return loading;
   }
 
   // Builds a level in one fragment, then opens remembered subfolders in parallel instead of one by one.
@@ -813,7 +734,7 @@
       summary.className = "workspace-viewer-note";
       const visible = hiddenFolders.visible(true);
       const hits = result.items.filter(item => visible(item.relativePath, false));
-      summary.textContent = `${hits.length}개 파일 · ${result.scanned.toLocaleString()}개 항목 확인${result.skippedLarge ? ` · 큰 파일 ${result.skippedLarge}개 제외` : ""}${result.truncated ? " · 결과 일부만 표시" : ""}`;
+      summary.replaceChildren(`${hits.length}개 파일 · ${result.scanned.toLocaleString()}개 항목 확인`,result.skippedLarge ? ` · 큰 파일 ${result.skippedLarge}개 제외` : "",result.truncated ? " · 결과 일부만 표시" : "");
       tree.append(summary);
       for (const item of hits) {
         const button = document.createElement("button");
@@ -1163,7 +1084,7 @@
       list.replaceChildren();
       const header = document.createElement("div");
       header.className = "workspace-viewer-note";
-      header.textContent = `${result.branch || "(detached)"} · ${page + 1}페이지 · ${result.items.length}개 표시${result.hasMore ? " · 다음 페이지 있음" : ""}`;
+      header.replaceChildren(`${result.branch || "(detached)"} · ${page + 1}페이지 · ${result.items.length}개 표시`,result.hasMore ? " · 다음 페이지 있음" : "");
       list.append(header);
       $v("viewerGitPageLabel").textContent = `${page + 1}페이지`;
       $v("viewerGitPrevPage").disabled = page === 0;
@@ -1322,7 +1243,7 @@
       const result = await rpc("workspace.hooks.status", { workspace_id: wsId, provider });
       if (!viewer.open || viewer.workspaceId !== wsId || hookProvider() !== provider) return;
       const relative = provider === "codex" ? ".codex/hooks.json" : ".claude/settings.local.json";
-      label.textContent = `${provider === "codex" ? "Codex" : "Claude"} 훅 ${result.events}/${result.total}개 · ${result.registered ? "등록됨" : "작업 요약 비활성 · 훅 등록 후 새 세션을 시작하세요"} · ${relative}`;
+      label.replaceChildren(`${provider === "codex" ? "Codex" : "Claude"} 훅 ${result.events}/${result.total}개`, " · ", result.registered ? "등록됨" : "작업 요약 비활성 · 훅 등록 후 새 세션을 시작하세요", " · "+relative);
       button.textContent = result.registered ? "훅 다시 등록" : "훅 등록";
       button.disabled = false;
     } catch (error) {
@@ -1468,25 +1389,7 @@
     $v("viewerNext").addEventListener("click", () => navigate(1));
     $v("viewerGitPrevPage").addEventListener("click", () => changeGitPage(-1));
     $v("viewerGitNextPage").addEventListener("click", () => changeGitPage(1));
-    let findTimer;
-    $v("viewerFindInput").addEventListener("input", () => {
-      clearTimeout(findTimer);
-      if (viewer.markdownText !== null && !viewer.markdownSource) showMarkdownPreview(true);
-      // Long files wait for a short typing pause instead of rescanning on every key.
-      else if (viewer.codeLines.length > 1500) findTimer = setTimeout(() => { findTimer = null; findInPreview(); }, 90);
-      else findInPreview();
-    });
     $v("viewerMarkdownToggle").addEventListener("click", () => showMarkdownPreview(!viewer.markdownSource));
-    $v("viewerFindInput").addEventListener("keydown", (event) => {
-      event.stopPropagation();
-      if (event.key === "Enter") {
-        event.preventDefault();
-        if (findTimer) { clearTimeout(findTimer); findTimer = null; findInPreview(); return; }
-        moveFind(event.shiftKey ? -1 : 1);
-      }
-    });
-    $v("viewerFindPrevious").addEventListener("click", () => moveFind(-1));
-    $v("viewerFindNext").addEventListener("click", () => moveFind(1));
     for (const listId of ["viewerTree", "viewerGitList", "viewerAgentList"]) {
       $v(listId).addEventListener("keydown", onListKey);
       rowsObserver.observe($v(listId), { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
@@ -1506,21 +1409,7 @@
       event.preventDefault();
       if (viewer.open && viewer.tab === "files") void loadFiles();
     });
-    $v("viewerSearchOptionsToggle").addEventListener("click", () => {
-      const panel = $v("viewerSearchOptionsPanel");
-      panel.hidden = !panel.hidden;
-      $v("viewerSearchOptionsToggle").setAttribute("aria-expanded", String(!panel.hidden));
-    });
-    document.addEventListener("click", event => {
-      if ($v("viewerSearchOptionsPanel").hidden || $v("viewerSearchForm").contains(event.target) || event.target.closest?.(".viewer-extension-dialog")) return;
-      $v("viewerSearchOptionsPanel").hidden = true;
-      $v("viewerSearchOptionsToggle").setAttribute("aria-expanded", "false");
-    });
-    document.addEventListener("keydown", event => {
-      if (event.key !== "Escape" || $v("viewerSearchOptionsPanel").hidden) return;
-      $v("viewerSearchOptionsPanel").hidden = true;
-      $v("viewerSearchOptionsToggle").setAttribute("aria-expanded", "false");
-    });
+    window.wincmuxBindViewerFilters($v("viewerSearchOptionsToggle"));
     $v("viewerSearchScope").addEventListener("change", updateSearchOptionsLabel);
     $v("viewerSearchExclude").addEventListener("input", updateSearchOptionsLabel);
     $v("viewerContentInput").addEventListener("input", updateSearchOptionsLabel);

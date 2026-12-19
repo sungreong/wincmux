@@ -19,6 +19,7 @@
     <link rel="stylesheet" href="./workspace-reminders.css" />
     <link rel="stylesheet" href="./ui-toast.css" />
   <link rel="stylesheet" href="./workspace-activity.css">
+  <link rel="stylesheet" href="./input-history.css">
 </head>
   <body>
     <div id="coreDisconnected" hidden role="alert">코어 연결 끊김 — 다시 연결 중입니다.</div>
@@ -104,6 +105,7 @@
             <span class="toolbar-btn-label">Equalize</span>
           </button>
           <button id="workspaceViewerBtn" class="toolbar-btn" type="button" title="워크스페이스 폴더와 Git 상태 보기" aria-label="워크스페이스 폴더와 Git 상태 보기" aria-expanded="false" aria-controls="workspaceViewer"><svg class="toolbar-btn-icon" data-pane-icon="files" aria-hidden="true"></svg><span class="toolbar-btn-label">파일 보기</span></button>
+          <button id="inputAssetsBtn" class="toolbar-btn" type="button" title="Input Assets" aria-label="Input Assets" aria-controls="wsInputAssets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="17" height="17" aria-hidden="true"><path d="M20 11 11 20a6 6 0 0 1-8-8L13 2a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3l9-9"/></svg></button>
           <button id="workspaceSkillsBtn" class="toolbar-btn workspace-skills-button" type="button" aria-haspopup="dialog" aria-controls="workspaceSkillsDialog" title="Workspace skills" aria-label="Workspace skills"></button>
           </div>
           <div class="toolbar-group toolbar-connections" role="group" aria-label="연결">
@@ -112,7 +114,7 @@
           <button id="mcpSettingsBtn" class="toolbar-btn" type="button" title="MCP 사용 설정과 도구 목록" aria-label="MCP 사용 설정과 도구 목록" aria-haspopup="dialog"><svg class="toolbar-btn-icon" data-pane-icon="mcp" aria-hidden="true"></svg><span class="toolbar-btn-label">MCP</span><span id="mcpToolbarState" class="mcp-toolbar-state">…</span></button>
           </div>
           <div class="toolbar-group toolbar-notifications" role="group" aria-label="알림과 대화">
-          <button id="toggleNotificationPanelBtn" class="toolbar-btn" type="button" title="Toggle notifications panel (Ctrl+Shift+N)" aria-label="Toggle notifications panel (Ctrl+Shift+N)">
+          <button id="toggleNotificationPanelBtn" aria-controls="notificationPanel" class="toolbar-btn" type="button" title="Toggle notifications panel (Ctrl+Shift+N)" aria-label="Toggle notifications panel (Ctrl+Shift+N)">
             <svg class="toolbar-btn-icon" data-pane-icon="bell" aria-hidden="true"></svg>
             <span class="toolbar-btn-label">Notifications</span>
             <span id="notificationToolbarCount" class="toolbar-count" hidden></span>
@@ -142,7 +144,7 @@
           <div id="paneSurface" class="pane-surface"></div>
           <div id="workspaceViewerResize" class="workspace-viewer-resize" role="separator" aria-orientation="vertical" aria-label="파일 보기 너비" tabindex="0" hidden></div>
           <section id="workspaceViewer" class="workspace-viewer" aria-label="워크스페이스 파일 뷰어" hidden>
-            <header class="workspace-viewer-header"><strong>파일 보기</strong><span id="viewerRootName"></span><button id="viewerRefresh" type="button" title="새로고침" aria-label="새로고침">↻</button><button id="viewerClose" type="button" title="닫기" aria-label="닫기">×</button></header>
+            <header class="workspace-viewer-header"><strong>파일 보기</strong><span id="viewerRootName"></span><button id="viewerRefresh" type="button" title="새로고침" aria-label="새로고침" data-viewer-icon="sync"></button><button id="viewerClose" type="button" title="닫기" aria-label="닫기">×</button></header>
             <div class="workspace-viewer-tabs"><button id="viewerFilesTab" type="button" class="active">파일</button><button id="viewerGitTab" type="button">Git</button><button id="viewerAgentsTab" type="button">에이전트 자료</button><span id="viewerProviders" hidden><button id="viewerAllAgents" type="button">전체</button><button id="viewerCodexTab" type="button" data-agent-tab="codex">Codex</button><button id="viewerClaudeTab" type="button" data-agent-tab="claude">Claude</button><button id="viewerCursorTab" type="button" data-agent-tab="cursor-agent">Cursor</button></span></div>
             <div id="viewerAgentSetup" class="workspace-viewer-agent-setup" hidden><span id="viewerAgentHookStatus" role="status"></span><button id="viewerAgentHookRegister" type="button">훅 등록</button></div>
             <div id="viewerMain" class="workspace-viewer-main">
@@ -160,7 +162,7 @@
                 <div id="viewerAgentList" class="workspace-viewer-tree" hidden></div>
               </div>
               <div id="viewerInnerResize" class="workspace-viewer-inner-resize" title="목록 너비 조절"></div>
-              <div class="workspace-viewer-preview"><div class="workspace-viewer-preview-bar"><div id="viewerPreviewTitle" class="workspace-viewer-preview-title">파일을 선택하세요</div><input id="viewerLanguageSearch" type="search" list="viewerLanguageOptions" aria-label="언어 빠른 검색" placeholder="언어 검색" autocomplete="off" spellcheck="false" hidden /><datalist id="viewerLanguageOptions"></datalist><button id="viewerLanguageSearchBtn" type="button" title="언어 빠른 검색" aria-label="언어 빠른 검색" hidden>⌕</button><select id="viewerLanguageSelect" aria-label="코드 언어 선택" title="구문 강조 언어 선택" hidden><option value="">언어 자동</option></select><button id="viewerMarkdownToggle" type="button" hidden>원문 보기</button><details class="preview-settings"><summary title="미리보기 설정" aria-label="미리보기 설정">⚙</summary><label>미리보기 최대 크기 <select id="viewerPreviewLimit" aria-label="미리보기 최대 크기" title="HTML·이미지·PDF 미리보기 최대 크기"><option value="8">8MB</option><option value="16">16MB</option><option value="32">32MB</option><option value="64">64MB</option></select></label></details><button id="viewerPrevious" type="button" title="이전 파일 (Alt+↑)" aria-label="이전 파일 (Alt+↑)">↑</button><button id="viewerNext" type="button" title="다음 파일 (Alt+↓)" aria-label="다음 파일 (Alt+↓)">↓</button></div><div id="viewerFindBar" class="workspace-viewer-find" hidden><input id="viewerFindInput" aria-label="현재 파일에서 찾기" placeholder="현재 파일에서 찾기" spellcheck="false" /><span id="viewerFindCount">0/0</span><button id="viewerFindPrevious" type="button" title="이전 일치" aria-label="이전 일치">↑</button><button id="viewerFindNext" type="button" title="다음 일치" aria-label="다음 일치">↓</button></div><div id="viewerPreview" class="workspace-viewer-preview-body"></div></div>
+              <div class="workspace-viewer-preview"><div class="workspace-viewer-preview-bar"><div id="viewerPreviewTitle" class="workspace-viewer-preview-title">파일을 선택하세요</div><input id="viewerLanguageSearch" type="search" list="viewerLanguageOptions" aria-label="언어 빠른 검색" placeholder="언어 검색" autocomplete="off" spellcheck="false" hidden /><datalist id="viewerLanguageOptions"></datalist><button id="viewerLanguageSearchBtn" type="button" title="언어 빠른 검색" aria-label="언어 빠른 검색" hidden>⌕</button><select id="viewerLanguageSelect" aria-label="코드 언어 선택" title="구문 강조 언어 선택" hidden><option value="">언어 자동</option></select><button id="viewerMarkdownToggle" type="button" hidden>원문 보기</button><button class="preview-settings" type="button" popovertarget="previewSizeMenu" title="미리보기 설정" aria-label="미리보기 설정">⚙</button><div id="previewSizeMenu" class="viewer-size-menu" popover><label>미리보기 최대 크기 <select id="viewerPreviewLimit" aria-label="미리보기 최대 크기" title="HTML·이미지·PDF 미리보기 최대 크기"><option value="8">8MB</option><option value="16">16MB</option><option value="32">32MB</option><option value="64">64MB</option></select></label></div><button id="viewerPrevious" type="button" title="이전 파일 (Alt+↑)" aria-label="이전 파일 (Alt+↑)">↑</button><button id="viewerNext" type="button" title="다음 파일 (Alt+↓)" aria-label="다음 파일 (Alt+↓)">↓</button></div><div id="viewerFindBar" class="workspace-viewer-find" hidden></div><div id="viewerPreview" class="workspace-viewer-preview-body"></div></div>
             </div>
             <div class="workspace-viewer-actions">
               <button id="viewerCopyOptions" type="button" class="viewer-icon-button" data-viewer-icon="copy" title="복사 옵션" aria-label="복사 옵션" popovertarget="viewerCopyMenu" disabled></button>
@@ -179,24 +181,8 @@
 
       <div id="rightResizeHandle" class="resize-handle" title="Resize right panel"></div>
 
-      <aside class="panel panel-right">
+      <aside class="panel panel-right" id="notificationPanel">
         <h2 id="notifTitle">Notifications</h2>
-          <div id="activityPicker" class="activity-picker"><button type="button">Activity</button><button type="button">Notifications</button></div>
-          <div id="activityList" class="activity-list" hidden></div>
-          <div class="notif-actions">
-            <button id="reminderPanelBtn" title="예약 알림 등록 및 관리"><svg class="control-icon" data-pane-icon="clock" aria-hidden="true"></svg><span class="visually-hidden">＋ 예약</span></button>
-            <button id="refreshUnreadBtn" title="Refresh notifications" aria-label="Refresh notifications"><svg class="control-icon" data-pane-icon="refresh" aria-hidden="true"></svg></button>
-            <button id="clearUnreadBtn" title="Mark all read" aria-label="Mark all read"><svg class="control-icon" data-pane-icon="readAll" aria-hidden="true"></svg></button>
-            <button id="markLatestReadBtn" title="Mark unread notifications in the selected workspace as read">Read workspace</button>
-          </div>
-        <section id="noticeViews">
-          <nav class="notice-view-tabs" aria-label="알림 보기">
-            <button type="button" id="noticeGrouped" aria-pressed="true">워크스페이스별</button>
-            <button type="button" id="noticeTimeline" aria-pressed="false">전체 이력</button>
-          </nav>
-          <ul id="notificationList"></ul>
-          <div id="noticeTimelineList" hidden></div>
-        </section>
       </aside>
     </div>
 
@@ -261,40 +247,31 @@
       </div>
     </div>
 
-    <div id="inputAssetPromptOverlay" class="input-asset-prompt-overlay" hidden>
-      <section class="input-asset-prompt" role="dialog" aria-modal="true" aria-labelledby="inputAssetPromptTitle">
-        <div class="input-asset-prompt-header">
-          <div>
-            <h2 id="inputAssetPromptTitle">Long paste detected</h2>
-            <p id="inputAssetPromptMeta"></p>
-          </div>
-          <button id="inputAssetPromptCloseBtn" title="Cancel">x</button>
-        </div>
-        <input id="inputAssetPromptTitleInput" class="input-asset-title-input" placeholder="Asset title" />
-        <textarea id="inputAssetPromptPreview" class="input-asset-prompt-preview" readonly></textarea>
-        <div id="inputAssetImagePreview" class="input-asset-image-prompt-preview" hidden>
-          <img id="inputAssetImagePreviewImg" alt="Image asset preview" />
-        </div>
-        <div class="input-asset-prompt-actions">
-          <button id="inputAssetPasteDirectBtn">Paste Directly</button>
-          <button id="inputAssetSaveOnlyBtn">Save Asset</button>
-          <button id="inputAssetSaveInsertBtn">Save + Insert</button>
-        </div>
-      </section>
-    </div>
-
     <section id="terminalComposer" class="pane-composer" aria-label="선택한 터미널 입력창" hidden><div id="terminalFollowupQueue" class="pane-followup-queue" aria-label="이 터미널의 대기열" hidden></div></section>
+    <dialog id="attachmentPreview" aria-labelledby="attachmentTitle">
+      <strong id="attachmentTitle"></strong>
+      <img alt="">
+      <div>
+        <button type="button" id="attachmentDelete">저장된 이미지 삭제</button>
+        <button type="button" id="attachmentClose" autofocus>닫기</button>
+      </div>
+    </dialog>
     <dialog id="terminalPrompt" class="terminal-prompt" aria-labelledby="terminalPromptTitle">
       <form id="terminalPromptForm" class="agent-composer-form">
         <h2 id="terminalPromptTitle">터미널 입력창</h2>
         <p id="terminalPromptTarget"></p>
         <div id="terminalPromptToolbar" class="composer-toolbar">
           <div class="composer-toolbar-actions">
+            <input id="terminalImageFiles" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+            <button id="terminalImageAdd" class="composer-icon-button" type="button" title="이미지 첨부" aria-label="이미지 첨부">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.6"/><path d="m4 17 4-4 3 3 5-6 5 6"/></svg>
+            </button>
             <button id="terminalPromptExpand" class="composer-icon-button" data-composer-icon="expandInput" type="button" title="큰 입력창으로 열기" aria-label="큰 입력창으로 열기"></button>
             <button id="terminalPromptOptionsButton" class="composer-icon-button" data-composer-icon="more" type="button" popovertarget="terminalPromptOptions" title="입력 옵션" aria-label="입력 옵션" aria-controls="terminalPromptOptions"></button>
             <button id="terminalPromptClose" class="composer-icon-button" data-composer-icon="close" type="button" title="닫기" aria-label="닫기"></button>
           </div>
         </div>
+        <div id="terminalImages" aria-label="첨부 이미지" role="group" hidden></div>
         <div class="composer-entry">
           <textarea id="terminalPromptText" aria-label="터미널에 보낼 글" placeholder="메시지 입력… (Ctrl+Enter로 전송 또는 대기열 추가)" rows="1" autofocus></textarea>
           <button id="terminalPromptSend" class="composer-submit" data-composer-icon="send" type="submit" title="작업 중이면 대기열에 추가합니다. 입력창이 비어 있으면 터미널의 현재 입력을 직접 제출합니다."><span class="composer-submit-label">전송 / 대기열</span></button>
@@ -396,6 +373,12 @@
     <script src="./provider-catalog.js"></script>
     <script src="./i18n.catalog.js"></script>
     <script src="./i18n.js"></script>
+    <script src="./composer-queue.js"></script>
+    <script src="./conversation-controls.js"></script>
+    <script src="./terminal-defaults.js"></script>
+    <script src="./hidden-terminal-picker.js"></script>
+    <script src="./notification-panel.js"></script>
+    <script src="./error-notifications.js"></script>
     <script src="./ui-toast.js"></script>
     <link rel="stylesheet" href="./terminal-management.css">
     <script src="./terminal-management.js"></script>
@@ -407,6 +390,8 @@
     <script src="./vendor/addon-webgl.js"></script>
     <script src="./vendor/addon-unicode11.js"></script>
     <script src="./terminal-links.js"></script>
+    <script src="./pane-icons.js"></script>
+
     <script src="./agent-command-input.js"></script>
     <script src="./agent-command-manager.js"></script>
     <script src="./workspace-skill-groups.js"></script>
@@ -420,9 +405,15 @@
     <script src="./tauri-adapter.js"></script>
     <script src="./workspace-folder-groups.js"></script>
     <script src="./team-inventory.js"></script>
+    <link rel="stylesheet" href="./pane-overview.css">
+<script src="./pane-overview.js"></script>
+<script src="./team-timeline.js"></script>
     <script src="./agent-report.js"></script><script src="./team-view.js"></script>
     <script src="./activity-windows.js"></script>
     <script src="./task-history.js"></script>
+    <script src="./input-history-output.js"></script>
+    <script src="./input-history-jump.js"></script>
+    <script src="./input-history.js"></script>
     <script src="./workspace-activity.js"></script>
     <script src="./notification-timeline.js"></script>
     <script src="./notification-groups.js"></script>
@@ -432,10 +423,14 @@
     <script src="./account-local.js"></script>
     <script src="./renderer.launchers.js"></script>
     <script src="./renderer.layout.js"></script>
-    <script src="./pane-icons.js"></script>
     <script src="./pane-header-actions.js"></script>
+    <link rel="stylesheet" href="./input-assets.css">
+    <script src="./workspace-images.js"></script>
+    <script src="./image-markup.js"></script>
+    <script src="./image-size.js"></script>
+    <script src="./input-assets.js"></script>
     <script src="./renderer.panes.js"></script>
-    <script src="./viewer-media.js"></script>
+    <script src="./viewer-popovers.js"></script><script src="./viewer-media.js"></script>
     <script src="./viewer-filter-summary.js"></script>
 <script src="./viewer-extension-filter.js"></script>
     <script src="./viewer-folder-rules.js"></script>
@@ -444,6 +439,7 @@
 <script src="./viewer-folder-picker.js"></script>
     <script src="./viewer-markdown.js"></script>
     <script src="./vendor/highlight/languages-list.js"></script>
+    <script src="./viewer-find.js"></script>
     <script src="./viewer-highlighter.js"></script>
     <script src="./viewer-live.js"></script>
     <script src="./workspace-viewer-panel.js"></script>

@@ -20,9 +20,11 @@ use uuid::Uuid;
 
 pub(super) enum Input {
     Data(Vec<u8>),
+    Submit(Vec<u8>, oneshot::Sender<Result<u64, String>>),
     Resize(u32, u32),
     Agent(Composer),
-    Command(String, oneshot::Sender<Result<(), String>>),
+    Queue(Composer, oneshot::Sender<Result<Value, String>>),
+    Command(String, oneshot::Sender<Result<u64, String>>),
 }
 
 pub(super) enum WorkspaceHost {
@@ -31,6 +33,29 @@ pub(super) enum WorkspaceHost {
 }
 
 impl WorkspaceHost {
+    pub async fn upload(
+        &self,
+        path: &str,
+        container: Option<&str>,
+        script: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Docker(host) => host.upload(path, container, script, bytes).await,
+            Self::Ssh(handle) => {
+                let mut command = directory_script(path, script)?;
+                if container.is_some() {
+                    command = format!(
+                        "docker exec -i {} sh -c {}",
+                        require_container(container)?,
+                        quote(&command)
+                    );
+                }
+                run_input(handle, command, 4096, Duration::from_secs(60), Some(bytes)).await
+            }
+        }
+    }
+
     pub fn same_connection(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Ssh(a), Self::Ssh(b)) => Arc::ptr_eq(a, b),
@@ -144,6 +169,16 @@ pub(super) async fn run_with_timeout(
     max: usize,
     limit: Duration,
 ) -> Result<Vec<u8>, String> {
+    run_input(handle, command, max, limit, None).await
+}
+
+async fn run_input(
+    handle: &Handle,
+    command: String,
+    max: usize,
+    limit: Duration,
+    input: Option<Vec<u8>>,
+) -> Result<Vec<u8>, String> {
     let deadline = Instant::now() + limit;
     let mut ch = timeout_at(deadline, async {
         let mut attempts = 0;
@@ -174,6 +209,10 @@ pub(super) async fn run_with_timeout(
     .map_err(|_| "SSH 작업 채널을 여는 시간이 초과되었습니다.")??;
     let result = timeout_at(deadline, async {
         ch.exec(true, command).await.map_err(error)?;
+        if let Some(bytes) = input {
+            ch.data_bytes(bytes).await.map_err(error)?;
+            ch.eof().await.map_err(error)?;
+        }
         let mut output = Vec::new();
         let mut stderr = Vec::new();
         let mut exit = None;
@@ -256,24 +295,47 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
                 json!({"path":path,"folders":folders.iter().take(150).collect::<Vec<_>>(),"hasMore":folders.len() > 150}),
             )
         }
-        "terminal-input" | "terminal-resize" | "terminal-close" | "agent-submit"
-        | "agent-command" | "agent-insert" | "agent-cancel" | "agent-toggle" | "agent-send-now" => {
+        "terminal-input" | "shell-submit" | "terminal-resize" | "terminal-close"
+        | "agent-submit" | "agent-command" | "agent-insert" | "agent-cancel" | "agent-toggle"
+        | "agent-send-now" => {
             let id = params["id"].as_str().ok_or("원격 터미널을 지정하세요.")?;
             if action == "terminal-close" {
                 state.remove_terminal(id).await;
+            } else if matches!(action, "agent-cancel" | "agent-toggle" | "agent-send-now")
+                || (action == "agent-submit" && params["receipt"] == true)
+            {
+                let operation = Composer::parse(action, params)?;
+                let (reply, receiver) = oneshot::channel();
+                state
+                    .terminal_sender(id)
+                    .await
+                    .ok_or("원격 터미널이 종료되었습니다.")?
+                    .try_send(Input::Queue(operation, reply))
+                    .map_err(|_| "원격 터미널이 닫혔거나 입력이 밀려 있습니다.")?;
+                return timeout(Duration::from_secs(5), receiver)
+                    .await
+                    .map_err(|_| {
+                        "대기열 작업 결과를 확인하지 못했습니다. 터미널과 대기열을 확인하세요."
+                    })?
+                    .map_err(|_| "원격 터미널이 종료되었습니다.")?;
             } else {
-                let (reply, receiver) = if action == "agent-command" {
+                let (reply, receiver) = if matches!(action, "agent-command" | "shell-submit") {
                     let (reply, receiver) = oneshot::channel();
                     (Some(reply), Some(receiver))
                 } else {
                     (None, None)
                 };
-                let input = if action == "terminal-input" {
+                let input = if matches!(action, "terminal-input" | "shell-submit") {
                     let text = params["text"].as_str().ok_or("터미널 입력을 확인하세요.")?;
                     if text.len() > 128 * 1024 {
                         return Err("터미널 입력이 너무 깁니다.".into());
                     }
-                    Input::Data(text.as_bytes().to_vec())
+                    let data = text.as_bytes().to_vec();
+                    if let Some(reply) = reply {
+                        Input::Submit(data, reply)
+                    } else {
+                        Input::Data(data)
+                    }
                 } else if action == "terminal-resize" {
                     Input::Resize(size(params, "cols", 80), size(params, "rows", 24))
                 } else if action == "agent-command" {
@@ -295,10 +357,11 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
                     .try_send(input)
                     .map_err(|_| "원격 터미널이 닫혔거나 입력이 밀려 있습니다.")?;
                 if let Some(receiver) = receiver {
-                    timeout(Duration::from_secs(5), receiver)
+                    let offset = timeout(Duration::from_secs(5), receiver)
                         .await
                         .map_err(|_| "명령 전송 응답이 지연되고 있습니다.")?
                         .map_err(|_| "원격 터미널이 종료되었습니다.")??;
+                    return Ok(json!({"ok":true,"output_offset":offset}));
                 }
             }
             Ok(json!({"ok":true}))
@@ -528,10 +591,7 @@ pub async fn ssh_pty(
         launch.command(path, container.is_some())
     };
     let agent_command = if let Some(token) = &hook_token {
-        format!(
-            "WINCMUX_HOOK_TOKEN={}; export WINCMUX_HOOK_TOKEN; {agent_command}",
-            quote(token)
-        )
+        remote_hooks::with_terminal(token, &agent_command)
     } else {
         agent_command
     };
@@ -560,6 +620,7 @@ pub async fn ssh_pty(
     tokio::spawn(async move {
         let mut exit = None;
         let mut handoff = crate::remote_agent::ShellHandoff::default();
+        let mut raw = 0u64;
         let mut clock = tokio::time::interval(Duration::from_millis(125));
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -574,13 +635,36 @@ pub async fn ssh_pty(
                             if let Some(agent) = &mut agent { agent.manual(&data); }
                             channel.data_bytes(data).await
                         }
+                        Some(Input::Submit(data, reply)) => {
+                            let result = channel.data_bytes(data).await;
+                            if result.is_ok() { let _ = stream.send(json!({"input_history_anchor":raw})); }
+                            let _ = reply.send(result.as_ref().map(|_| raw).map_err(|error| error.to_string()));
+                            result
+                        }
                         Some(Input::Resize(cols, rows)) => {
                             if let Some(agent) = &mut agent { agent.resize(cols as u16, rows as u16); }
                             channel.window_change(cols, rows, 0, 0).await
                         }
                         Some(Input::Agent(operation)) => match agent.as_mut().and_then(|agent| agent.apply(operation)) {
-                            Some(data) => channel.data_bytes(data).await,
+                            Some(data) => {
+                                let result = channel.data_bytes(data).await;
+                                if result.is_ok() { agent.as_mut().unwrap().confirm_write(); }
+                                result
+                            }
                             None => Ok(()),
+                        },
+                        Some(Input::Queue(operation, reply)) => match agent.as_mut() {
+                            Some(agent) => match agent.queue_action(operation) {
+                                Ok((receipt, Some(data))) => {
+                                    let written = channel.data_bytes(data).await;
+                                    if written.is_ok() { agent.confirm_write(); }
+                                    let _ = reply.send(written.as_ref().map(|_| receipt).map_err(|error| error.to_string()));
+                                    written
+                                }
+                                Ok((receipt, None)) => { let _ = reply.send(Ok(receipt)); Ok(()) }
+                                Err(error) => { let _ = reply.send(Err(error)); Ok(()) }
+                            },
+                            None => { let _ = reply.send(Err("에이전트 터미널이 아닙니다.".into())); Ok(()) }
                         },
                         Some(Input::Command(text, reply)) => {
                             let result = match agent.as_mut() {
@@ -590,7 +674,8 @@ pub async fn ssh_pty(
                             match result {
                                 Ok(data) => {
                                     let written = channel.data_bytes(data).await;
-                                    let _ = reply.send(written.as_ref().map(|_| ()).map_err(|error| error.to_string()));
+                                    if written.is_ok() { agent.as_mut().unwrap().record_command(text); }
+                                    let _ = reply.send(written.as_ref().map(|_| raw).map_err(|error| error.to_string()));
                                     written
                                 }
                                 Err(error) => { let _ = reply.send(Err(error)); Ok(()) }
@@ -602,6 +687,7 @@ pub async fn ssh_pty(
                 }
                 message = channel.wait() => match message {
                     Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                        raw += data.len() as u64;
                         handoff.forward(&mut agent, &data, &stream);
                         if stream.send(json!({"data":STANDARD.encode(data)})).is_err() {
                             let _ = channel.close().await;
@@ -621,6 +707,7 @@ pub async fn ssh_pty(
                 _ = clock.tick(), if agent.is_some() => {
                     if let Some(data) = agent.as_mut().and_then(AgentSession::tick) {
                         if channel.data_bytes(data).await.is_err() { break; }
+                        agent.as_mut().unwrap().confirm_write();
                     }
                 },
             }

@@ -4,10 +4,33 @@ use uuid::Uuid;
 
 use wincmux_runtime::providers::{events, relative};
 const MARKER: &[u8] = b"\x1b]7502;";
+const PROMPT_BYTES: usize = wincmux_runtime::input_history::MAX_PROMPT_BYTES;
+const MAX_FRAME_BYTES: usize = PROMPT_BYTES * 2 + 256;
+
+fn prompt_event(event: &str) -> bool {
+    matches!(
+        event,
+        "UserPromptSubmit" | "beforeSubmitPrompt" | "BeforeAgent"
+    )
+}
+
+pub type HookEvent = (String, Option<String>, Option<String>, Option<bool>);
+
+pub fn with_terminal(token: &str, command: &str) -> String {
+    format!(
+        concat!(
+            "WINCMUX_HOOK_TOKEN={}; WINCMUX_HOOK_TTY=$(tty 2>/dev/null) || WINCMUX_HOOK_TTY=; ",
+            "export WINCMUX_HOOK_TOKEN WINCMUX_HOOK_TTY; {}"
+        ),
+        quote(token),
+        command
+    )
+}
 
 fn hook_command(provider: &str, event: &str) -> Value {
-    // The hook subprocess inherits the PTY's controlling terminal. Its stdout stays empty
-    // so the agent never receives status bytes as a tool result.
+    // Some agent versions launch hooks in a separate OS session. Write to the
+    // PTY captured by WinCMux at launch, even when the hook has no /dev/tty.
+    let tty = r#""${WINCMUX_HOOK_TTY:-/dev/tty}""#;
     if event == "Notification" {
         // Carry the actual JSON subtype in the hex field, never the notification text.
         // Missing Python, invalid input and legacy untyped frames must not imply approval.
@@ -18,7 +41,7 @@ p=json.loads(data)
 kind=p.get('notification_type')
 if p.get('hook_event_name')!='Notification' or not isinstance(kind,str) or not 0<len(kind)<=80: sys.exit(1)
 print(kind.encode().hex())"#;
-        let script=format!("if [ -n \"$WINCMUX_HOOK_TOKEN\" ]; then kind=$(python3 -I -S -c {} 2>/dev/null) && printf '\\033]7502;%s;{provider};Notification;%s\\007' \"$WINCMUX_HOOK_TOKEN\" \"$kind\" > /dev/tty 2>/dev/null || :; fi",quote(reader));
+        let script=format!("if [ -n \"$WINCMUX_HOOK_TOKEN\" ]; then kind=$(python3 -I -S -c {} 2>/dev/null) && printf '\\033]7502;%s;{provider};Notification;%s\\007' \"$WINCMUX_HOOK_TOKEN\" \"$kind\" 2>/dev/null > {tty} || :; fi",quote(reader));
         return json!({"type":"command","command":format!("sh -c {}",quote(&script)),"timeout":wincmux_runtime::providers::hook_timeout(provider)});
     }
     let field = if provider == "cursor-agent" && event == "stop" {
@@ -27,12 +50,25 @@ print(kind.encode().hex())"#;
         wincmux_runtime::providers::excerpt_field(event)
     };
     let excerpt = field.map(|field| {
-        let script = format!("import json,sys; p=json.loads(sys.stdin.buffer.read(1048577)); v=p.get('{field}'); i=p.get('session_id') or p.get('conversation_id') or p.get('thread_id') or p.get('thread-id'); import re; print((v.strip().splitlines()[0][:160].encode().hex() if isinstance(v,str) and v.strip() else '') + ';' + (i if isinstance(i,str) and re.fullmatch(r'[0-9a-fA-F-]{{36}}',i) else ''))");
+        let script = if prompt_event(event) {
+            format!(r#"import json,re,sys
+p=json.loads(sys.stdin.buffer.read(1048577))
+v=p.get('{field}')
+i=p.get('session_id') or p.get('conversation_id') or p.get('thread_id') or p.get('thread-id')
+data=v.encode() if isinstance(v,str) and v.strip() else b''
+identity=i if isinstance(i,str) and re.fullmatch(r'[0-9a-fA-F-]{{36}}',i) else ''
+if len(data)>{PROMPT_BYTES}:
+    print(data[:{PROMPT_BYTES}].decode('utf-8','ignore').encode().hex()+';'+identity+';truncated')
+elif data: print(data.hex()+';'+identity+';full')
+else: print(';'+identity)"#)
+        } else {
+            format!("import json,sys; p=json.loads(sys.stdin.buffer.read(1048577)); v=p.get('{field}'); i=p.get('session_id') or p.get('conversation_id') or p.get('thread_id') or p.get('thread-id'); import re; print((v.strip().splitlines()[0][:160].encode().hex() if isinstance(v,str) and v.strip() else '') + ';' + (i if isinstance(i,str) and re.fullmatch(r'[0-9a-fA-F-]{{36}}',i) else ''))")
+        };
         format!("excerpt=$(python3 -c {} 2>/dev/null) || excerpt=; ", quote(&script))
     }).unwrap_or_default();
     let suffix = if field.is_some() { ";%s" } else { "" };
     let arg = if field.is_some() { " \"$excerpt\"" } else { "" };
-    let script = format!("if [ -n \"$WINCMUX_HOOK_TOKEN\" ]; then {excerpt}printf '\\033]7502;%s;{provider};{event}{suffix}\\007' \"$WINCMUX_HOOK_TOKEN\"{arg} > /dev/tty 2>/dev/null || :; fi");
+    let script = format!("if [ -n \"$WINCMUX_HOOK_TOKEN\" ]; then {excerpt}printf '\\033]7502;%s;{provider};{event}{suffix}\\007' \"$WINCMUX_HOOK_TOKEN\"{arg} 2>/dev/null > {tty} || :; fi");
     let command = format!("sh -c {}", quote(&script));
     if provider == "cursor-agent" {
         return json!({"command":command,"timeout":5});
@@ -168,7 +204,7 @@ impl HookStream {
         &self.provider
     }
 
-    pub fn feed(&mut self, data: &[u8]) -> Vec<(String, Option<String>, Option<String>)> {
+    pub fn feed(&mut self, data: &[u8]) -> Vec<HookEvent> {
         self.pending.extend_from_slice(data);
         let mut events = Vec::new();
         loop {
@@ -185,7 +221,7 @@ impl HookStream {
                 self.pending.drain(..start);
             }
             let Some(end) = self.pending.iter().position(|byte| *byte == 7) else {
-                if self.pending.len() > 2048 {
+                if self.pending.len() > MAX_FRAME_BYTES {
                     self.pending.clear();
                 }
                 break;
@@ -197,11 +233,27 @@ impl HookStream {
             {
                 let hex = parts.next().unwrap_or("");
                 let id = parts.next().and_then(|id| uuid::Uuid::parse_str(id).ok());
+                let flag = parts.next();
+                let prompt = if prompt_event(event) {
+                    match flag {
+                        Some("full") => Some(false),
+                        Some("truncated") => Some(true),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 if token == self.token
                     && provider == self.provider
                     && events_for_stream(provider).contains(&event)
+                    && (flag.is_none() || prompt.is_some())
                     && parts.next().is_none()
-                    && hex.len() <= 1280
+                    && hex.len()
+                        <= if prompt.is_some() {
+                            PROMPT_BYTES * 2
+                        } else {
+                            1280
+                        }
                     && hex.len() % 2 == 0
                     && hex.bytes().all(|b| b.is_ascii_hexdigit())
                 {
@@ -222,7 +274,12 @@ impl HookStream {
                         event,
                         notification.as_deref(),
                     ) {
-                        events.push((event.to_string(), excerpt, id.map(|id| id.to_string())));
+                        events.push((
+                            event.to_string(),
+                            excerpt,
+                            id.map(|id| id.to_string()),
+                            prompt,
+                        ));
                     }
                 }
             }
@@ -239,6 +296,20 @@ fn events_for_stream(provider: &str) -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launcher_exports_the_pty_to_detached_hooks() {
+        let script = with_terminal("fixture", "exec claude");
+        assert_eq!(
+            script,
+            "WINCMUX_HOOK_TOKEN='fixture'; WINCMUX_HOOK_TTY=$(tty 2>/dev/null) || WINCMUX_HOOK_TTY=; export WINCMUX_HOOK_TOKEN WINCMUX_HOOK_TTY; exec claude"
+        );
+        let hook = hook_command("claude", "UserPromptSubmit");
+        assert!(hook["command"]
+            .as_str()
+            .unwrap()
+            .contains(r#""${WINCMUX_HOOK_TTY:-/dev/tty}""#));
+    }
     #[test]
     fn merge_preserves_other_hooks_and_is_idempotent() {
         let mut value = json!({"permissions":{"allow":["Bash(ls)"]},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo existing"}]}]}});
@@ -253,12 +324,12 @@ mod tests {
         assert!(stream.feed(b"ordinary\x1b]7502;sec").is_empty());
         assert_eq!(
             stream.feed(b"ret;codex;Stop\x07"),
-            vec![("Stop".into(), None, None)]
+            vec![("Stop".into(), None, None, None)]
         );
         let id = "5aa68522-d211-4803-b291-357338a846ad";
         assert_eq!(
             stream.feed(format!("\x1b]7502;secret;codex;Stop;6869;{id}\x07").as_bytes()),
-            vec![("Stop".into(), Some("hi".into()), Some(id.into()))]
+            vec![("Stop".into(), Some("hi".into()), Some(id.into()), None)]
         );
         assert!(stream
             .feed(b"\x1b]7502;wrong;codex;Stop\x07\x1b]7502;secret;claude;Stop\x07")
@@ -266,6 +337,36 @@ mod tests {
         assert!(stream
             .feed(b"\x1b]7502;secret;codex;Unknown\x07")
             .is_empty());
+    }
+
+    #[test]
+    fn prompt_frame_preserves_multiline_text_and_distinguishes_legacy_excerpts() {
+        let mut stream = HookStream::new("secret".into(), "claude".into());
+        let prompt = format!("  첫 줄\n{}\n마지막 줄  ", "한글".repeat(500));
+        let hex = prompt
+            .bytes()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let id = "5aa68522-d211-4803-b291-357338a846ad";
+        let frame = format!("\x1b]7502;secret;claude;UserPromptSubmit;{hex};{id};full\x07");
+        let events = frame
+            .as_bytes()
+            .chunks(1000)
+            .flat_map(|chunk| stream.feed(chunk))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            events,
+            vec![(
+                "UserPromptSubmit".into(),
+                Some(prompt),
+                Some(id.into()),
+                Some(false)
+            )]
+        );
+        assert_eq!(
+            stream.feed(b"\x1b]7502;secret;claude;UserPromptSubmit;6869;\x07"),
+            vec![("UserPromptSubmit".into(), Some("hi".into()), None, None)]
+        );
     }
 
     #[test]
@@ -295,7 +396,7 @@ mod tests {
             assert!(stream.feed(&valid.as_bytes()[..15]).is_empty());
             assert_eq!(
                 stream.feed(&valid.as_bytes()[15..]),
-                vec![("PermissionRequest".into(), None, None)]
+                vec![("PermissionRequest".into(), None, None, None)]
             );
         }
     }

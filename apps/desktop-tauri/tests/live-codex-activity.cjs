@@ -67,9 +67,9 @@ async function main() {
       assert.deepEqual(history.filter(r=>r.agent==="codex").map(r=>r.result),[next,marker]);
       const other = (await rpc("workspace.create",{name:"Other project",path:cwd,backend:"custom"})).workspace;
       await rpc("notify.push",{workspace_id:other.id,kind:"task_done",title:"Completed",body:"other project result"});
-      await page.eval("document.querySelector('.task-history > button').click()");
+      await page.eval("document.querySelector('.task-scope [data-value=all]').click()");
       await until(()=>page.eval("document.querySelector('.task-history').textContent.includes('other project result')"),"all-workspace history");
-      await page.eval("document.querySelector('.task-history > button').click()");
+      await page.eval("document.querySelector('.task-scope [data-value=current]').click()");
       await until(()=>page.eval("document.querySelectorAll('.task-history article').length===2"),"selected workspace only");
       const png = await page.request("Page.captureScreenshot",{format:"png"});
       const shot = path.join(temp,"task-history.png");

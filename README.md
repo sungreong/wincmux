@@ -130,7 +130,7 @@ npm run test:runtime
 npm run test:lifecycle
 ```
 
-The x64 installer is generated under `apps/desktop-tauri/src-tauri/target/release/bundle/nsis/`. The UI smoke test uses the packaged build's executable and an isolated WebView2 profile.
+The Windows build stores versioned x64 installers and SHA-256 checksums in `artifacts/installers/`. See `latest.json` for the latest filename, size and hash. The UI smoke test uses the packaged build's executable and an isolated WebView2 profile.
 
 The database lives at `%APPDATA%\WinCMux-Tauri\wincmux.db`. To carry over a previous SQLite database, close both apps and copy it to that location. The Electron source is available at tag [v0.1.0](../../tree/v0.1.0).
 

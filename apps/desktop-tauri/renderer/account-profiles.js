@@ -12,16 +12,20 @@
   function profiles(ctx, tool) {
     return read(key(ctx.scope, tool), []);
   }
-  const environmentAccount = { id: null, name: "환경 계정" };
   const environmentKey = (ctx, tool) => key(ctx.scope, tool, "environment");
-  function hasEnvironmentAccount(ctx, tool) {
-    return read(environmentKey(ctx, tool), false) || Boolean(
-      read(renewalKey(ctx.scope, tool, null), {}).verified || snapshot(snapshotKey(ctx.scope, tool, null), identityTTL)?.authenticated
-    );
+  function environmentAccount(ctx, tool) {
+    const saved = read(environmentKey(ctx, tool), null);
+    const status = saved?.authenticated ? saved : snapshot(snapshotKey(ctx.scope, tool, null), identityTTL);
+    return status?.authenticated ? { id: null, name: status.email || "Environment account", loginEmail: status.email } : null;
+  }
+  function matchingProfile(rows, environment) {
+    const email = normalizeEmail(environment?.loginEmail);
+    return email ? rows.find(row => available(row) && normalizeEmail(row.loginEmail) === email) : undefined;
   }
   function accountRows(ctx, tool) {
     const rows = profiles(ctx, tool);
-    return !rows.length || hasEnvironmentAccount(ctx, tool) ? [environmentAccount, ...rows] : rows;
+    const environment = environmentAccount(ctx, tool);
+    return environment && !matchingProfile(rows, environment) ? [...rows, environment] : rows;
   }
   function catalogChanged(scope) {
     if (scope === "local") window.dispatchEvent(new Event("wincmux-local-account-catalog"));
@@ -38,7 +42,12 @@
       id: row.id, name: row.name, blocked: row.pending ? "pending" : row.mismatch ? "account_mismatch" : row.duplicate ? "duplicate_account" : null,
     }))]));
     const ctx = { scope: "local" };
-    return { entries, defaults, fallback: Object.fromEntries(providers.map(tool => [tool, fallbackDefault(ctx, tool)])) };
+    const environment = Object.fromEntries(providers.flatMap(tool => {
+      const row = accountRows(ctx, tool).find(profile => profile.id === null);
+      return row ? [[tool, row.name]] : [];
+    }));
+    const fallback = Object.fromEntries(providers.map(tool => [tool, accountRows(ctx, tool).find(available)?.id ?? null]));
+    return { entries, defaults, environment, fallback };
   }
   const monitoring = new Set();
   const normalizeEmail = value => typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -119,14 +128,20 @@
       const time = Date.now();
       if (lookups.get(cacheKey) !== entry) return result;
       if (!usage) {
-        if (id === null && result.authenticated && !read(environmentKey(ctx, tool), false)) {
-          localStorage.setItem(environmentKey(ctx, tool), "true");
-          catalogChanged(ctx.scope);
-        }
         if (!result.authenticated || (entry.value && result.email !== entry.value.email)) lookups.delete(key(ctx.scope,tool,id,true));
         saveSnapshot(storage,result.authenticated && result.email ? {
           authenticated:true,email:result.email,quota_scope:result.quota_scope,time
         } : null);
+        if (id === null && typeof result.authenticated === "boolean") {
+          const registration = environmentKey(ctx, tool);
+          const identity = result.authenticated ? { authenticated: true, email: normalizeEmail(result.email) } : null;
+          const serialized = JSON.stringify(identity);
+          if (localStorage.getItem(registration) !== serialized) {
+            localStorage.setItem(registration, serialized);
+            catalogChanged(ctx.scope);
+            window.dispatchEvent(new CustomEvent("wincmux-environment-account", { detail: { scope: ctx.scope, tool } }));
+          }
+        }
       }
       if (usage && result.state === "limited") {
         const until = time + Math.max(60,Number(result.retry_after) || 60)*1000;
@@ -187,6 +202,10 @@
       }
       if (staged) {
         const latest = profiles(ctx,tool);
+        const env = environmentAccount(ctx, tool);
+        if (env && configuredDefault(ctx, tool) === null && normalizeEmail(env.loginEmail) !== email) {
+          saveWorkspaceDefault(ctx, tool, null);
+        }
         latest.push({id,name:email,expected:email,loginEmail:email,identityChecked:true});
         localStorage.setItem(key(ctx.scope,tool),JSON.stringify(latest));
         catalogChanged(ctx.scope);
@@ -238,7 +257,7 @@
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => {
       if (!renewalNotices.size) return;
-      const host = [...document.querySelectorAll("dialog[open]")].at(-1) || document.body;
+      const host = [...document.querySelectorAll("dialog:modal")].at(-1) || document.body;
       // 관리 화면 행에 이미 만료·로그인 필요 상태가 보이면 같은 경고 토스트로 탭을 덮지 않는다.
       if (host.classList?.contains("account-manager")) {
         renewalNotices.clear();
@@ -246,7 +265,7 @@
       }
       const t = window.wincmuxI18n.t;
       const message = [...renewalNotices.values()].map(({ scope, tool, profile, expired }) => [
-        scope && t(scope), tool, profile ?? t("Environment default account"),
+        scope && t(scope), tool, profile ?? t("Environment account"),
         t(expired ? "Authorization expired · sign in again" : "로그인 필요"),
       ].filter(Boolean).join(" · ")).join("\n");
       window.wincmuxToast.show(message, "warning", host);
@@ -261,9 +280,13 @@
     trigger.append(badge);
     const label = trigger.getAttribute("aria-label") || trigger.textContent.trim();
     const t = window.wincmuxI18n.t;
-    const candidates = ctx => providers.flatMap(tool => [environmentAccount, ...profiles(ctx, tool)]
-      .filter(row => row === environmentAccount || (row.id && row.identityChecked && !row.pending && !row.duplicate))
-      .map(row => ({ tool, row, storage: renewalKey(ctx.scope, tool, row.id) })));
+    const candidates = (ctx, discover = false) => providers.flatMap(tool => {
+      const rows = accountRows(ctx, tool);
+      if (discover && !rows.some(row => row.id === null)) rows.push({ id: null, discovery: true });
+      return rows
+      .filter(row => !row.id || (row.identityChecked && available(row)))
+      .map(row => ({ tool, row, storage: renewalKey(ctx.scope, tool, row.id) }));
+    });
     function paint() {
       const ctx = context();
       const count = ctx ? candidates(ctx).filter(({storage}) => read(storage, {}).needed).length : 0;
@@ -279,7 +302,7 @@
       if (!ctx || running) return;
       running = true;
       try {
-        for (const { tool, row, storage } of candidates(ctx)) {
+        for (const { tool, row, storage } of candidates(ctx, true)) {
           if (context()?.scope !== ctx.scope) break;
           if (read(storage, {}).next > Date.now()) continue;
           await navigator.locks.request(storage, { ifAvailable: true }, async lock => {
@@ -291,6 +314,10 @@
               const request = (tool, id, usage) => probe(ctx, tool, id, usage);
               const status = await cachedProbe(ctx, tool, row.id, false, request);
               if (context()?.scope !== ctx.scope) return;
+              if (row.discovery && !accountRows(ctx, tool).some(profile => profile.id === null)) {
+                localStorage.setItem(storage, JSON.stringify({ next: Date.now() + renewalInterval }));
+                return;
+              }
               const email = normalizeEmail(status.email);
               if (status.state === "signed_out" || (status.authenticated && email && row.expected && email !== normalizeEmail(row.expected))) {
                 state = "signed_out";
@@ -330,19 +357,17 @@
     setInterval(refresh, 60000);
     refresh();
   }
-  function fallbackDefault(ctx, tool) {
-    return accountRows(ctx, tool).find(available)?.id ?? null;
-  }
-  function configuredDefault(ctx, tool, id) {
-    return id === null && !hasEnvironmentAccount(ctx, tool) ? fallbackDefault(ctx, tool) : id;
+  function configuredDefault(ctx, tool, id = read(key(ctx.scope, ctx.workspace, tool), undefined)) {
+    const rows = accountRows(ctx, tool).filter(available);
+    if (rows.some(row => row.id === id)) return id;
+    if (id === null) {
+      const named = matchingProfile(rows, environmentAccount(ctx, tool));
+      if (named) return named.id;
+    }
+    return rows[0]?.id ?? null;
   }
   function defaults(ctx) {
-    return Object.fromEntries(providers.map(tool => {
-      const storage = key(ctx.scope, ctx.workspace, tool);
-      const saved = localStorage.getItem(storage);
-      if (saved !== null) return [tool, configuredDefault(ctx, tool, JSON.parse(saved))];
-      return [tool, fallbackDefault(ctx, tool)];
-    }));
+    return Object.fromEntries(providers.map(tool => [tool, configuredDefault(ctx, tool)]));
   }
   function saveWorkspaceDefault(ctx, tool, id) {
     localStorage.setItem(key(ctx.scope, ctx.workspace, tool), JSON.stringify(id));
@@ -481,7 +506,12 @@
     const node = element("select");
     node.setAttribute("aria-label", names[tool] + " 프로필");
     for (const row of accountRows(ctx, tool).filter(available)) node.add(new Option(row.name, row.id ?? ""));
-    if (!node.options.length) node.add(new Option("환경 계정", ""));
+    if (!node.options.length) {
+      const empty = new Option(window.wincmuxI18n.t("No registered profiles."), "");
+      empty.disabled = true;
+      node.add(empty);
+      node.disabled = true;
+    }
     if (current && !Array.from(node.options).some(option => option.value === current)) {
       const option = new Option(alias(ctx, tool, current), current);
       option.disabled = true;
@@ -502,7 +532,9 @@
     });
     body.append(element("p", "새로 여는 터미널부터 적용됩니다."), button("저장", () => {
       for (const [tool, select] of fields) {
-        if (!select.selectedOptions[0]?.disabled) saveWorkspaceDefault(ctx, tool, select.value || null);
+        if (!select.disabled && !select.selectedOptions[0]?.disabled && (select.value || null) !== defaults(ctx)[tool]) {
+          saveWorkspaceDefault(ctx, tool, select.value || null);
+        }
       }
       catalogChanged(ctx.scope);
       box.close();
@@ -519,8 +551,10 @@
       if (box.open && detail.scope===ctx.scope && (currentTab==="all" || currentTab===detail.tool) && !body.querySelector("form")) render(currentTab);
     };
     window.addEventListener("wincmux-profile-added",onAdded);
+    window.addEventListener("wincmux-environment-account",onAdded);
     box.addEventListener("close",()=>{
       window.removeEventListener("wincmux-profile-added",onAdded);
+      window.removeEventListener("wincmux-environment-account",onAdded);
       profileActionMenu.hide();
     },{once:true});
     async function openLogin(tool, id, email) {
@@ -562,7 +596,7 @@
       const trigger = event.currentTarget;
       trigger.disabled = true;
       try {
-        if (!hasEnvironmentAccount(ctx, tool)) await probeEnvironment(ctx, tool, probe);
+        await probeEnvironment(ctx, tool, probe);
         if (!box.open) return;
         const pendingKey = signInKey(ctx,tool);
         const id = await navigator.locks.request(key(ctx.scope,tool),()=>{
@@ -626,9 +660,13 @@
           }
           if (refs.length) {
             const label = element("label", "기본값을 사용하는 워크스페이스 " + refs.length + "개 · 대체 프로필");
-            replacement = chooser(ctx,tool,null);
+            replacement = chooser(ctx,tool,configuredDefault(ctx, tool));
             Array.from(replacement.options).find(opt=>opt.value===row.id)?.remove();
-            label.append(replacement); form.append(label);
+            if (replacement.options.length) {
+              if (replacement.selectedIndex === -1) replacement.selectedIndex = 0;
+              label.append(replacement);
+              form.append(label);
+            }
           }
           form.append(element("p", "실행 중인 작업과 인증 파일은 유지됩니다."));
         }
@@ -690,12 +728,13 @@
         if (tool === "all") panel.append(heading);
         body.append(panel);
         const rows = accountRows(ctx, provider);
-        if (!rows.includes(environmentAccount)) {
-          uncached.push(async () => {
-            if (await probeEnvironment(ctx, provider, probe) && tabs.isConnected) render(currentTab);
-          });
+        if (!rows.some(row => row.id === null) && !environmentAccount(ctx, provider)) {
+          uncached.push(() => probeEnvironment(ctx, provider, probe));
         }
-        const defaultId = defaults(ctx)[provider];
+        if (!rows.length) {
+          panel.append(Object.assign(element("p", "No registered profiles."), { className: "account-manager-hint" }));
+        }
+        const defaultId = configuredDefault(ctx, provider);
         for (const row of rows) {
           const item = element("article");
           item.className = "account-usage-row";
@@ -761,16 +800,16 @@
           const login = loginButton(provider, row);
           login.hidden = !row.pending;
           actions.append(readUsage, login);
-          if (!overviewMode && !isDefault && available(row)) {
+          if (!isDefault && available(row)) {
             const useAsDefault = button("Use as default profile", () => {
               if (!accountRows(ctx, provider).some(profile => profile.id === row.id && available(profile))) {
-                render(provider);
+                render(tool);
                 return;
               }
               saveWorkspaceDefault(ctx, provider, row.id);
               catalogChanged(ctx.scope);
-              render(provider);
-              body.querySelector(".profile-default")?.focus();
+              render(tool);
+              body.querySelector(`.quota-provider.${provider} .profile-default`)?.focus();
             });
             useAsDefault.dataset.action = "set-default";
             compactAction(useAsDefault, "star");
@@ -861,6 +900,11 @@
                 const result = await inspect(ctx,provider,row.id,probe,status);
                 if (!item.isConnected) return;
                 if (!result) return;
+                const nextRows = accountRows(ctx, provider);
+                if (nextRows.length !== rows.length || configuredDefault(ctx, provider) !== defaultId) {
+                  render(tool);
+                  return;
+                }
                 const saved = profiles(ctx,provider).find(p=>p.id===row.id);
                 if (saved?.duplicate) {
                   applyIdentity(row.name, status.email);
@@ -984,7 +1028,8 @@
     (body.querySelector('button[aria-pressed="true"]') ?? body.querySelector("button"))?.focus();
   }
   function alias(ctx, tool, id) {
-    return profiles(ctx, tool).find(row => row.id === id)?.name ?? (id ? "해제된 프로필" : environmentAccount.name);
+    return id ? profiles(ctx, tool).find(row => row.id === id)?.name ?? "해제된 프로필"
+      : environmentAccount(ctx, tool)?.name ?? "Environment account";
   }
   function renderPaneTrigger(button, ctx, tool, id) {
     const profileName = alias(ctx, tool, id);

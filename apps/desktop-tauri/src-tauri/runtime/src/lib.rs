@@ -5,6 +5,7 @@ pub mod core;
 pub mod detector;
 pub mod followups;
 pub mod hook_config;
+pub mod input_history;
 pub mod layout;
 pub mod pipe;
 pub mod platform;

@@ -1,6 +1,7 @@
 use crate::{
     detector::{missing_conversation, Conversation, Notice, Resume},
     followups, hook_config,
+    input_history::{self, SubmissionAcks},
     reminders::{self, LimitDetector},
     screen::PromptAgent,
     store::{self, id, text, Result, NOW},
@@ -12,7 +13,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{mpsc, Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -56,6 +57,9 @@ struct LiveSession {
     quota: LimitDetector,
     hook_token: String,
     hook_anchor: Option<(u32, u64)>,
+    history_acks: SubmissionAcks,
+    /// PTY output offset just before the latest Enter, for hook-observed prompts.
+    last_enter: Option<(usize, Instant)>,
 }
 
 #[derive(Default)]
@@ -94,6 +98,7 @@ pub struct Core {
     sessions: Mutex<Sessions>,
     changes: Mutex<()>,
     subscribers: Mutex<HashMap<String, (Filter, Sink)>>,
+    input_jumps: Mutex<HashMap<String, mpsc::Sender<Value>>>,
     git: Mutex<GitSchedule>,
 }
 
@@ -115,6 +120,7 @@ impl Core {
             sessions: Mutex::default(),
             changes: Mutex::default(),
             subscribers: Mutex::default(),
+            input_jumps: Mutex::default(),
             git: Mutex::default(),
         });
         let weak = Arc::downgrade(&core);
@@ -421,10 +427,57 @@ impl Core {
                 Ok(ok)
             }
             "session.snapshot" => {
-                let terminal = self.terminal(text(&p, "session_id")?)?;
+                let session_id = text(&p, "session_id")?;
+                let terminal = self.terminal(session_id)?;
                 let mut snapshot = terminal.history.lock().unwrap().snapshot();
+                let end = snapshot["end_offset"].as_u64().unwrap_or(0) as usize;
+                let offsets = input_history::anchors(&self.db.lock().unwrap(), session_id, 0, end)?;
+                for field in ["history_anchors", "screen_anchors"] {
+                    if let Some(anchors) = snapshot[field].as_array_mut() {
+                        anchors.retain(|anchor| {
+                            anchor[0]
+                                .as_i64()
+                                .is_some_and(|offset| offsets.binary_search(&offset).is_ok())
+                        });
+                    }
+                }
                 snapshot["windows_pty"] = crate::platform::windows_pty();
                 Ok(snapshot)
+            }
+            "input_history.jump" => {
+                let workspace_id = text(&p, "workspace_id")?;
+                let entry_id = p["entry_id"]
+                    .as_i64()
+                    .filter(|id| *id > 0)
+                    .ok_or("Select a sent input.")?;
+                let entry =
+                    input_history::jump_entry(&self.db.lock().unwrap(), workspace_id, entry_id)?;
+                let request_id = id();
+                let (sender, receiver) = mpsc::channel();
+                {
+                    let mut jumps = self.input_jumps.lock().unwrap();
+                    if jumps.len() >= 8 {
+                        return Err("Too many input history jumps are pending.".into());
+                    }
+                    jumps.insert(request_id.clone(), sender);
+                }
+                self.emit(
+                    "input_history.jump_requested",
+                    json!({
+                        "workspace_id":workspace_id, "request_id":request_id, "entry":entry
+                    }),
+                );
+                let result = receiver.recv_timeout(Duration::from_secs(6));
+                self.input_jumps.lock().unwrap().remove(&request_id);
+                Ok(result.unwrap_or_else(|_| json!({"status":"window_unavailable"})))
+            }
+            "input_history.jump.complete" => {
+                let request_id = text(&p, "request_id")?;
+                if let Some(sender) = self.input_jumps.lock().unwrap().remove(request_id) {
+                    let _ = sender
+                        .send(json!({"status":text(&p, "status")?, "pane_name":p["pane_name"]}));
+                }
+                Ok(ok)
             }
             "session.screen_text" => {
                 let terminal = self.terminal(text(&p, "session_id")?)?;
@@ -456,7 +509,7 @@ impl Core {
                             state["agent_process_attached"] = json!(anchor.is_some());
                             let provider = anchor
                                 .and_then(|(pid, _)| crate::platform::process_identity(pid))
-                                .map(|identity| PromptAgent::from_program(&identity.image))
+                                .map(|identity| identity.prompt_agent())
                                 .filter(|agent| *agent != PromptAgent::Unknown)
                                 .unwrap_or(live.prompt_agent);
                             state["agent_process_provider"] = json!(provider.id());
@@ -568,7 +621,7 @@ impl Core {
                 let hook_started = p["hook_started"]
                     .as_u64()
                     .ok_or("missing hook process start")?;
-                let (workspace, notice, resumed) = {
+                let (workspace, notice, resumed, recorded) = {
                     let mut sessions = self.sessions.lock().unwrap();
                     let live = sessions
                         .running
@@ -597,14 +650,70 @@ impl Core {
                     }
                     let workspace = live.terminal.workspace.clone();
                     let was_blocked = live.detector.snapshot()["state"] == "blocked";
-                    let notice = live.detector.reporting_hook(
+                    let report = live.detector.reporting_hook(
                         provider,
                         event,
                         agent_id,
                         turn_id,
                         p["excerpt"].as_str(),
-                    )?;
-                    if provider == "cursor-agent" {
+                    );
+                    let status_updated = report.is_ok();
+                    let notice = match report {
+                        Ok(notice) => notice,
+                        // The process and PTY were already checked above. Keep the
+                        // submitted input even when the status tracker rejects a stale identity.
+                        Err(_)
+                            if event == "UserPromptSubmit" && p["submitted_prompt"].is_string() =>
+                        {
+                            None
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
+                    if status_updated && event == "UserPromptSubmit" {
+                        if let Some(prompt) = p["submitted_prompt"].as_str() {
+                            live.detector.note_managed_request(prompt);
+                        }
+                    }
+                    if matches!(event, "SessionStart" | "SessionEnd") {
+                        live.history_acks.clear();
+                    }
+                    let enter_offset = if event == "UserPromptSubmit" {
+                        live.last_enter
+                            .take()
+                            .filter(|(_, at)| at.elapsed() < Duration::from_secs(30))
+                            .map(|(offset, _)| offset)
+                    } else {
+                        None
+                    };
+                    let recorded = if event == "UserPromptSubmit" {
+                        match (p["submitted_prompt"].as_str(), p["input_event_id"].as_str()) {
+                            (Some(prompt), Some(event_id))
+                                if !status_updated
+                                    || !live
+                                        .history_acks
+                                        .consume(prompt, p["prompt_truncated"] == true) =>
+                            {
+                                let mut input = json!({
+                                    "workspace_id":workspace,"session_id":sid,"event_id":event_id,
+                                    "provider":provider,"conversation_id":agent_id,"prompt":prompt,
+                                    "truncated":p["prompt_truncated"]
+                                });
+                                if let Some(offset) = enter_offset {
+                                    input["output_offset"] = json!(offset);
+                                }
+                                if let Some(profile) =
+                                    input_history::profile_binding(&live.account_profiles, provider)
+                                {
+                                    input["profile_id"] = profile;
+                                }
+                                input_history::record(&self.db.lock().unwrap(), &input).is_ok()
+                            }
+                            _ => false,
+                        }
+                    } else {
+                        false
+                    };
+                    if status_updated && provider == "cursor-agent" {
                         live.prompt_agent = if event == "SessionEnd" {
                             PromptAgent::Unknown
                         } else {
@@ -618,13 +727,22 @@ impl Core {
                             .agent_prompt_state(live.prompt_agent);
                         live.detector.observe_screen(prompt);
                     }
-                    live.hook_anchor = (event != "SessionEnd").then_some(anchor);
+                    if status_updated {
+                        live.hook_anchor = (event != "SessionEnd").then_some(anchor);
+                    }
                     (
                         workspace,
                         notice,
                         was_blocked && live.detector.snapshot()["state"] != "blocked",
+                        recorded,
                     )
                 };
+                if recorded {
+                    self.emit(
+                        "input_history.changed",
+                        json!({"workspace_id":workspace,"session_id":sid}),
+                    );
+                }
                 self.publish_agent(sid);
                 if resumed {
                     let ids = {
@@ -854,20 +972,82 @@ impl Core {
                 if input.len() > 8 * 1024 * 1024 {
                     return Err("terminal input is too large".into());
                 }
-                let terminal = {
+                let mut history = p["history"].clone();
+                let (terminal, managed_saved) = {
                     let mut sessions = self.sessions.lock().unwrap();
                     let current = sessions
                         .running
                         .get_mut(session)
                         .ok_or("PTY session not attached")?;
+                    if history.is_object() {
+                        history["session_id"] = json!(session);
+                        history["workspace_id"] = json!(current.terminal.workspace);
+                        // Profile identity comes from the launch, never from the caller.
+                        history.as_object_mut().map(|history| {
+                            history.remove("profile_id");
+                            history.remove("output_offset");
+                        });
+                        if history["provider"] != "shell" {
+                            if let Some((provider, conversation)) = current.detector.hook_binding()
+                            {
+                                history["conversation_id"] = json!(conversation);
+                                history["provider"] = json!(provider);
+                            }
+                            if let Some(profile) = input_history::profile_binding(
+                                &current.account_profiles,
+                                history["provider"].as_str().unwrap_or_default(),
+                            ) {
+                                history["profile_id"] = profile;
+                            }
+                        }
+                    }
                     current.detector.input(input);
                     current.quota.input(input);
-                    Arc::clone(&current.terminal)
+                    let terminal = Arc::clone(&current.terminal);
+                    if input.ends_with('\r') {
+                        let offset = terminal.history.lock().unwrap().mark_input();
+                        current.last_enter = Some((offset, Instant::now()));
+                        if history.is_object() {
+                            history["output_offset"] = json!(offset);
+                        }
+                    }
+                    // The provider hook takes this same session lock. Keep a
+                    // managed Enter and its receipt together even for a fast hook.
+                    let saved = if input.ends_with('\r') && history["prompt"].is_string() {
+                        let track_echo = input == "\r" && history["provider"] != "shell";
+                        terminal.write(input)?;
+                        if let Some(prompt) = history["prompt"].as_str().filter(|_| track_echo) {
+                            current.detector.note_managed_request(prompt);
+                        }
+                        let saved =
+                            input_history::record(&self.db.lock().unwrap(), &history).is_ok();
+                        if let Some(prompt) =
+                            history["prompt"].as_str().filter(|_| saved && track_echo)
+                        {
+                            current.history_acks.expect(prompt);
+                        }
+                        Some(saved)
+                    } else {
+                        None
+                    };
+                    (terminal, saved)
                 };
-                terminal.write(input)?;
+                let history_saved = if managed_saved.is_none() {
+                    terminal.write(input)?;
+                    (history.is_object() && input.ends_with('\r'))
+                        .then(|| input_history::record(&self.db.lock().unwrap(), &history).is_ok())
+                } else {
+                    managed_saved
+                };
+                if history_saved == Some(true) {
+                    self.emit(
+                        "input_history.changed",
+                        json!({"workspace_id":terminal.workspace,"session_id":session}),
+                    );
+                }
                 self.publish_agent(session);
                 self.git.lock().unwrap().terminal_activity = Some(Instant::now());
-                Ok(ok)
+                Ok(history_saved.map_or(ok, |saved| json!({"ok":true,"history_saved":saved})))
             }
             "session.resize" => {
                 let cols = dimension(&p, "cols")?;
@@ -904,9 +1084,17 @@ impl Core {
                 } else {
                     (String::new(), 0, 0)
                 };
-                Ok(
-                    json!({"start_offset":end-output.len(),"output":output,"end_offset":end,"available_end_offset":available}),
-                )
+                let start = end - output.len();
+                let mut result = json!({"start_offset":start,"output":output,"end_offset":end,"available_end_offset":available});
+                if method == "session.tail" && p["include_input_anchors"] == true {
+                    result["input_anchors"] = json!(input_history::anchors(
+                        &self.db.lock().unwrap(),
+                        sid,
+                        start,
+                        end
+                    )?);
+                }
+                Ok(result)
             }
             "session.close" => {
                 let _change = self.changes.lock().unwrap();
@@ -970,9 +1158,19 @@ impl Core {
                 Ok(ok)
             }
             "notify.push" => self.notify(p),
+            "notify.hide" | "notify.restore" => {
+                let result = store::dispatch(&self.db.lock().unwrap(), method, &p)?;
+                self.emit("notify.history_changed", p);
+                Ok(result)
+            }
             "notify.read_batch" | "notify.mark_read" | "notify.clear" => {
                 let result = store::dispatch(&self.db.lock().unwrap(), method, &p)?;
                 self.emit("notify.read_changed", p);
+                Ok(result)
+            }
+            "input_history.hide" | "input_history.restore" => {
+                let result = store::dispatch(&self.db.lock().unwrap(), method, &p)?;
+                self.emit("input_history.changed", p);
                 Ok(result)
             }
             "conversation.list" | "conversation.resolve" => {
@@ -1126,6 +1324,8 @@ impl Core {
                 quota: LimitDetector::new(cmd, &args),
                 hook_token,
                 hook_anchor: None,
+                history_acks: SubmissionAcks::default(),
+                last_enter: None,
             },
         );
         self.emit(
@@ -1684,9 +1884,7 @@ impl Core {
         }
         if terminal_mode {
             let detected = crate::platform::process_identity(anchor.0)
-                .map_or(PromptAgent::Unknown, |identity| {
-                    PromptAgent::from_program(&identity.image)
-                });
+                .map_or(PromptAgent::Unknown, |identity| identity.prompt_agent());
             if detected != PromptAgent::Unknown && detected != live.prompt_agent {
                 live.prompt_agent = detected;
                 let state = live
@@ -1786,6 +1984,7 @@ impl Core {
         } else {
             Ok(())
         };
+        let mut enter_offset = None;
         let outcome = if let Err(err) = cleared {
             Err(err)
         } else if !alive() || (terminal_mode && (!force || has_draft) && !prompt_state().empty) {
@@ -1793,7 +1992,15 @@ impl Core {
         } else if let Err(err) = terminal.write(&format!("\x1b[200~{prompt}\x1b[201~")) {
             Err(format!("paste failed: {err}"))
         } else {
-            std::thread::sleep(Duration::from_millis(70));
+            let image_prompt = prompt.contains(r".wincmux\input-assets\images\")
+                || prompt.contains(".wincmux/input-assets/images/");
+            // Match the local composer delay for Codex's paste handling on ConPTY.
+            let delay = if image_prompt && prompt_agent == PromptAgent::Codex {
+                800
+            } else {
+                70
+            };
+            std::thread::sleep(Duration::from_millis(delay));
             let mut sessions = self.sessions.lock().unwrap();
             let valid = alive()
                 && sessions.running.get(sid).is_some_and(|live| {
@@ -1818,15 +2025,20 @@ impl Core {
             if !valid {
                 Err("terminal state changed after paste; check its draft before retrying".into())
             } else {
+                enter_offset = Some(terminal.history.lock().unwrap().mark_input());
                 let result = terminal
                     .write("\r")
                     .map_err(|err| format!("submit uncertain: {err}"));
                 if result.is_ok() {
                     if let Some(live) = sessions.running.get_mut(sid) {
+                        live.history_acks.expect(prompt);
                         if terminal_mode {
                             live.detector.scheduled_terminal_input();
                         } else {
                             live.detector.scheduled_input();
+                        }
+                        if !force {
+                            live.detector.note_managed_request(prompt);
                         }
                     }
                 }
@@ -1852,7 +2064,31 @@ impl Core {
             outcome.is_ok(),
             result,
             chrono::Utc::now().timestamp(),
+            prompt_agent.id(),
         )?;
+        if let (true, Some(offset)) = (outcome.is_ok(), enter_offset) {
+            let _ = input_history::bind_output_offset(
+                &self.db.lock().unwrap(),
+                &format!("followup:{id}"),
+                offset,
+            );
+        }
+        if outcome.is_ok() {
+            let profiles = self
+                .sessions
+                .lock()
+                .unwrap()
+                .running
+                .get(sid)
+                .map(|live| live.account_profiles.clone());
+            if let Some(profiles) = profiles {
+                let _ = input_history::bind_profile(
+                    &self.db.lock().unwrap(),
+                    &format!("followup:{id}"),
+                    &profiles,
+                );
+            }
+        }
         self.publish_agent(sid);
         self.emit(
             "followup.changed",
@@ -1870,7 +2106,7 @@ impl Core {
     ) -> Result<()> {
         let db = self.db.lock().unwrap();
         if followups::claim(&db, id, now)? {
-            followups::finish(&db, id, false, reason, now)?;
+            followups::finish(&db, id, false, reason, now, "")?;
             self.emit(
                 "followup.changed",
                 json!({"workspace_id":workspace,"id":id}),
@@ -1905,7 +2141,7 @@ impl Core {
             match reminders::fire_due(&db, chrono::Utc::now().timestamp()) {
                 Ok(mut due) => {
                     let changed = !due.is_empty();
-                    due.extend(store::rows(&db,"SELECT * FROM notifications WHERE kind='reminder_due' AND delivered_at IS NULL AND suppressed=0 ORDER BY created_at DESC LIMIT 300",[]).unwrap_or_default());
+                    due.extend(store::rows(&db,"SELECT * FROM notifications WHERE kind='reminder_due' AND delivered_at IS NULL AND suppressed=0 AND hidden_by IS NULL ORDER BY created_at DESC LIMIT 300",[]).unwrap_or_default());
                     (due, changed)
                 }
                 Err(err) => {
@@ -1952,7 +2188,7 @@ impl Core {
         Ok(())
     }
 
-    fn announce(&self, sid: &str, workspace: &str, notice: Notice) -> Result<Value> {
+    fn announce(&self, sid: &str, workspace: &str, mut notice: Notice) -> Result<Value> {
         let target = self
             .sessions
             .lock()
@@ -1962,12 +2198,28 @@ impl Core {
             .and_then(|live| {
                 let detector = live.detector.snapshot();
                 let provider = &detector["work_provider"];
+                if matches!(notice.kind, "task_done" | "agent_error") {
+                    let tool = provider
+                        .as_str()
+                        .or_else(|| {
+                            let known = live.prompt_agent.id();
+                            if !known.is_empty() {
+                                return Some(known);
+                            }
+                            crate::platform::terminal_agent_anchor(live.terminal.pid)
+                                .and_then(|(pid, _)| crate::platform::process_identity(pid))
+                                .map(|identity| identity.prompt_agent().id())
+                        })
+                        .unwrap_or_default();
+                    notice.identify_agent(tool);
+                }
                 store::resume_context(
                     provider,
                     &detector["conversation_id"],
                     &live.account_profiles[provider.as_str().unwrap_or_default()],
                 )
             });
+        notice.identify_agent("");
         self.notify(json!({"workspace_id":workspace,"session_id":sid,"title":notice.title,"body":notice.body,
             "task_report":notice.task_report,"resume_context":target,"kind":notice.kind,"source_kind":notice.source,"source":format!("core-{}",notice.source),
             "level":if notice.kind == "task_done" {"success"} else if notice.kind == "agent_error" {"error"} else {"info"},

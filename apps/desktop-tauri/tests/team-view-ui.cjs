@@ -48,7 +48,300 @@ async function test() {
       fs.mkdirSync(project);
       const id = await page.eval("rpc('workspace.create'," + JSON.stringify({name,path:project,backend:"custom"}) + ").then(r=>r.workspace.id)");
       await page.eval("loadWorkspaces().then(()=>switchWorkspace(" + JSON.stringify(id) + "))");
+      await until(()=>page.eval(`state.selectedWorkspaceId===${JSON.stringify(id)} && !workspaceTransition.switchInFlight &&
+        leafPanes().some(p=>p.pane_id===state.selectedPaneId) && state.paneCards.has(state.selectedPaneId)`),"selected workspace pane ready");
       return id;
+    }
+    if (process.argv.includes("--empty-return")) {
+      const selected = await workspace("Empty return");
+      await page.eval(`window.teamTransitions=[];
+        new MutationObserver(records=>teamTransitions.push(...records.map(r=>r.oldValue)))
+          .observe(document.querySelector('#teamView'),{attributes:true,attributeFilter:['hidden'],attributeOldValue:true});
+        window.initialTerminal=document.querySelector('#paneSurface .pane-leaf');
+        if (${process.argv.includes('--dormant')}) {
+          state.dormantPaneSessions[initialTerminal.dataset.paneId]={session_id:crypto.randomUUID()};
+        }
+        document.querySelector('#teamMode').click()`);
+      await until(()=>page.eval("document.querySelector('#teamRail').textContent.includes('Empty return')"),'empty team loaded');
+      await page.eval("document.querySelector('[data-team-key=feed]').click()");
+      assert.equal(await page.eval("document.querySelectorAll('#teamView .team-row').length"),0);
+      const captureReturn=async name=>{
+        if (!process.env.WINCMUX_VIEWER_SCREENSHOT_DIR || !process.argv.includes('--dormant')) return;
+        await require('./check-hidden-window.cjs')(page,child);
+        const shot=await page.request('Page.captureScreenshot',{format:'png'});
+        fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR,name+'.png'),Buffer.from(shot.data,'base64'));
+      };
+      await captureReturn('empty-team');
+      const clickTab=async id=>{
+        const point=await page.eval(`(()=>{const r=document.getElementById('${id}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+        for(const type of ["mousePressed","mouseReleased"]) await page.request("Input.dispatchMouseEvent",{type,...point,button:"left",clickCount:1});
+      };
+      for(let i=0;i<3;i++){
+        if(i) await clickTab("teamMode");
+        await page.eval("teamTransitions.length=0");
+        await clickTab("terminalMode");
+        await new Promise(resolve=>setTimeout(resolve,550));
+        const result=await page.eval(`[document.querySelector('#teamView').hidden,document.querySelector('#paneSurface').checkVisibility(),
+          state.selectedWorkspaceId,teamTransitions.length,initialTerminal===document.querySelector('#paneSurface .pane-leaf')]`);
+        assert.deepEqual(result,[true,true,selected,1,true]);
+      }
+      console.log("Empty team returned cleanly three times, same workspace and pane");
+      await captureReturn('terminal-return');
+      await clickTab("teamMode");
+      await page.eval("[...document.querySelectorAll('#teamRail [data-nav-kind=workspace]')].find(n=>n.textContent.includes('Empty return')).click()");
+      await clickTab("terminalMode");
+      await until(()=>page.eval("document.querySelector('#teamView').hidden && initialTerminal===document.querySelector('#paneSurface .pane-leaf')"),"selected workspace retained");
+      const other=await workspace("Second empty workspace");
+      await clickTab("teamMode");
+      await until(()=>page.eval("document.querySelector('#teamRail').textContent.includes('Second empty workspace')"),"second workspace loaded");
+      await page.eval("[...document.querySelectorAll('#teamRail [data-nav-kind=workspace]')].find(n=>n.textContent.includes('Empty return')).click()");
+      await clickTab("terminalMode");
+      await until(()=>page.eval(`document.querySelector('#teamView').hidden && state.selectedWorkspaceId===${JSON.stringify(selected)}`),"switch to selected empty workspace");
+      assert.notEqual(other, selected);
+      console.log('Explicit empty workspace navigation verified');
+      return;
+    }
+    if (process.argv.includes("--pane-overview")) {
+      await workspace("Compact panes");
+      await require("./pane-overview.cjs")(page,child);
+      return;
+    }
+    if (process.argv.includes("--remote-live-scope")) {
+      for (const mode of ['docker','ssh']) {
+        const isDocker = mode === 'docker';
+        await page.eval(`window.__TAURI__.core.invoke('open_${mode}_workspace')`);
+        remote = await connect(port, child, target=>target.url.includes('ssh-workspace.html') && target.url.includes('docker')===isDocker);
+        if (isDocker) {
+          const id = JSON.stringify(process.env.WINCMUX_ACTIVITY_CONTAINER);
+          await until(()=>remote.eval(`[...(document.querySelector('#container')?.options || [])].some(option=>option.value===${id})`),'Docker fixture');
+          await remote.eval(`(() => {
+            const select=document.querySelector('#container'); select.value=${id};
+            select.dispatchEvent(new Event('change',{bubbles:true}));
+            document.querySelector('#directory').value='/tmp'; document.querySelector('#targetForm').requestSubmit();
+          })()`);
+        } else {
+          const profile = {host:'127.0.0.1',user:'root',port:process.env.WINCMUX_ACTIVITY_SSH_PORT,identity:process.env.WINCMUX_ACTIVITY_SSH_KEY};
+          await until(()=>remote.eval("!!document.querySelector('#aliasHint')?.textContent"),'SSH profile form');
+          await remote.eval(`document.querySelector('#newSshMode').click();for(const [k,v] of Object.entries(${JSON.stringify(profile)}))document.getElementById(k).value=v;document.querySelector('#connectionForm').requestSubmit()`);
+          await until(()=>remote.eval("document.querySelector('#authDialog').open || !document.querySelector('#workspace').hidden"),'SSH connection');
+          if (await remote.eval("document.querySelector('#authDialog').open")) {
+            const fingerprint = await remote.eval("document.querySelector('#authFingerprint').textContent");
+            assert.ok(process.env.WINCMUX_ACTIVITY_SSH_FINGERPRINTS.split(' ').includes(fingerprint));
+            await remote.eval("document.querySelector('#authSubmit').click()");
+          }
+        }
+        await until(()=>remote.eval("!!document.querySelector('.pane .xterm-helper-textarea')"),mode+' terminal');
+        assert.equal(await remote.eval('window.__TAURI__.window.getCurrentWindow().isVisible()'),false);
+        await remote.eval("document.querySelector('#terminalRendererSettingsBtn').click();document.querySelector('#agentCommandManagerBtn').click()");
+        assert.ok(await remote.eval("!!document.querySelector('.agent-command-manager[open] .agent-command-reload svg')"),mode+" command manager");
+        await remote.eval("document.querySelector('.agent-manager-close').click()");
+        await remote.eval("document.querySelector('#workspaceAlerts').click();document.querySelector('#activityPicker button').click()");
+        const terminalId = await until(()=>remote.eval("JSON.parse(document.querySelector('#activityList [data-activity-id]')?.dataset.activityId || '[]')[2]"),mode+' terminal identity');
+        await remote.eval("document.querySelector('#closeWorkspaceAlerts').click()");
+        if (!isDocker) {
+          // BusyBox ash may still be reading the cursor-position reply after printing its first prompt.
+          const ready={id:terminalId,text:"\r"};
+          await until(()=>remote.eval("document.querySelector('.xterm-rows')?.textContent.includes('#')"),'SSH fixture shell prompt');
+          await until(async ()=>{
+            await remote.eval(`window.__TAURI__.core.invoke('ssh_workspace',{action:'terminal-input',params:${JSON.stringify(ready)}})`);
+            await new Promise(resolve=>setTimeout(resolve,400));
+            return remote.eval("document.querySelector('.xterm-rows')?.textContent.split('#').length>=3");
+          },'SSH fixture accepted input',6000);
+        }
+        const result = Buffer.from(`${mode} report ready`).toString('base64');
+        const send = (state, message) => {
+          const params = {id:terminalId,text:`printf '\\033]7501;state=${state}:msg=${message}\\007'\r`};
+          return remote.eval(`window.__TAURI__.core.invoke('ssh_workspace',{action:'terminal-input',params:${JSON.stringify(params)}})`);
+        };
+        await remote.eval("document.getElementById('teamMode').click()");
+        await until(()=>remote.eval("!!document.querySelector('.team-freshness time[datetime]')"),mode+' team inventory');
+        await remote.eval("document.querySelector('#terminalMode').click()");
+        await until(()=>remote.eval("document.querySelector('#teamView').hidden && document.querySelector('#panes').checkVisibility()"),mode+' plain terminal return');
+        await remote.eval("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
+        await remote.eval("document.querySelector('#teamMode').click()");
+        await remote.eval("document.querySelector('[data-team-key=feed]').click()");
+        await send('working',Buffer.from(`${mode} in progress`).toString('base64'));
+        await until(()=>remote.eval("!!document.querySelector('#teamView .team-status[data-state=working]')"),mode+' live working status').catch(async error=>{
+          await remote.eval("document.querySelector('#terminalMode').click()");
+          await new Promise(resolve=>setTimeout(resolve,300));
+          throw Error(error.message+' / '+await remote.eval("[document.querySelector('#sshStatus')?.textContent,document.querySelector('.xterm-rows')?.textContent?.slice(-400)].join(' | ')").catch(()=>''));
+        });
+        await remote.eval("document.querySelector('[data-team-key=cards]').click();document.querySelector('.team-card-open').click();document.querySelector('#teamRail [data-nav-kind=group]').click()");
+        await send('done',result);
+        await until(()=>remote.eval(`document.querySelector('.team-member-grid .team-detail')?.textContent.includes('${mode} report ready')`),mode+' completion in room card');
+        await require("./team-density-ui.cjs")(remote,child,mode);
+        await remote.eval("document.querySelector('.team-inspect').click()");
+        assert.equal(await remote.eval("document.querySelector('.team-timeline[open] textarea').disabled"),true,'shell cannot receive agent instructions');
+        await remote.eval("document.querySelector('[data-close-timeline]').click()");
+        await remote.eval("document.getElementById('workspaceSkillsBtn').click()");
+        await until(()=>remote.eval("!!document.querySelector('#workspaceSkillsDialog[open]:not([aria-busy])')"),mode+' shared skill manager');
+        assert.equal(await remote.eval("!!document.querySelector('[data-library-group-filter]')"),true);
+        console.log(`${mode}: live updates, room scope and shared skill filter verified.`);
+        if (process.env.WINCMUX_TEAM_MOCK_CLAUDE === '1') {
+          await remote.eval("document.querySelector('#workspaceSkillsDialog').close();document.querySelector('#newClaude').click()");
+          await until(()=>remote.eval("document.querySelector('#remoteHookDialog').open || !!document.querySelector('.team-row[data-state=working]')"),'mock Claude launch');
+          await remote.eval("if(document.querySelector('#remoteHookDialog').open)document.querySelector('#remoteHookRegister').click()");
+          await until(()=>remote.eval("!!document.querySelector('.team-row[data-state=working] .team-inspect')"),mode+' mock agent',12000).catch(async e=>{
+            throw Error(e.message+await remote.eval("document.body.innerText.slice(-900)"));
+          });
+          await remote.eval("document.querySelector('.team-row[data-state=working] .team-inspect').click()");
+          assert.equal(await remote.eval("document.querySelector('#teamMessage').disabled"),false);
+          await remote.eval("document.querySelector('#teamMessage').value='Review UI';document.querySelector('.team-timeline form').requestSubmit()");
+          await until(()=>remote.eval("!document.querySelector('#teamMessage').disabled"),'queue receipt');
+          assert.equal(await remote.eval("document.querySelector('#teamMessage').value"),'',await remote.eval("document.querySelector('.team-timeline footer').textContent"));
+          console.log(mode+' mock agent queue accepted');
+          await remote.eval("document.querySelector('[data-close-timeline]').click();document.querySelector('#terminalMode').click()");
+          await until(()=>remote.eval("document.querySelector('#compactPanes').checkVisibility()"),mode+' pane overview button');
+          await remote.eval("document.querySelector('#compactPanes').click();document.querySelector('.po-mode[data-view=table]').click()");
+          assert.ok(await remote.eval("!!document.querySelector('.po-table tr[data-status=working]')"),mode+' remote working row');
+          await remote.eval("document.querySelector('.po-table tr[data-status=working] .po-open').click()");
+          assert.equal(await remote.eval("document.querySelectorAll('#panes .po-expanded').length"),1);
+          await remote.eval("document.querySelector('#compactPanes').click();document.querySelector('.po-mode[data-view=cards]').click()");
+          assert.ok(await remote.eval("document.querySelector('.pane-overview').open && !!document.querySelector('.po-cards .po-open')"));
+          console.log(mode+' compact pane list and card verified');
+        }
+        remote.close();
+        remote = null;
+      }
+      return;
+    }
+    if (process.argv.includes("--live-scope")) {
+      const id = await workspace("Live team fixture");
+      const args = [path.join(__dirname,"agent-fixture.cjs"),"--work-report","--numbered-reports","--claude"];
+      const rpc = (method,params) => page.eval(`rpc(${JSON.stringify(method)},${JSON.stringify(params)})`);
+      const sid = await page.eval(`startSessionForPane(state.selectedPaneId,${JSON.stringify({force:true,cmd:process.execPath,args,cwd:temp,focusTerm:false})})`);
+      await until(async () => (await rpc('session.tail',{session_id:sid})).output.includes('AGENT_FIXTURE_READY'),'team agent ready');
+      const secondArgs = args.filter(arg=>arg!=='--claude');
+      const second = await page.eval(`(async () => {
+        const {second} = await splitPaneInternal(state.selectedPaneId,'horizontal',{autoStartIfMissing:false});
+        return startSessionForPane(second,${JSON.stringify({force:true,cmd:process.execPath,args:secondArgs,cwd:temp,focusTerm:false})});
+      })()`);
+      await until(async () => (await rpc('session.tail',{session_id:second})).output.includes('AGENT_FIXTURE_READY'),'second team agent ready');
+      const group = await page.eval(`rpc('group.create',${JSON.stringify({workspace_id:id,name:"Empty team group"})})`);
+      assert.ok(group.group.id);
+      await page.eval("loadPaneGroups()");
+      await page.eval("document.querySelector('#compactPanes').click();document.querySelector('.po-mode[data-view=table]').click()");
+      const send = event => rpc('session.write',{session_id:sid,data:`#hook:${event}#`});
+      await send('SessionStart');
+      await until(async ()=>(await rpc('session.tail',{session_id:sid})).output.includes('HOOK_EXIT:SessionStart:0'),'Claude started');
+      await send('UserPromptSubmit');
+      await until(()=>page.eval("document.querySelector('.po-table tbody tr[data-status=working]')?.textContent.includes('Request 1')"),'live request while compact table is open');
+      await page.eval("document.querySelector('.po-close').click();document.querySelector('#teamMode').click()");
+      await until(() => page.eval("!!document.querySelector('.team-freshness time[datetime]')"),"team inventory loaded");
+      await until(() => page.eval("!!document.querySelector('#teamView .team-status[data-state=working]')"),"working event reached the central feed");
+      await page.eval(`(() => {
+        const filters = document.querySelector('.team-filter-toggle');
+        if (filters.checkVisibility() && filters.getAttribute('aria-expanded')==='false') filters.click();
+        window.teamSearch=document.querySelector('.team-member-search input');
+        teamSearch.focus();
+        teamSearch.value='typing a draft';
+      })()`);
+      assert.equal(await page.eval('document.activeElement===teamSearch'),true,'search received focus');
+      await send('Stop');
+      await until(() => page.eval("!!document.querySelector('#teamView .team-status[data-state=done]')"),"completion rendered during search input");
+      assert.equal(await page.eval("document.activeElement===teamSearch && teamSearch.value==='typing a draft'"),true);
+      const secondTail = async () => (await rpc('session.tail',{session_id:second})).output;
+      await rpc('session.write',{session_id:second,data:'#hook:SessionStart#'});
+      await until(async ()=>(await secondTail()).includes('HOOK_EXIT:SessionStart:0'),'agent session started');
+      await rpc('session.write',{session_id:second,data:'#paste-on#'});
+      await until(async ()=>(await secondTail()).includes('PASTE_MODE_ON'),'agent input ready');
+      await rpc('session.write',{session_id:second,data:'#hook:UserPromptSubmit#'});
+      await until(() => page.eval("!!document.querySelector('#teamView .team-status[data-state=working]')"),"second member working");
+      await page.eval(`teamSearch.blur(); document.querySelector('[data-team-key=cards]').click();
+        [...document.querySelectorAll('.team-workspace-card')].find(card=>card.querySelector('.team-card-name').textContent==='Live team fixture').querySelector('.team-card-open').click()`);
+      assert.equal(await page.eval("document.querySelector('#teamRail [data-nav-kind=workspace][aria-current=true]').textContent.includes('Live team fixture')"),true);
+      assert.ok(await page.eval("document.querySelector('.team-card-detail .team-row .team-status[data-state=done]')?.checkVisibility()"));
+      assert.match(await page.eval("document.querySelector('.team-card-detail [data-state=done].team-row .team-work').textContent"),/Request 1.*Result 1/);
+      await page.eval("[...document.querySelectorAll('#teamRail [data-nav-kind=group]')].find(node=>!node.textContent.includes('Empty team group')).click()");
+      assert.equal(await page.eval("document.querySelector('.team-card-detail h2 .team-card-name').textContent===document.querySelector('#teamRail [aria-current=true] .team-nav-name').textContent"),true);
+      assert.equal(await page.eval("document.querySelectorAll('.team-member-grid .team-row').length"),2);
+      await require("./team-density-ui.cjs")(page,child,"local");
+      assert.equal(await page.eval("document.querySelector('.team-member-grid .team-row').dataset.state"),'working');
+      const providers = await page.eval(`[...document.querySelectorAll('.team-member-grid .team-tool')].map(node=>[node.textContent,node.querySelector('svg path')?.getAttribute('d')])`);
+      assert.deepEqual(providers.map(([name])=>name),['Codex','Claude Code']);
+      assert.ok(providers.every(([,glyph])=>glyph) && providers[0][1]!==providers[1][1]);
+      await page.eval(`(() => {
+        const picker = document.querySelector('.team-member-picker');
+        picker.value=[...picker.options].find(option=>option.textContent.includes('Claude')).value;
+        picker.dispatchEvent(new Event('change'));
+      })()`);
+      assert.equal(await page.eval("document.querySelectorAll('.team-member-grid .team-row').length"),1);
+      assert.equal(await page.eval("document.querySelector('.team-member-grid .team-row').dataset.state"),'done');
+      await page.eval("const picker=document.querySelector('.team-member-picker'); picker.value=''; picker.dispatchEvent(new Event('change'))");
+      const captureTeam = async name => {
+        if (!process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) return;
+        await require('./check-hidden-window.cjs')(page, child);
+        const shot = await page.request('Page.captureScreenshot',{format:'png'});
+        fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR,name+'.png'),Buffer.from(shot.data,'base64'));
+      };
+      await page.eval("document.querySelector('.team-row[data-state=done] .team-inspect').click()");
+      await until(()=>page.eval("document.querySelector('[data-team-history]').textContent.includes('Result 1')"),'Claude completion history');
+      await captureTeam('teammate-history');
+      await page.eval("document.querySelector('[data-close-timeline]').click(); document.querySelector('.team-row[data-state=working] .team-inspect').click()");
+      const signal = event => rpc('session.write',{session_id:second,data:'#hook:'+event+'#'});
+      await signal('PermissionRequest');
+      await until(()=>page.eval("document.querySelectorAll('[data-task-steps] li').length===2"),'input needed');
+      await signal('PostToolUse');
+      await until(()=>page.eval("document.querySelectorAll('[data-task-steps] li').length===3"),'tool activity');
+      assert.equal(await page.eval("document.querySelector('[data-team-history]').textContent.includes('Result 1')"),false,'no history from other teammate');
+      const submit = async text => {
+        await page.eval(`document.querySelector('#teamMessage').value=${JSON.stringify(text)};document.querySelector('.team-timeline form').requestSubmit()`);
+        await until(()=>page.eval("!document.querySelector('#teamMessage').disabled"),'composer ready');
+        assert.equal(await page.eval("document.querySelector('#teamMessage').value"),'',await page.eval("document.querySelector('.team-timeline footer').textContent"));
+      };
+      await submit('Review the filtered cards');
+      assert.ok((await rpc('followup.list',{session_id:second})).items.some(item=>item.prompt==='Review the filtered cards'));
+      assert.equal((await rpc('followup.list',{session_id:sid})).items.length,0);
+      await captureTeam('teammate-steps');
+      await page.eval("document.querySelector('[data-close-timeline]').click()");
+      if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
+        const checkHidden = require('./check-hidden-window.cjs');
+        const initial = await checkHidden(page, child);
+        try {
+          for (const [name, size] of [['team-live-card',null],['team-live-card-narrow',[800,620]]]) {
+            await checkHidden(page, child, size);
+            assert.ok(await page.eval("[...document.querySelectorAll('#teamView,.team-member-grid,.team-member-grid .team-row')].every(node=>node.scrollWidth<=node.clientWidth+1)"),name+' has no horizontal overflow');
+            const shot = await page.request('Page.captureScreenshot',{format:'png'});
+            fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR,name+'.png'),Buffer.from(shot.data,'base64'));
+          }
+        } finally { await checkHidden(page, child, initial); }
+      }
+      await signal('Stop');
+      const received = async text => (await rpc('session.tail',{session_id:second})).output.includes('RECEIVED:'+Buffer.from(text).toString('base64'));
+      await until(()=>received('Review the filtered cards'),'queued instruction delivered',12000).catch(async error=>{
+        console.error(await secondTail(),await rpc('followup.list',{session_id:second}));
+        throw error;
+      });
+      await signal('UserPromptSubmit');
+      await until(()=>page.eval("!!document.querySelector('.team-row[data-state=working]')"),'new turn');
+      await page.eval("document.querySelector('.team-row[data-state=working] .team-inspect').click()");
+      await until(()=>page.eval("document.querySelectorAll('[data-task-steps] li').length===1 && document.querySelector('[data-current-task]').textContent.includes('Request 2')"),'second request resets timeline');
+      await submit('Please verify again');
+      await signal('Stop');
+      await until(()=>received('Please verify again'),'follow-up reply delivered',12000);
+      await page.eval("document.querySelector('[data-close-timeline]').click();document.querySelector('.team-back').click()");
+      await captureTeam('workspace-overview');
+      await page.eval("[...document.querySelectorAll('.team-workspace-card')].find(card=>card.querySelector('.team-card-name').textContent==='Live team fixture').querySelector('.team-card-open').click()");
+      await page.eval("[...document.querySelectorAll('#teamRail [data-nav-kind=group]')].find(node=>node.textContent.includes('Empty team group')).click()");
+      assert.equal(await page.eval("document.querySelector('#teamView .team-empty').textContent.includes('Empty team group') && !document.querySelector('#teamView .team-workspace-card')"),true);
+      const last = await page.eval("document.querySelector('.team-freshness time').dateTime");
+      await page.eval("document.querySelector('[data-team-key=refresh]').click()");
+      await until(() => page.eval(`document.querySelector('.team-freshness time').dateTime > ${JSON.stringify(last)} && document.querySelector('[data-team-key=refresh]').getAttribute('aria-disabled')==='false'`),"manual refresh completed");
+      await page.eval("document.querySelector('#terminalMode').click()");
+      await until(()=>page.eval(`document.querySelector('#teamView').hidden && state.selectedGroupId===${JSON.stringify(group.group.id)}`),"empty group returned");
+      await page.eval("document.querySelector('#teamMode').click()");
+      await until(()=>page.eval("!document.querySelector('#teamView').hidden && !!document.querySelector('#teamRail [aria-current=true][data-nav-kind=group]')"),"restore team group");
+      await page.eval("document.querySelector('#teamRail [data-nav-kind=root]').click();document.querySelector('[data-team-key=feed]').click()");
+      await until(()=>page.eval("!!document.querySelector('.team-row > button:last-child')"),"teammate jump available");
+      await page.eval("document.querySelector('[data-team-key=density-simple]').click();document.querySelector('.team-short-row button:last-child').click()");
+      await until(()=>page.eval("document.querySelector('#teamView').hidden && !document.querySelector('#teamMode').disabled && !!document.querySelector('.pane-leaf.active .xterm')"),"open live teammate");
+      await page.eval("window.teamTestReloading=true");
+      await page.request("Page.reload");
+      await until(()=>page.eval("!window.teamTestReloading && typeof state !== 'undefined' && state.bootstrapReady").catch(()=>false),"reloaded team UI");
+      await page.eval("document.querySelector('#teamMode').click()");
+      await until(()=>page.eval("document.querySelector('[data-team-key=density-simple]')?.ariaPressed==='true'"),"saved density after reload");
+      console.log("Live Team feed, search focus, synchronized card scope, empty group, teammate jump and manual refresh verified.");
+      return;
     }
     if (process.argv.includes("--bulk-move")) {
       const project = path.join(temp,"Bulk terminal move");

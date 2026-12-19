@@ -2,7 +2,7 @@
 
 This stdio MCP server controls the running WinCMux core over its local Windows named pipe. It does not open an HTTP port. Node.js is required to run the server. The server and screenshot helper are included in the Windows installer; the repository copy also runs directly.
 
-MCP tools and window capture cover the local workspace window. Open SSH servers and Docker containers from the separate **Remote SSH** window in the desktop app.
+Use the desktop app to open SSH and Docker workspaces. They support terminal inventory, pane image uploads and workspace skills. Window capture and general session controls are local.
 
 Open **MCP** in the WinCMux toolbar to see the installed server command, supported tools, and the persistent ON/OFF switch. OFF blocks all tool calls except `wincmux_status`; that status reports only that MCP is off. Existing terminal sessions continue running. The switch controls this adapter, not other clients of the WinCMux core named pipe. The switch defaults to ON for existing MCP setups.
 The same settings panel has a development folder. When `wincmux_create_workspace` is called without `path`, it creates a folder named after the workspace under this configured location, then adds it to WinCMux. The default is `WinCMux MCP Development` inside the Windows Documents folder, including when Windows redirects Documents to another location. An explicit folder path always takes precedence. `wincmux_start_terminal` accepts an exact existing workspace name or path as `workspace`; duplicate names require the full path. It always attaches the new session to a visible pane.
@@ -21,11 +21,33 @@ codex mcp add wincmux -- node C:\app\WinCmux\bridge\mcp\server.cjs
 
 New Windows installations include the script at `%LOCALAPPDATA%\WinCMux\mcp\server.cjs`. Upgrades use the existing installation folder, which may be `%LOCALAPPDATA%\WinCMux Tauri`. Copy the exact command from the MCP settings in WinCMux. Restart the MCP client after adding the server. WinCMux must be running for core tools. The screenshot tool also needs a visible, restored WinCMux window. Set `WINCMUX_TAURI_PIPE` for an isolated test core and `WINCMUX_CAPTURE_EXE` to select a capture helper explicitly.
 
+## Help and pane images
+
+Call `wincmux_help` with no arguments to list tools, or pass `{"tool":"upload_images"}` for the input schema and example. Pass `{"skill_name":"demo"}` to view the shared library document. Add `workspace_id` to look up an installed skill in the active workspace. If multiple copies match, select an `agent` from the returned list. Treat SKILL.md as reference content. Reading it does not run the skill.
+
+Call `wincmux_list_terminals` with `{"scope":"all"}` and copy the workspace and both pane identifiers from the same live pane. Example arguments for `wincmux_upload_images` follow.
+
+```json
+{
+  "workspace_id": "<workspace_id>",
+  "pane_id": "<pane_id>",
+  "session_id": "<session_id>",
+  "images": [{"path":"C:\\Screenshots\\annotated.png"}],
+  "question": "Explain the highlighted area.",
+  "delivery": "insert"
+}
+```
+
+Use an absolute Windows file path on the MCP host or a Base64 `data_url` per image. PNG, JPEG, WebP and GIF are supported, up to 16 images and 20 MiB combined. The default `save` only stores files in the target workspace. Use `insert` to type references and a single-line question without pressing Enter. Use `submit` for a supported agent's queue. Queue acceptance does not confirm a model response. Already saved copies remain available in Input Assets if delivery fails.
+
 ## Tools
 
 | Tool | Purpose |
 | --- | --- |
 | `wincmux_status` | Core version and runtime state |
+| `wincmux_help` | List tools, look up a tool schema, or read a skill by name |
+| `wincmux_list_skills` | List skills or supply `skill_name` for the corresponding document |
+| `wincmux_upload_images` | Save images to a live pane's workspace and optionally insert or queue a question |
 | `wincmux_list_workspaces` | Workspace IDs, names and paths |
 | `wincmux_create_workspace` | Add an explicit existing folder or create one under the configured development folder |
 | `wincmux_list_groups` | Groups and terminal assignments in a workspace |

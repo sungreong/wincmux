@@ -1,5 +1,73 @@
 "use strict";
 
+function historyHideButton(label, action) {
+  const control = document.createElement("button");
+  control.type = "button";
+  control.className = "icon-control history-hide";
+  const renderIcon = () => { control.innerHTML = paneIconMarkup("trash"); };
+  if (typeof paneIconMarkup === "function") renderIcon();
+  else document.addEventListener("DOMContentLoaded", renderIcon, { once: true });
+  control.title = window.wincmuxI18n.t(label);
+  control.setAttribute("aria-label", control.title);
+  control.onclick = action;
+  return control;
+}
+
+function historyVisibility(request, prefix, refresh, dismiss) {
+  const feedback = document.createElement("div");
+  feedback.className = "history-hide-feedback";
+  feedback.hidden = true;
+  const message = document.createElement("span");
+  message.setAttribute("role", "status");
+  const undo = document.createElement("button");
+  undo.type = "button";
+  feedback.append(message, undo);
+  const batches = [];
+  let busy = false;
+  let version = 0;
+  const text = key => window.wincmuxI18n.t(key);
+  function render() {
+    const next = batches.at(-1);
+    feedback.hidden = !next;
+    undo.textContent = text("Undo hide");
+    message.textContent = next ? text("{count} items hidden").replace("{count}", next.count) : "";
+  }
+  async function change(action) {
+    if (busy) return;
+    busy = true;
+    undo.disabled = true;
+    try {
+      await action();
+      render();
+      await refresh();
+    } catch (error) {
+      window.wincmuxToast.show(error, "error");
+    } finally {
+      busy = false;
+      undo.disabled = false;
+    }
+  }
+  undo.onclick = () => change(async () => {
+    const batch = batches.at(-1);
+    if (!batch) return;
+    await request(prefix + ".restore", { batch_id: batch.batch_id, workspace_id: batch.workspace_id });
+    if (batches.at(-1) === batch) batches.pop();
+  });
+  return {
+    feedback,
+    hide(params) {
+      const current = version;
+      return change(async () => {
+        const result = await request(prefix + ".hide", params);
+        if (!result.count) return;
+        if (version === current) batches.push({ ...result, workspace_id: params.workspace_id });
+        if (result.ids?.length) await dismiss?.(result.ids);
+      });
+    },
+    reset() { version += 1; batches.length = 0; render(); }
+  };
+}
+
 function notificationResumeContext(row) {
   try { return JSON.parse(row.resume_context) ?? null; }
   catch { return null; }
@@ -14,6 +82,8 @@ function notificationActionLabel(row, live) {
 function notificationTimeline(grouped, request, unread, dismiss, open, actionLabel) {
   const groupTab = document.getElementById("noticeGrouped");
   const historyTab = document.getElementById("noticeTimeline");
+  const errorTab = document.getElementById("noticeErrors");
+  const errors = document.getElementById("noticeErrorList");
   const list = document.getElementById("noticeTimelineList");
   let active = false, generation = 0, pages = 1, lastSnapshot = "";
   const t = text => window.wincmuxI18n.t(text);
@@ -36,24 +106,23 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
   const period=document.createElement("select");
   period.setAttribute("aria-label",t("Notification age"));
   for (const [value,label] of [["","All ages"],...buckets.map(b=>[b.key,b.label])]) period.add(new Option(t(label),value));
+  period.title = period.selectedOptions[0].textContent;
   const label=document.createElement("label");
   const check=document.createElement("input");
   check.type="checkbox";
   label.append(check,node("span",t("Unread only")));
-  filters.append(period,label);
+  const visibility = historyVisibility(request, "notify", refresh, dismiss);
+  filters.append(period,label,historyHideButton("Hide all notifications", () => visibility.hide({ all: true })));
+  groupTab.parentElement.after(visibility.feedback);
   list.before(filters);
   filters.hidden=true;
-  period.onchange=()=>{age=period.value;pages=1;void refresh();};
+  period.onchange=()=>{period.title=period.selectedOptions[0].textContent;age=period.value;pages=1;void refresh();};
   check.onchange=()=>{onlyUnread=check.checked;pages=1;void refresh();};
   async function mark(ids) {
     if (busy) return;
     busy=true;
     try {
-      for (let i=0;i<ids.length;i+=250) {
-        const batch=ids.slice(i,i+250);
-        await request("notify.read_batch",{ids:batch});
-        await dismiss(batch);
-      }
+      await markNoticeIds(ids, request, dismiss);
     } catch(err) { list.prepend(node("p",String(err?.message || err))); }
     finally {busy=false;void refresh();}
   }
@@ -99,7 +168,11 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
           const ids=unreadByAge.get(group.key);
           header.append(node("strong",t(group.label)),node("small",t("Unread")+" "+ids.length));
           if(ids.length) {
-            const read=node("button",t("Mark period read"));
+            const read=node("button","");
+            read.className="icon-control period-read";
+            read.title=t("Mark period read");
+            read.setAttribute("aria-label",read.title);
+            read.innerHTML=paneIconMarkup("readAll");
             read.type="button"; read.onclick=()=>void mark(ids);
             header.append(read);
           }
@@ -112,8 +185,10 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
         const time = node("time",date.toLocaleString(window.wincmuxI18n.language));
         time.dateTime=row.created_at;
         const meta=node("small",[row.workspace_name,t(row.read_at ? "Read" : "Unread"),elapsed(date,now)].join(" · "));
+        header.title = header.textContent;
+        meta.title = meta.textContent;
         article.append(time,header,meta);
-        if (row.body) article.append(node("p",row.body));
+        if (row.body) article.append(window.wincmuxNotificationPanel.preview(row.body));
         const action = node("button", t(labels[index]));
         action.type = "button";
         action.className = "notif-open";
@@ -123,7 +198,10 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
           catch (error) { window.wincmuxToast.show(error, "error"); }
           finally { action.disabled = false; }
         };
-        article.append(action);
+        const actions = document.createElement("div");
+        actions.className = "notification-history-actions";
+        actions.append(action, historyHideButton("Hide notification", () => visibility.hide({ notification_id: row.id })));
+        article.append(actions);
         content.append(article);
       }
       if (!rows.length) content.append(node("p",t("No notification history")));
@@ -143,20 +221,29 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
       list.replaceChildren(node("p",String(err?.message || err)),retry);
     }
   }
-  function select(history) {
-    active=history;
+  function select(tab) {
+    active=tab === historyTab;
     generation++;
-    groupTab.setAttribute("aria-pressed",String(!active));
-    historyTab.setAttribute("aria-pressed",String(active));
-    grouped.hidden=active;
+    for (const button of [groupTab, historyTab, errorTab]) button.setAttribute("aria-pressed",String(tab === button));
+    grouped.hidden=tab !== groupTab;
+    errors.hidden=tab !== errorTab;
+    if (!errors.hidden) window.wincmuxErrors.render();
     list.hidden=!active;
     filters.hidden=!active;
     if (active) void refresh();
   }
-  groupTab.onclick=()=>select(false);
-  historyTab.onclick=()=>select(true);
+  for (const tab of [groupTab, historyTab, errorTab]) tab.onclick=()=>select(tab);
   window.addEventListener("wincmux:languagechange",refresh);
   const timer=setInterval(()=>{if(active && list.getClientRects().length) void refresh();},60000);
   window.addEventListener("pagehide",()=>clearInterval(timer),{once:true});
+  refresh.hide = params => visibility.hide(params);
   return refresh;
+}
+
+async function markNoticeIds(ids, request, dismiss) {
+  for (let i=0;i<ids.length;i+=250) {
+    const batch=ids.slice(i,i+250);
+    await request("notify.read_batch",{ids:batch});
+    await dismiss(batch);
+  }
 }

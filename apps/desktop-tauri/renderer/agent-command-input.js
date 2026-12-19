@@ -113,7 +113,8 @@
     const remove = control("button", "목록에서 제외", row);
     remove.type = "button";
     remove.className = "agent-command-remove";
-    const reload = control("button", "↻", row);
+    const reload = control("button", "", row);
+    reload.innerHTML = paneIcon.sync;
     reload.type = "button";
     reload.className = "agent-command-reload";
     reload.title = "워크스페이스 스킬 새로고침";
@@ -144,8 +145,14 @@
     source.className = "agent-command-source";
     const hint = control("p", "", panel);
     hint.className = "agent-command-hint";
-    let picker;
+    let picker, pickerStatus, pickerRetry, pickedCommand = false;
     let renderPicker = () => {};
+    function showSkillScope(message, failed = false) {
+      scope.textContent = message;
+      scope.title = message;
+      if (pickerStatus) pickerStatus.textContent = message;
+      if (pickerRetry) pickerRetry.hidden = !failed;
+    }
     if (compact) {
       const trigger = control("button", "명령·스킬 검색", row);
       trigger.type = "button";
@@ -168,12 +175,24 @@
           search.type = "search";
           search.placeholder = translate("이름 또는 설명 검색");
           search.setAttribute("aria-label", "이름 또는 설명 검색");
+          pickerStatus = control("p", "", picker);
+          pickerStatus.className = "agent-picker-status";
+          pickerStatus.setAttribute("role", "status");
+          pickerRetry = control("button", "다시 시도", picker);
+          pickerRetry.type = "button";
+          pickerRetry.hidden = true;
+          pickerRetry.addEventListener("click", () => {
+            search.focus();
+            void reloadSkills();
+          });
           const results = control("div", "", picker);
           results.className = "agent-picker-results";
           const close = control("button", "닫기", picker);
           close.type = "button";
           close.addEventListener("click", () => picker.close());
-          picker.addEventListener("close", () => { if (!picker.open && active && input.isConnected) input.focus(); });
+          picker.addEventListener("close", () => {
+            if (!picker.open && !pickedCommand && active && !panel.hidden && trigger.isConnected) trigger.focus();
+          });
           renderPicker = () => {
             results.replaceChildren();
             const query = search.value.trim().toLowerCase();
@@ -195,6 +214,7 @@
                 control("strong", command, target);
                 if (detail) control("span", detail, target);
                 target.addEventListener("click", () => {
+                  pickedCommand = true;
                   picker.close();
                   saved.value = command;
                   saved.dispatchEvent(new Event("change", { bubbles: true }));
@@ -216,6 +236,7 @@
         picker.querySelector("h2").textContent = provider.textContent + " · " + translate("명령·스킬 검색");
         const search = picker.querySelector("input");
         search.value = "";
+        pickedCommand = false;
         workspaceSkills = [];
         refresh();
         picker.showModal();
@@ -234,21 +255,19 @@
     async function reloadSkills() {
       const token = ++skillRequest;
       const selectedProvider = provider.value;
-      scope.textContent = "워크스페이스 스킬 확인 중…";
+      showSkillScope("워크스페이스 스킬 확인 중…");
       try {
         const result = await api.workspaceLoader?.(selectedProvider);
         if (token !== skillRequest || selectedProvider !== provider.value) return;
-        workspaceSkills = (result?.items || []).filter(item => item && valid(item.command)).slice(0, 100);
-        scope.textContent = result?.title
+        workspaceSkills = (result?.items || []).filter(item => item && valid(item.command));
+        showSkillScope(result?.title
           ? `${result.title} · 워크스페이스 스킬 ${workspaceSkills.length}개`
-          : "워크스페이스를 선택하면 스킬을 표시합니다.";
-        scope.title = scope.textContent;
+          : "워크스페이스를 선택하면 스킬을 표시합니다.");
         refresh(saved.value);
       } catch (error) {
         if (token !== skillRequest) return;
         workspaceSkills = [];
-        scope.textContent = `스킬 목록을 읽지 못했습니다: ${error?.message || error}`;
-        scope.title = scope.textContent;
+        showSkillScope(`스킬 목록을 읽지 못했습니다: ${error?.message || error}`, true);
         refresh();
       }
     }
@@ -381,7 +400,7 @@
         ++skillRequest;
         if (picker?.open) picker.close();
         workspaceSkills = [];
-        scope.textContent = "";
+        showSkillScope("");
         refresh();
       },
       setProvider(value) {

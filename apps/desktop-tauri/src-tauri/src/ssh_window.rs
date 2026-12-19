@@ -103,17 +103,21 @@ impl WorkspaceWindows {
         }
     }
 
+    pub(super) fn for_workspace(&self, workspace_id: &str) -> Result<&SshWindow, String> {
+        if workspace_id.starts_with("remote:ssh:") {
+            Ok(&self.ssh)
+        } else if workspace_id.starts_with("remote:docker:") {
+            Ok(&self.docker)
+        } else {
+            Err("Choose an open SSH or Docker workspace.".into())
+        }
+    }
+
     pub(super) async fn skill_target(
         &self,
         workspace_id: &str,
     ) -> Result<(WorkspaceHost, Project), String> {
-        let state = if workspace_id.starts_with("remote:ssh:") {
-            &self.ssh
-        } else if workspace_id.starts_with("remote:docker:") {
-            &self.docker
-        } else {
-            return Err("Choose an open SSH or Docker workspace.".into());
-        };
+        let state = self.for_workspace(workspace_id)?;
         let (host, project) = state.project(None).await?;
         if state.notice_project(&host, &project).await?["id"] != workspace_id {
             return Err("The selected remote workspace is not active.".into());
@@ -463,6 +467,10 @@ pub async fn ssh_workspace(
     let backend = if local { "docker" } else { "ssh" };
     let prefix = format!("remote:{backend}:");
     match action.as_str() {
+        "image-save" | "image-read" | "image-delete" | "assets-list" | "asset-title"
+        | "snippet-save" | "snippet-read" | "snippet-delete" => {
+            return crate::workspace_images::action(state, &action, &params).await;
+        }
         "workspace-skill-action" => {
             let (host, project) = state.project(None).await?;
             let identity = state.notice_project(&host, &project).await?;
@@ -520,9 +528,41 @@ pub async fn ssh_workspace(
             params["owner"] = json!(owner.to_string());
             return remote.rpc(&action, params).await;
         }
-        "activity.history" | "notify.history" | "notify.read_batch" => {
+        "activity.history" | "notify.history" | "notify.read_batch" | "notify.hide"
+        | "notify.restore" => {
             params["remote_backend"] = json!(backend);
             return remote.rpc(&action, params).await;
+        }
+        "input_history.jump.complete" => return remote.rpc(&action, params).await,
+        "input_history.groups"
+        | "input_history.entries"
+        | "input_history.hide"
+        | "input_history.restore" => {
+            let (host, project) = state.project(None).await?;
+            let current = state.notice_project(&host, &project).await?;
+            if params["workspace_id"] != current["id"] {
+                return Err("The workspace changed. Try again.".into());
+            }
+            return remote.rpc(&action, params).await;
+        }
+        "shell-submit" => {
+            let id = params["id"].as_str().ok_or("Select a terminal.")?;
+            let prompt = params["text"]
+                .as_str()
+                .and_then(|text| text.strip_suffix('\r'))
+                .filter(|text| !text.trim().is_empty() && !text.chars().any(char::is_control))
+                .ok_or("Enter a single shell command.")?;
+            let (host, project) = state.project(Some(id)).await?;
+            let current = state.notice_project(&host, &project).await?;
+            let submitted = super::ssh_terminal::action(state, &action, &params).await?;
+            let (prompt, truncated) = wincmux_runtime::input_history::bounded_prompt(prompt);
+            let saved = remote.queue_input_history(&json!({
+                "workspace_id":current["id"],"session_id":id,"event_id":Uuid::new_v4().to_string(),
+                "prompt":prompt,"provider":"shell","sent_at":crate::remote_agent::now_ms(),
+                "pane_name":params["pane_name"],"group_name":params["group_name"],"truncated":truncated,
+                "output_offset":submitted["output_offset"]
+            })).is_ok();
+            return Ok(json!({"ok":true,"history_saved":saved}));
         }
         "alert-list" | "alert-clear" => {
             let method = if action == "alert-list" {

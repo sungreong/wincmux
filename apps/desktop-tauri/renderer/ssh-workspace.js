@@ -2,10 +2,7 @@
 (() => {
   const { invoke, Channel } = window.__TAURI__.core;
   const el = id => document.getElementById(id);
-  const previewLimitKey = "wincmux.viewer.previewLimitMb";
-  const previewLimit = el("previewLimit");
-  previewLimit.value = ["8", "16", "32", "64"].includes(localStorage.getItem(previewLimitKey)) ? localStorage.getItem(previewLimitKey) : "8";
-  const maxPreviewBytes = () => Number(previewLimit.value) * 1024 * 1024;
+  const { limit: previewLimit, maxPreviewBytes } = window.wincmuxPreviewSize;
   const providers = new Map(window.wincmuxProviders.map(p => [p.id, p]));
   const launchButtons = { newTerminal: "shell" };
   // Launcher glyphs mirror renderer.launchers.js so the same tool looks the same in local, SSH and Docker.
@@ -42,7 +39,7 @@
   window.addEventListener("wincmux:languagechange", refreshLauncherLabels);
   const moveLabel = "터미널 이동";
   const cancelMoveLabel = "이동 취소 (Esc)";
-  const conversationButton = el("remoteConversationBtn");
+  const launcherAnchor = el("hiddenRemotePanes");
   let splitChoice = document.querySelector('[data-split-launch="shell"]');
   for (const { id, label, launcher, uiEnabled } of providers.values()) {
     if (!launcher || uiEnabled === false) continue;
@@ -52,7 +49,7 @@
     button.className = "icon-control";
     decorateLauncher(button, id, label);
     launchButtons[button.id] = id;
-    conversationButton.before(button);
+    launcherAnchor.before(button);
     const choice = document.createElement("button");
     choice.type = "button";
     choice.dataset.splitLaunch = id;
@@ -74,6 +71,8 @@
   // Show a message once: identical text/hint pairs are not re-announced, and a new
   // attempt clears the previous one (guarded() calls alert(null) first).
   let noticeKey = "";
+  let noticeTimer;
+  let releaseNotice;
   function renderMessage(node, message, hint) {
     node.textContent = message;
     if (!hint) return;
@@ -88,8 +87,15 @@
     if (key === noticeKey) return;
     noticeKey = key;
     el("notice").hidden = !text;
-    renderMessage(el("notice"), text, text ? hint : "");
+    renderMessage(el("noticeText"), text, text ? hint : "");
+    clearTimeout(noticeTimer);
+    releaseNotice?.();
+    if (text) {
+      noticeTimer = setTimeout(() => alert(null), 60000);
+      releaseNotice = window.wincmuxErrors.record([text, hint].filter(Boolean).join("\n"), () => alert(null));
+    }
   };
+  el("closeNotice").addEventListener("click", () => alert(null));
   // Guidance only for unambiguous failures, scoped by context so file/folder
   // permission errors are never read as SSH or Docker connection problems.
   // Host-key and credential handling are untouched; the original message stays.
@@ -129,8 +135,6 @@
   let connected = false;
   let restoredDocker = false;
   let target;
-  let browsePath;
-  let browsePage = 0;
   let busy = false;
   let request = 0;
   let previewRequest = 0;
@@ -153,12 +157,8 @@
     if (!collapsedSavedByTarget.has(key)) collapsedSavedByTarget.set(key, new Set());
     return collapsedSavedByTarget.get(key);
   };
-  const savedFolders = () => {
-    try {
-      const value = JSON.parse(localStorage.getItem(savedFolderKey()) || "[]");
-      return Array.isArray(value) ? value.filter(path => typeof path === "string" && path && !path.startsWith("/") && !path.split("/").some(part => part === ".." || part === ".")).slice(0, 20) : [];
-    } catch { return []; }
-  };
+  const { savedFolders, savedFolderSet, saveFolders, showSavedFolderFeedback, treeLoading } =
+    window.wincmuxViewerSavedFolders(savedFolderKey, el("savedFolderFeedback"));
   let copiedFile;
   const hiddenFolders = window.wincmuxHiddenFolders({
     trigger: el("manageHiddenFolders"), getKey: () => JSON.stringify([localDocker ? "docker" : "ssh", savedFolderKey()]),
@@ -193,20 +193,9 @@
   });
   let folderPicker;
   const savedMode = () => folderPicker.mode() === "saved";
-  const saveFolders = paths => localStorage.setItem(savedFolderKey(), JSON.stringify(paths));
-  let savedFeedbackTimer;
-  const showSavedFolderFeedback = text => {
-    const node = el("savedFolderFeedback");
-    node.textContent = text;
-    node.title = text;
-    node.hidden = false;
-    clearTimeout(savedFeedbackTimer);
-    savedFeedbackTimer = setTimeout(() => { node.hidden = true; }, 4500);
-  };
   let preview;
   const extensionFilter = window.wincmuxViewerExtensions(el("searchExtensions"), () => { updateSearchOptionsLabel(); if (activeEnvironment?.open && view === "files") void viewerTask(list); });
   previewLimit.addEventListener("change", () => {
-    localStorage.setItem(previewLimitKey, previewLimit.value);
     if (preview?.title && preview.language !== "diff") loadPreview(preview.title);
   });
   let paneNumber = 0;
@@ -289,6 +278,9 @@
           const row = remoteActivityRow(pane);
           return { ...row, ...terminalMetadata.get(pane.managementId), running:Boolean(pane.id) && !pane.ended, canOpen: Boolean(pane.id), paneId: pane.managementId, groupId: group.id, focused: environment.focused === pane,
             provider: pane.activity?.work_provider || pane.launch || pane.activity?.hook?.provider,
+            request: pane.activity?.work_request, reply: pane.activity?.work_reply,
+            steps: pane.activity?.source === "hook" ? pane.activity.hook?.steps : [],
+            historyWorkspace: environment.project.notification_workspace,
             ended: pane.activity?.hook?.last_event === "SessionEnd" };
         })
       }))
@@ -319,14 +311,60 @@
   }
   const rosterHeartbeat=setInterval(publishRoster,15000);
   window.addEventListener("pagehide",()=>{clearInterval(rosterHeartbeat);clearTimeout(rosterTimer);},{once:true});
+  function historyIdentity(pane) {
+    return {
+      conversation_id: window.wincmuxInputConversation(pane?.activity),
+      provider: pane?.activity?.work_provider || pane?.activity?.hook?.provider
+    };
+  }
+  function historyTerminals() {
+    return [...panes].filter(pane => pane.environment === activeEnvironment && pane.id && !pane.ended)
+      .map(pane => ({ pane, session_id: pane.id, ...historyIdentity(pane),
+        pane_name: pane.heading.textContent, group_name: pane.group.name }));
+  }
   const refreshActivity = window.wincmuxActivity.mount({
+    inputHistory: {
+      request: rpc, remote: true,
+      context: () => ({ workspace: activeEnvironment?.project.notification_workspace,
+        session: activeEnvironment?.focused?.id, ...historyIdentity(activeEnvironment?.focused) }),
+      terminals: historyTerminals,
+      async openConversation(workspace, row) {
+        const environment = activeEnvironment;
+        if (environment?.project.notification_workspace !== workspace) return;
+        const resume = JSON.parse(row.resume_context ?? "null");
+        const overrides = resume ? { [row.provider]: resume.profile_id ?? null } : {};
+        const focused = environment.focused;
+        const source = focused?.id && !focused.ended && !focused.hidden && panes.has(focused) ? focused : null;
+        const pane = await openTerminal(row.provider, source, source ? "right" : null, null, row.conversation_id, false, overrides);
+        if (pane) window.wincmuxNotificationPanel.leave();
+        return pane;
+      },
+      async jump(workspace, row) {
+        if (activeEnvironment?.project.notification_workspace !== workspace) return;
+        const pane = window.wincmuxInputHistoryTarget(row, historyTerminals())?.pane;
+        if (!pane) return;
+        if (pane.hidden) restorePane(pane);
+        else switchPaneGroup(pane.environment, pane.group);
+        window.wincmuxNotificationPanel.leave();
+        pane.node.scrollIntoView({ block: "nearest" });
+        pane.focus();
+        return { term: pane.term, sessionId: pane.id, paneName: pane.heading.textContent,
+          profileId: pane.accountProfiles?.[row.provider],
+          showDestination: status,
+          restoreHistory: () => { if (!el("workspaceAlertDialog").open) el("workspaceAlerts").click(); },
+          current: () => panes.has(pane) && !pane.ended
+          && activeEnvironment === pane.environment && activeEnvironment.focused === pane };
+      }
+    },
     teamScope: () => activeEnvironment?.key,
+    sendTeamMessage: (row, text) => rpc("agent-submit", {id:row.id, text, receipt:true}),
     teamInventory: () => remoteInventory([...environments.values()].filter(environment =>
       activeEnvironment && environment.project.container === activeEnvironment.project.container)),
     historyLoad: params => rpc("activity.history",params),
+    historyDismiss: window.wincmuxDismissRemoteNotifications,
     historyWorkspace: () => activeEnvironment?.project.notification_workspace,
     hookStatus: row => rpc("hooks-status", {provider: row.setupProvider, source_terminal_id: row.id}).then(value => value.registered),
-    notices: [el("noticeViews"), el("clearWorkspaceAlerts")],
+    notices: [el("noticeViews"), document.querySelector(".notif-actions")],
     currentTarget: () => activeEnvironment?.focused?.id ? { id: activeEnvironment.focused.id, workspaceId: activeEnvironment.key } : null,
     list: () => [...panes].filter(pane => pane.id && !pane.ended).map(remoteActivityRow),
     read() {
@@ -338,7 +376,10 @@
     async open(row, activateWindow) {
       if (row.workspaceOnly && environments.has(row.workspaceId)) {
         await activateWindow();
-        await switchEnvironment(environments.get(row.workspaceId));
+        const environment = environments.get(row.workspaceId);
+        await switchEnvironment(environment);
+        const group = environment.groups.find(item => item.id === row.groupId);
+        if (group && group !== environment.activeGroup) switchPaneGroup(environment, group);
         return;
       }
       const pane = row.id && [...panes].find(item => item.id === row.id && !item.ended && item.environment.key === row.workspaceId);
@@ -349,7 +390,7 @@
       if (row.openApp && (pane.activity?.conversation_id !== row.conversationId || pane.activity?.work_provider !== row.conversationProvider)) {
         throw new Error(window.wincmuxI18n.t("This task has changed."));
       }
-      el("workspaceAlertDialog").close();
+      window.wincmuxNotificationPanel.leave();
       if (row.setup) {
         const result = await promptRemoteHook(row.setupProvider, pane.environment, pane, true);
         if (result !== "registered") throw new Error(window.wincmuxI18n.t("Hook registration cancelled."));
@@ -365,8 +406,24 @@
     },
     report: alert
   });
+  const inputHistoryTarget = { kind: "WebviewWindow", label: localDocker ? "docker-workspace" : "ssh-workspace" };
+  void window.__TAURI__.event.listen("wincmux-input-history-jump", async ({ payload }) => {
+    const { workspace_id, entry, request_id } = payload;
+    let result = { status: "terminal_unavailable" };
+    try {
+      const environment = [...environments.values()].find(item => item.project.notification_workspace === workspace_id);
+      if (environment) {
+        await switchEnvironment(environment);
+        result = await refreshActivity.openInput(entry, entry, workspace_id);
+        if (result.status === "moved") await invoke("focus_activity_window").catch(() => {});
+      }
+    } catch {
+      result = { status: "window_unavailable" };
+    }
+    await rpc("input_history.jump.complete", { request_id, ...result }).catch(() => {});
+  }, { target: inputHistoryTarget }).catch(() => {});
   const subscribeAlerts = window.wincmuxRemoteAlerts({
-    request: rpc, localDocker, focusTarget: focusAlertTarget, reportError: alert,
+    request: rpc, localDocker, refreshActivity, currentWorkspace: () => activeEnvironment?.project.notification_workspace, focusTarget: focusAlertTarget, reportError: alert,
     isLive: row => Boolean(alertPane(row))
   });
   window.wincmuxRemindersConfig = {
@@ -590,7 +647,7 @@
         alert([error, result.message].filter(Boolean).join("\n"));
         return;
       }
-      if (result.message) alert(result.message);
+      if (result.message) window.wincmuxToast.show(result.message, "warning");
       return;
     }
     challenge = result;
@@ -686,6 +743,7 @@
     environments.clear();
     scheduleRoster();
     activeEnvironment = null;
+    window.dispatchEvent(new Event("wincmux:workspace-selected"));
     syncRemotePaneHighlight();
     el("panes").replaceChildren();
     el("environmentTabs").replaceChildren();
@@ -742,7 +800,7 @@
       if (localDocker) {
         status(items.length ? `실행 중인 컨테이너 ${items.length}개` : "실행 중인 컨테이너 없음");
         if (!select.value) el("directory").value = "";
-      } else if (!items.length) alert("실행 중인 컨테이너가 없습니다.");
+      } else if (!items.length) window.wincmuxToast.show("실행 중인 컨테이너가 없습니다.");
     } catch (error) {
       if (localDocker) {
         select.replaceChildren(option("Docker 목록을 불러올 수 없음", ""));
@@ -903,6 +961,7 @@
   }
   function syncRemotePaneHighlight() {
     const pane = activeEnvironment?.focused;
+    window.wincmuxPaneOverview.selection(pane?.node);
     if (pane === highlightedRemotePane) return;
     highlightedRemotePane?.node.classList.remove("current-pane");
     highlightedRemotePane?.node.removeAttribute("aria-labelledby");
@@ -918,8 +977,10 @@
   }
   function selectRemotePane(pane) {
     if (pane.environment !== activeEnvironment || pane.group !== activeEnvironment.activeGroup || pane.hidden) return;
+    const changed = pane.environment.focused !== pane;
     pane.environment.focused = pane.group.focused = pane;
     syncRemotePaneHighlight();
+    if (changed) window.dispatchEvent(new Event("wincmux:input-history-context"));
   }
   function renderPaneGroups(focusGroup = null) {
     const nav = el("paneGroupTabs");
@@ -979,20 +1040,20 @@
         });
       }
       terminalManager.bindMenu(tab, tab, () => [
-        { label: "New terminal in group", run: () => guarded(() => {
+        { icon: "add", label: "New terminal in group", run: () => guarded(() => {
           switchPaneGroup(environment, group);
           return openTerminal("shell");
         }) },
-        !group.isDefault && { label: "Rename group", run: renameGroup },
-        { label: group.favorite ? "Remove favorite" : "Add favorite", run: () => {
+        !group.isDefault && { icon: "edit", label: "Rename group", run: renameGroup },
+        { icon: "star", label: group.favorite ? "Remove favorite" : "Add favorite", run: () => {
           group.favorite = !group.favorite;
           renderPaneGroups(group);
         } },
-        { label: "Manage group terminals", run: () => openRemoteTerminalManager(environment, group) },
-        { label: "Close group terminals…", danger: true,
+        { icon: "group", label: "Manage group terminals", run: () => openRemoteTerminalManager(environment, group) },
+        { icon: "closePane", label: "Close group terminals…", danger: true,
           disabled: !remoteTerminalRows(environment, group).some(row => !row.favorite),
           run: () => openRemoteTerminalManager(environment, group, "unstarred") },
-        !group.isDefault && { label: "Delete group…", danger: true, run: () => guarded(() => deleteRemotePaneGroup(environment, group)) }
+        !group.isDefault && { icon: "trash", label: "Delete group…", danger: true, run: () => guarded(() => deleteRemotePaneGroup(environment, group)) }
       ], more);
       row.append(tab, more);
       nav.append(row);
@@ -1069,6 +1130,7 @@
       name: window.wincmuxActivity.providerName(pane.activity?.work_provider) || pane.heading.textContent, group: pane.group.name };
   }
   function refreshRemoteActivity() {
+    window.wincmuxPaneOverview?.refresh();
     scheduleRoster();
     refreshActivity();
     for (const environment of environments.values()) {
@@ -1139,32 +1201,27 @@
       report: status
     }, initial);
   }
-  function refreshHiddenPanes() {
-    const hidden = [...panes].filter(pane => pane.environment === activeEnvironment && pane.hidden);
-    const hiddenCount = el("hiddenRemotePanesLabel");
-    hiddenCount.textContent = hidden.length > 99 ? "99+" : String(hidden.length);
-    hiddenCount.hidden = !hidden.length;
-    el("hiddenRemotePanes").title = el("hiddenRemotePanes").ariaLabel = `${window.wincmuxI18n.t("숨긴 터미널 보기")} (${hidden.length})`;
-    if (!el("hiddenRemotePanesDialog").open) return;
-    const list = el("hiddenRemotePanesList");
-    list.replaceChildren();
-    if (!hidden.length) list.textContent = "숨긴 터미널이 없습니다.";
-    for (const pane of hidden) {
-      const row = document.createElement("div");
-      row.className = "hidden-remote-row";
-      const title = document.createElement("strong");
-      title.textContent = `${pane.group.name} · ${pane.node.querySelector(".pane-title strong")?.textContent ?? "터미널"}`;
-      const t = window.wincmuxI18n.t;
-      const restore = button("복원", () => restorePane(pane));
-      const end = button("종료", () => {
-        if (window.confirm(t("End this hidden terminal and its running work?"))) pane.dispose().catch(alert);
-      });
-      restore.title = restore.ariaLabel = t(`Restore ${title.textContent}`);
-      end.title = end.ariaLabel = t(`End ${title.textContent} and its running work`);
-      row.append(title, restore, end);
-      list.append(row);
+  const hiddenPicker = window.wincmuxHiddenTerminalPicker({
+    hiddenPanesBtn: el("hiddenRemotePanes"), hiddenPanesPopover: el("hiddenRemotePanesList"),
+    selected: () => activeEnvironment,
+    hiddenPanesForWorkspace: () => [...panes].filter(pane => pane.environment === activeEnvironment && pane.hidden)
+      .map(pane => ({ id: pane.id, session_id: pane.id, label: pane.heading.textContent, pane })),
+    groupOf: row => row.pane.group, report: alert,
+    hiddenPaneHandlers: {
+      async restoreHiddenPane(id, direction) {
+        const pane = [...panes].find(item => item.id === id && item.hidden && item.environment === activeEnvironment);
+        if (!pane) return;
+        hiddenPicker.closeHiddenPanesPopover();
+        restorePane(pane, direction);
+      },
+      async terminateHiddenPane(id) {
+        const pane = [...panes].find(item => item.id === id && item.hidden && item.environment === activeEnvironment);
+        if (pane && window.confirm(window.wincmuxI18n.t("End this hidden terminal and its running work?"))) await pane.dispose();
+      }
     }
-  }
+  });
+  hiddenPicker.bindHiddenPaneUi();
+  function refreshHiddenPanes() { hiddenPicker.refreshHiddenPanesUi(); }
   function hidePane(pane) {
     if (!panes.has(pane) || pane.hidden) return;
     if (movingPane === pane) clearPaneMove();
@@ -1178,11 +1235,11 @@
     refreshHiddenPanes();
     pane.environment.focused?.focus();
   }
-  function restorePane(pane) {
+  function restorePane(pane, direction = "horizontal") {
     if (!panes.has(pane) || !pane.hidden) return;
     const group = pane.group;
-    const anchor = [...panes].findLast(other => other.group === group && other !== pane && !other.hidden)?.node;
-    window.wincmuxRemoteLayout.mount(group.root, pane.node, anchor, "right");
+    const anchor = group.focused?.node ?? [...panes].findLast(other => other.group === group && other !== pane && !other.hidden)?.node;
+    window.wincmuxRemoteLayout.mount(group.root, pane.node, anchor, direction === "vertical" ? "down" : "right");
     pane.hidden = false;
     switchPaneGroup(pane.environment, group);
     selectRemotePane(pane);
@@ -1191,11 +1248,6 @@
     pane.fit();
     pane.focus();
   }
-  el("hiddenRemotePanes").addEventListener("click", () => {
-    el("hiddenRemotePanesDialog").showModal();
-    refreshHiddenPanes();
-  });
-  el("closeHiddenRemotePanes").addEventListener("click", () => el("hiddenRemotePanesDialog").close());
   function sidebarActivitySummary() {
     const activity = document.createElement("small");
     activity.className = "activity-summary activity-summary-compact";
@@ -1258,8 +1310,8 @@
       close.classList.add("environment-close");
       const settings = paneAction("more", "Workspace actions");
       terminalManager.bindMenu(tab, tab, () => [
-        { label: "Manage terminals", run: () => openRemoteTerminalManager(environment) },
-        { label: "Default profiles", run: () => accounts.workspace(accountContext(environment)) }
+        { icon: "sessions", label: "Manage terminals", run: () => openRemoteTerminalManager(environment) },
+        { icon: "account", label: "Default profiles", run: () => accounts.workspace(accountContext(environment)) }
       ], settings);
       controls.append(settings, close);
       environments.set(key, environment);
@@ -1330,6 +1382,7 @@
       return;
     }
     activeEnvironment = null;
+    window.dispatchEvent(new Event("wincmux:workspace-selected"));
     syncRemotePaneHighlight();
     target = null;
     updateWorkspaceContext();
@@ -1400,6 +1453,7 @@
     }
     const changing = activeEnvironment !== environment;
     activeEnvironment = environment;
+    window.dispatchEvent(new Event("wincmux:workspace-selected"));
     syncRemotePaneHighlight();
     target = environment.project;
     window.dispatchEvent(new Event("wincmux-profile-context"));
@@ -1422,57 +1476,14 @@
     updateFileTabs();
     void viewerTask(() => setViewerOpen(environment.open));
   }
-  async function browse(path, page = 0) {
-    const dialog = el("directoryDialog"), list = el("directoryList"), feedback = el("browseFeedback");
-    el("browsePath").textContent = path;
-    list.replaceChildren();
-    list.setAttribute("aria-busy", "true");
-    el("browsePick").disabled = true;
-    el("browseProgress").hidden = false;
-    feedback.hidden = false;
-    feedback.textContent = window.wincmuxI18n.t("Loading folders…");
-    if (!dialog.open) dialog.showModal();
-    let result;
-    try {
-      result = await rpc("browse", { path, page, container: el("container").value || null });
-    } catch (error) {
-      if (dialog.open) {
-        feedback.textContent = String(error);
-        list.append(button(window.wincmuxI18n.t("Retry"), () => guarded(() => browse(path, page))));
-      }
-      return;
-    } finally {
-      list.removeAttribute("aria-busy");
-      el("browseProgress").hidden = true;
-    }
-    if (!dialog.open) return;
-    feedback.hidden = true;
-    el("browsePick").disabled = false;
-    browsePath = result.path;
-    browsePage = page;
-    el("browsePath").textContent = browsePath;
-    const parent = browsePath.slice(0, browsePath.lastIndexOf("/")) || "/";
-    if (browsePath !== "/") list.append(button("↑ 상위 폴더", () => guarded(() => browse(parent))));
-    if (page) list.append(button("이전 폴더 목록", () => guarded(() => browse(browsePath, browsePage - 1))));
-    for (const name of result.folders) {
-      const child = `${browsePath.replace(/\/$/, "")}/${name}`;
-      const folder = button("", () => guarded(() => browse(child)));
-      const folderName = document.createElement("span");
-      folderName.textContent = name;
-      folderName.setAttribute("data-i18n-ignore", "");
-      folder.title = name;
-      folder.insertAdjacentHTML("afterbegin", paneIcon.folder);
-      folder.append(folderName);
-      list.append(folder);
-    }
-    if (result.hasMore) list.append(button("다음 폴더 목록", () => guarded(() => browse(browsePath, browsePage + 1))));
-  }
+  const browse = window.wincmuxRemoteDirectory({ el, button, guarded, rpc });
   el("browse").addEventListener("click", () => guarded(() => {
     selectingDockerFolder = false;
     return browse(el("directory").value || ".");
   }));
   el("browseCancel").addEventListener("click", () => el("directoryDialog").close());
   el("browsePick").addEventListener("click", () => {
+    const browsePath = browse.path();
     el("directory").value = browsePath;
     el("directory").title = browsePath;
     el("directoryDialog").close();
@@ -1488,7 +1499,7 @@
     await rpc("vscode");
     if (container) {
       const name = dockerItems.find(item => item.ID === container)?.Names || container;
-      alert(`VS Code에서 Dev Containers: Attach to Running Container…를 실행해 ${name} 컨테이너를 선택하세요.\n컨테이너에서 ${target.path} 폴더를 여세요.`);
+      window.wincmuxToast.show(`VS Code에서 Dev Containers: Attach to Running Container…를 실행해 ${name} 컨테이너를 선택하세요.\n컨테이너에서 ${target.path} 폴더를 여세요.`);
     }
   }));
 
@@ -1566,7 +1577,7 @@
     const relative = providers.get(launch).hookPath;
     el('remoteHookWithout').hidden = setupOnly;
     el('remoteHookTitle').textContent = `${name} 훅 등록`;
-    el('remoteHookHelp').textContent = `${environment.tab.title} · ${environment.project.path}에 ${name} 훅을 등록하면 승인 대기와 작업 완료를 해당 터미널에서 직접 감지합니다. 기존 설정은 유지됩니다.`;
+    el('remoteHookHelp').textContent = `${environment.tab.title} · ${environment.project.path}에 ${name} 훅을 등록하면 승인 대기와 작업 완료를 감지하고, CLI에 직접 보낸 질문을 WinCMux 전송 이력에 저장합니다. 기존 설정은 유지됩니다.`;
     el('remoteHookState').textContent = current
       ? `현재 ${current.events}/${current.total}개 등록 · ${current.os} · 작업 요약 비활성 · 훅 등록 후 새 세션에서 작업 요청과 최종 응답의 첫 줄을 표시합니다.`
       : '훅 설정을 읽지 못했습니다. 등록을 다시 시도하거나 출력 감지로 시작할 수 있습니다.';
@@ -1577,7 +1588,7 @@
     const fail = error => {
       const reason = String(error?.message ?? error);
       el('remoteHookErrorText').textContent = reason;
-      el('remoteHookPrompt').value = `WinCMux에서 ${name} 원격 훅 등록에 실패했습니다.\n작업 공간: ${environment.tab.title}\n폴더: ${environment.project.path}\n설정 파일: ${relative}\n오류: ${reason}\n원격 OS와 설정 파일 권한을 확인하고, 기존 훅을 보존하면서 WinCMux 훅을 등록해 주세요.`;
+      el('remoteHookPrompt').value = window.wincmuxI18n.language === "en" ? `WinCMux could not register remote ${name} hooks.\nWorkspace: ${environment.tab.title}\nFolder: ${environment.project.path}\nSettings: ${relative}\nError: ${reason}\nCheck the remote OS and settings permissions. Register WinCMux hooks while preserving existing hooks.` : `WinCMux에서 ${name} 원격 훅 등록에 실패했습니다.\n작업 공간: ${environment.tab.title}\n폴더: ${environment.project.path}\n설정 파일: ${relative}\n오류: ${reason}\n원격 OS와 설정 파일 권한을 확인하고, 기존 훅을 보존하면서 WinCMux 훅을 등록해 주세요.`;
       el('remoteHookError').hidden = false;
       el('remoteHookState').textContent = '작업 요약 비활성 · 훅 등록을 다시 시도하거나 출력 감지로 시작하거나 해결 프롬프트를 복사할 수 있습니다.';
     };
@@ -1616,6 +1627,10 @@
   }
 
   const accounts = window.wincmuxAccounts;
+  const inputAssets = window.bindRemoteInputAssets({
+    rpc, invoke, focused: () => activeEnvironment?.focused,
+    reveal: revealTerminalPath, report: alert
+  });
   window.wincmuxWorkspaceSkills.bind(el("workspaceSkillsBtn"), () => {
     const environment = activeEnvironment;
     const workspace = environment?.project.notification_workspace;
@@ -1659,9 +1674,9 @@
     }, el("accountManager")
   );
   async function openTerminal(launch, source = null, direction = null, install = null, resumeId = null, resumePicker = false, overrides = {}, auth = null) {
-    if (!target || providers.get(launch)?.uiEnabled === false) return;
+    if (!target || providers.get(launch)?.uiEnabled === false) return null;
     const environment = source?.environment ?? activeEnvironment;
-    if (!environment || (source && !panes.has(source))) return;
+    if (!environment || (source && !panes.has(source))) return null;
     const ctx = accountContext(environment);
     const selected = auth ? {...overrides} : accounts.selection(ctx, overrides);
     if (launch !== "cursor-agent" && auth?.tool !== "cursor-agent") delete selected["cursor-agent"];
@@ -1711,7 +1726,6 @@
     const surface = document.createElement("div");
     surface.className = "term";
     const links = window.wincmuxTerminalLinks.create(error => {
-      alert(error);
       window.wincmuxToast.linkError(error);
     }, (path, line) => revealTerminalPath(path, environment, id, line), "posix", {
       root: () => environment === activeEnvironment && id ? environment.project.path : null,
@@ -1724,16 +1738,18 @@
         return { paths: result.items.map(item => item.relative).filter(path => visible(path, false)), truncated: result.truncated };
       }
     });
-    const term = new window.Terminal({ fontFamily: "Consolas, monospace", fontSize: 14, scrollback: 5000, allowProposedApi: true, linkHandler: links.handler, theme: { background: "#10151c" } });
+    const term = new window.Terminal({ ...terminalDefaults(), allowProposedApi: true, linkHandler: links.handler });
     const fit = new window.FitAddon.FitAddon();
     let search = null;
     let closed = false;
     let id;
     const startupInput = [];
-    let composer = launch !== "shell" && window.wincmuxRemoteComposer((action, payload) => {
+    const request = (action, payload) => {
       if (!id || closed) return Promise.reject(Error("에이전트 터미널이 준비되지 않았습니다."));
       return rpc(action, { id, ...payload });
-    }, button, launch);
+    };
+    const imageAdapter = window.workspaceImages.remote(request, () => !!id && !closed && !record.ended);
+    let composer = launch !== "shell" && window.wincmuxRemoteComposer(request, button, launch, imageAdapter);
     let shellComposer = null;
     let chain = Promise.resolve();
     const send = (action, data) => {
@@ -1744,14 +1760,16 @@
       }
       chain = chain.then(() => closed ? null : rpc(action, { id, ...data })).catch(alert);
     };
-    const writeShell = text => {
+    const writeShell = async text => {
       if (!id || closed) return Promise.reject(Error("셸 터미널이 준비되지 않았습니다."));
       const next = chain.then(() => {
         if (closed) throw Error("셸 터미널이 종료되었습니다.");
-        return rpc("terminal-input", { id, text });
+        return rpc("shell-submit", { id, text, pane_name: heading.textContent, group_name: record.group.name });
       });
       chain = next.catch(() => {});
-      return next;
+      const result = await next;
+      if (result.history_saved === false) window.wincmuxToast.show(window.wincmuxI18n.t("Input sent. History could not be saved."), "warning");
+      window.dispatchEvent(new Event("wincmux:input-history-changed"));
     };
     function ensureShellComposer() {
       if (shellComposer) return;
@@ -1769,6 +1787,7 @@
     const observer = new ResizeObserver(fitTerminal);
     const record = {
       node: pane,
+      term,
       heading,
       managementId: crypto.randomUUID(),
       startedAt: Date.now(),
@@ -1777,6 +1796,7 @@
       group,
       hidden: false,
       launch,
+      accountProfiles: selected,
       fit: fitTerminal,
       focus() {
         selectRemotePane(record);
@@ -1795,6 +1815,7 @@
         window.removeEventListener(window.wincmuxPaneHeader.EVENT, layoutHeaderActions);
         search?.dispose();
         window.wincmuxTerminalRenderer.unregister(term);
+        window.wincmuxHistoryOutput.clear(term);
         term.dispose();
         if (record.hidden) pane.remove();
         else window.wincmuxRemoteLayout.remove(pane);
@@ -1820,17 +1841,18 @@
     executionTarget.title = environmentLocation(project);
     title.append(heading, executionTarget);
     heading.tabIndex = 0;
-    const more = paneAction("more", "Terminal actions");
+    const more = paneAction("more", window.wincmuxI18n.t("Terminal actions"), null, "Ctrl+Alt+M");
+    more.setAttribute("aria-keyshortcuts", "Control+Alt+M");
     terminalManager.bindMenu(label, heading, () => [
-      { label: "Rename terminal", run: () => renameRemoteTerminalItem("Rename terminal", "Terminal name", terminalName, 64, name => {
+      { icon: "edit", label: "Rename terminal", run: () => renameRemoteTerminalItem("Rename terminal", "Terminal name", terminalName, 64, name => {
         terminalName = name;
         updateTerminalHeading();
         refreshHiddenPanes();
       }) },
-      { label: terminalMetadata.get(record.managementId).favorite ? "Remove favorite" : "Add favorite",
+      { icon: "star", label: terminalMetadata.get(record.managementId).favorite ? "Remove favorite" : "Add favorite",
         run: () => toggleRemoteFavorite(record) },
-      { label: "Manage group terminals", run: () => openRemoteTerminalManager(environment, record.group) },
-      { label: "Close this terminal…", danger: true,
+      { icon: "group", label: "Manage group terminals", run: () => openRemoteTerminalManager(environment, record.group) },
+      { icon: "closePane", label: "Close this terminal…", danger: true,
         run: () => openRemoteTerminalManager(environment, record.group, record.managementId) },
       ...hiddenActionItems()
     ], more);
@@ -1856,27 +1878,31 @@
     if (composer) title.append(composer.state);
     const actions = document.createElement("div");
     actions.className = "remote-pane-actions";
-    const sizeDown = paneAction("fontDown", "글자 크기 줄이기", () => resizeFont(-1), "Ctrl+-");
-    const sizeUp = paneAction("fontUp", "글자 크기 늘리기", () => resizeFont(1), "Ctrl+=");
+    const sharedAction = (id, run) => {
+      const { icon, label, shortcut } = window.wincmuxPaneHeader.actions[id];
+      return paneAction(icon, window.wincmuxI18n.t(label), run, shortcut);
+    };
+    const sizeDown = sharedAction("fontDown", () => resizeFont(-1));
+    const sizeUp = sharedAction("fontUp", () => resizeFont(1));
     function resizeFont(delta) {
-      term.options.fontSize = Math.max(6, Math.min(20, term.options.fontSize + delta));
-      sizeDown.disabled = term.options.fontSize === 6;
-      sizeUp.disabled = term.options.fontSize === 20;
+      term.options.fontSize = clampPaneFontSize(term.options.fontSize + delta);
+      sizeDown.disabled = term.options.fontSize === PANE_FONT_LIMITS.min;
+      sizeUp.disabled = term.options.fontSize === PANE_FONT_LIMITS.max;
       fitTerminal();
     }
-    const showPaneFiles = paneAction("files", "파일 보기", () => {
+    const showPaneFiles = sharedAction("files", () => {
       selectRemotePane(record);
       void viewerTask(() => setViewerOpen(true));
     });
-    const splitRight = paneAction("splitRight", "오른쪽 분할", () => chooseSplit(record, "right"), "Ctrl+Alt+\\");
-    const splitDown = paneAction("splitDown", "아래 분할", () => chooseSplit(record, "down"), "Ctrl+Alt+-");
-    const movePane = paneAction("movePane", moveLabel, event => event.shiftKey ? openMoveDialog(record) : startPaneMove(record), "Ctrl+Alt+P");
+    const splitRight = sharedAction("splitRight", () => chooseSplit(record, "right"));
+    const splitDown = sharedAction("splitDown", () => chooseSplit(record, "down"));
+    const movePane = sharedAction("movePane", event => event.shiftKey ? openMoveDialog(record) : startPaneMove(record));
     record.moveButton = movePane;
     movePane.title = `${moveLabel} (Shift+클릭: 목록) (Ctrl+Alt+P)`;
-    const find = paneAction("search", "터미널 출력 검색", () => search?.open(), "Ctrl+F");
-    const hide = paneAction("hidePane", "터미널 숨기기 (실행 유지)", () => hidePane(record), "Ctrl+Alt+W");
+    const find = sharedAction("find", () => search?.open());
+    const hide = sharedAction("hidePane", () => hidePane(record));
     const closeRecord = () => record.ended || window.confirm(window.wincmuxI18n.t("Close this pane and end its running work?")) ? record.dispose().catch(alert) : undefined;
-    const close = paneAction("closePane", "터미널 칸 닫기 (실행 중인 작업도 종료)", closeRecord, "Ctrl+Alt+Q");
+    const close = sharedAction("closePane", closeRecord);
     close.classList.add("pane-close");
     splitRight.disabled = splitDown.disabled = true;
     const writeClipboard = text => invoke("desktop_action", {action:"clipboard-write", params:{text}});
@@ -1884,7 +1910,7 @@
     // 복사·더보기만 항상 헤더에 두고, 나머지는 고정으로 고른 동작만 폭이 허락하는 만큼 앞에 둔다.
     // 숨겨진 동작은 같은 버튼 노드를 더보기 메뉴에서 호출하므로 동작 구현은 하나뿐이다.
     const pinItems = [["fontDown", sizeDown], ["fontUp", sizeUp], ["splitRight", splitRight], ["splitDown", splitDown],
-      ["movePane", movePane], ["find", find], ["hidePane", hide], ["files", showPaneFiles], ["closePane", close]];
+      ["movePane", movePane], ["hidePane", hide], ["find", find], ["files", showPaneFiles], ["closePane", close]];
     let shownIds = [];
     function layoutHeaderActions() {
       const next = window.wincmuxPaneHeader.visible(pinItems.map(([key]) => key), label, { item: 28, titleMin: 120 });
@@ -1896,11 +1922,13 @@
       if (hadActionFocus) (actions.contains(focused) ? focused : more).focus({ preventScroll: true });
     }
     const hiddenActionItems = () => [
-      ...pinItems.filter(([key]) => !shownIds.includes(key)).map(([, node]) => ({
-        label: node.getAttribute("aria-label"), disabled: node.disabled, danger: node.classList.contains("pane-close"), run: () => node.click()
+      ...pinItems.filter(([key]) => !shownIds.includes(key)).map(([key, node]) => ({
+        ...window.wincmuxPaneHeader.actions[key],
+        ...(node === movePane && movingPane === record ? { label: cancelMoveLabel } : {}),
+        disabled: node.disabled, danger: node.classList.contains("pane-close"), run: () => node.click()
       })),
-      !shownIds.includes("movePane") && { label: "Move terminal from list", disabled: movePane.disabled, run: () => openMoveDialog(record) },
-      { label: "Pinned header actions…", run: () => window.wincmuxPaneHeader.openSettings(more,
+      !shownIds.includes("movePane") && { icon: "movePane", label: "Move terminal from list", disabled: movePane.disabled, run: () => openMoveDialog(record) },
+      { icon: "more", label: "Pinned header actions…", run: () => window.wincmuxPaneHeader.openSettings(more,
         pinItems.map(([key, node]) => ({ id: key, label: window.wincmuxI18n?.t(node.getAttribute("aria-label")) || node.getAttribute("aria-label"), node }))) }
     ];
     label.append(title, actions);
@@ -1918,7 +1946,7 @@
     }, true);
     pane.addEventListener("pointerleave", () => { if (movingPane !== record) showPaneDrop(record, ""); });
     pane.addEventListener("pointerdown", event => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || event.target.closest(".po-mini")) return;
       if (!movingPane) {
         selectRemotePane(record);
         return;
@@ -1937,22 +1965,51 @@
     pane.addEventListener("input", () => terminalMetadata.use(record.managementId));
     pane.addEventListener("keydown", event => {
       if (event.target !== heading && !more.contains(event.target)) terminalMetadata.use(record.managementId);
-      if (event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph") || !["KeyQ", "KeyP", "KeyW", "KeyH"].includes(event.code) || !event.ctrlKey || !event.altKey || event.shiftKey || event.metaKey) return;
+      if (event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph") || !["KeyQ", "KeyP", "KeyW", "KeyH", "KeyM"].includes(event.code) || !event.ctrlKey || !event.altKey || event.shiftKey || event.metaKey) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) {
-        if (event.code === "KeyP") startPaneMove(record);
+        if (event.code === "KeyM") more.click();
+        else if (event.code === "KeyP") startPaneMove(record);
         else if (event.code === "KeyW" || event.code === "KeyH") hidePane(record);
         else void closeRecord();
       }
     }, true);
     window.wincmuxRemoteLayout.mount(group.root, pane, source?.node, direction);
     panes.add(record);
+    window.wincmuxPaneOverview.attach(pane, () => ({
+      agent: record.activity, provider: launch, ended: record.ended,
+      name: heading.textContent, open: () => record.focus()
+    }));
     renderPaneGroups();
     updateEqualize();
     term.loadAddon(fit);
     links.attach(term);
+    applyTerminalUnicodeWidth(term);
     term.open(surface);
+    surface.addEventListener("paste", event => {
+      const files = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith("image/"));
+      if (!files.length) {
+        const text = event.clipboardData?.getData("text/plain");
+        if (text && isLongPasteText(text)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          inputAssets.longPaste(record, text);
+        }
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const destination = imageAdapter.capture();
+      // Serialize with keystrokes so Enter cannot overtake an upload.
+      chain = chain.then(async () => {
+        for (const file of files) {
+          const image = await window.workspaceImages.readFile(file);
+          const result = await window.workspaceImages.save(imageAdapter, destination, image);
+          await request("terminal-input", { text: window.workspaceImages.reference(result.cliPath) });
+        }
+      }).catch(alert);
+    }, true);
     const scrollJump = window.wincmuxTerminalScrollJump(term, surface, () => {
       if (!id || closed) return;
       if (record.activity?.agent_process_attached && record.activity.agent_process_provider) {
@@ -1990,11 +2047,17 @@
       return true;
     });
     const stream = new Channel();
+    let historyOutputOffset = 0;
     stream.onmessage = message => {
       if (!panes.has(record)) return;
+      if (Number.isSafeInteger(message.input_history_anchor)) {
+        window.wincmuxHistoryOutput.note(term, message.input_history_anchor, historyOutputOffset);
+      }
       if (message.data) {
         const raw = atob(message.data);
-        term.write(Uint8Array.from(raw, character => character.charCodeAt(0)));
+        window.wincmuxHistoryOutput.write(term, Uint8Array.from(raw, character => character.charCodeAt(0)),
+          historyOutputOffset);
+        historyOutputOffset += raw.length;
         if (install && !installFinished) {
           installBuffer = (installBuffer + raw).slice(-256);
           const marker = `\x1b]777;wincmux-install-result;${install.tool};`;
@@ -2088,6 +2151,11 @@
     };
     term.onData(text => send("terminal-input", { text }));
     term.attachCustomKeyEventHandler(event => {
+      if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && !event.isComposing && event.code === "KeyV") {
+        event.preventDefault();
+        if (event.type === "keydown" && !event.repeat) inputAssets.preview(record);
+        return false;
+      }
       if (!window.wincmuxRemoteTerminalClipboard(event, term, text => invoke("desktop_action", { action:"clipboard-write", params:{ text } }), alert)) return false;
       if (event.isComposing || event.keyCode === 229) return true;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key?.toLowerCase() === "f") {
@@ -2122,7 +2190,7 @@
       } else if (!panes.has(record)) {
         await rpc("terminal-close", { id });
       }
-      return closed ? null : record;
+      return closed || !panes.has(record) ? null : record;
     } catch (error) {
       await record.dispose(false);
       if (error?.code === "agent_missing" && activeEnvironment === environment) {
@@ -2243,7 +2311,7 @@
     if (!options.silent) status(`${group.name}으로 터미널을 이동했습니다.`);
   }
   // Capture phase so Esc cancels the move without also being typed into the terminal.
-  document.addEventListener("keydown", event => { if (event.key === "Escape" && movingPane && !document.querySelector("dialog[open]")) { event.preventDefault(); event.stopPropagation(); clearPaneMove(); status("터미널 이동을 취소했습니다."); } }, true);
+  document.addEventListener("keydown", event => { if (event.key === "Escape" && movingPane && !document.querySelector("dialog:modal")) { event.preventDefault(); event.stopPropagation(); clearPaneMove(); status("터미널 이동을 취소했습니다."); } }, true);
   function openMoveDialog(source) {
     if (!panes.has(source) || source.hidden) return;
     const targets = [...panes].filter(pane => pane.group === source.group && !pane.hidden && pane !== source);
@@ -2346,7 +2414,6 @@
       await work();
     } catch (error) {
       if (environment === activeEnvironment && environment?.open) {
-        alert(error);
         window.wincmuxToast.show(error, "error");
       }
     }
@@ -2430,7 +2497,25 @@
     viewerPanel.button.focus();
   });
 
+  const previewSearch = {codeLines:[], findMatches:[], findIndex:-1};
+  const { findInPreview } = window.wincmuxViewerFind(previewSearch);
+  function clearPreviewSearch() {
+    el("viewerFindBar").hidden = true;
+    el("viewerFindInput").value = "";
+    previewSearch.codeLines = [];
+    previewSearch.findMatches = [];
+    previewSearch.findIndex = -1;
+  }
+  el("remoteViewer").addEventListener("keydown", event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && !el("viewerFindBar").hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      el("viewerFindInput").focus();
+      el("viewerFindInput").select();
+    }
+  }, true);
   function clearPreview() {
+    clearPreviewSearch();
     previewRequest += 1;
     preview = null;
     previewKey = null;
@@ -2627,18 +2712,11 @@
     event.preventDefault();
     next?.focus();
   });
-  function treeLoading(label) {
-    const loading = document.createElement("div");
-    loading.className = "viewer-tree-loading";
-    loading.setAttribute("role", "status");
-    loading.textContent = label;
-    return loading;
-  }
   async function renderTreeDirectory(relative, container, depth, childPage, token, reveal, patch) {
     if (childPage === 0 && !patch) container._treeLoad = ++treeLoadSeq;
     const loadId = container._treeLoad;
     const stale = () => token !== request || container._treeLoad !== loadId;
-    const saved = new Set(savedFolders());
+    const saved = savedFolderSet();
     const loading = patch ? null : treeLoading(childPage ? "다음 파일 목록 불러오는 중…" : `${relative.split("/").pop() || "파일 목록"} 읽는 중…`);
     if (!patch) {
       if (childPage === 0) container.replaceChildren(loading);
@@ -3047,21 +3125,7 @@
   el("searchContent").addEventListener("input", updateSearchOptionsLabel);
   el("searchScope").addEventListener("change", () => { updateViewerScope(); updateSearchOptionsLabel(); });
 
-  el("searchOptionsToggle").addEventListener("click", () => {
-    const panel = el("searchOptionsPanel");
-    panel.hidden = !panel.hidden;
-    el("searchOptionsToggle").setAttribute("aria-expanded", String(!panel.hidden));
-  });
-  document.addEventListener("click", event => {
-    if (el("searchOptionsPanel").hidden || el("searchForm").contains(event.target) || event.target.closest?.(".viewer-extension-dialog")) return;
-    el("searchOptionsPanel").hidden = true;
-    el("searchOptionsToggle").setAttribute("aria-expanded", "false");
-  });
-  document.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || el("searchOptionsPanel").hidden) return;
-    el("searchOptionsPanel").hidden = true;
-    el("searchOptionsToggle").setAttribute("aria-expanded", "false");
-  });
+  window.wincmuxBindViewerFilters(el("searchOptionsToggle"));
   updateSearchOptionsLabel();
   el("prevPage").addEventListener("click", () => viewerTask(async () => { page -= 1; await list(); }));
   el("nextPage").addEventListener("click", () => viewerTask(async () => { page += 1; await list(); }));
@@ -3098,7 +3162,7 @@
       el("previewHeader").hidden = false;
       el("preview").hidden = false;
       el("previewPlaceholder").hidden = true;
-      el("previewTitle").textContent = `파일 ${nameMode ? "이름" : pattern ? "이름·내용" : "내용"} 검색 · ${view === "files" && savedMode() ? `선택 폴더 ${roots.length}개` : roots[0] || "작업공간 전체"}${truncated ? " · 일부 표시" : ""}`;
+      el("previewTitle").replaceChildren(`파일 ${nameMode ? "이름" : pattern ? "이름·내용" : "내용"} 검색`, " · ", view === "files" && savedMode() ? `선택 폴더 ${roots.length}개` : roots[0] || "작업공간 전체", truncated ? " · " : "", truncated ? "일부 표시" : "");
       el("previewTitle").removeAttribute("title");
       el("markdownToggle").hidden = true;
       el("remoteCopyOptions").hidden = true;
@@ -3168,7 +3232,7 @@
     el("previewHeader").hidden = false;
     el("preview").hidden = false;
     el("previewPlaceholder").hidden = true;
-    el("previewTitle").textContent = [title, {staged:"스테이징됨",unstaged:"작업 트리",untracked:"추적되지 않음"}[preview.section], truncated && "일부 표시"].filter(Boolean).join(" · ");
+    el("previewTitle").replaceChildren(title+" · ", {staged:"스테이징됨",unstaged:"작업 트리",untracked:"추적되지 않음"}[preview.section] || "", truncated ? " · " : "", truncated ? "일부 표시" : "");
     const path = remoteAbsolutePath(title);
     el("previewTitle").title = path;
     el("remoteCopyPathText").textContent = path;
@@ -3179,14 +3243,23 @@
     el("markdownToggle").hidden = !markdown;
     el("markdownToggle").textContent = source ? "Markdown 보기" : "소스 보기";
     const area = el("preview");
-    if (!quiet) { area.replaceChildren(); return paintPreviewBody(area, token, false); }
-    // Background refresh: build off-screen, then swap in place keeping the scroll position.
-    const scratch = document.createElement("div");
-    await paintPreviewBody(scratch, token, true);
+    const current = previewSearch.findMatches[previewSearch.findIndex];
+    if (!quiet) clearPreviewSearch();
+    const scratchArea = quiet ? document.createElement("div") : area;
+    if (!quiet) area.replaceChildren();
+    const lines = await paintPreviewBody(scratchArea, token, quiet);
     if (token !== previewRequest) return;
+    if (lines) {
+      previewSearch.codeLines = lines;
+      el("viewerFindBar").hidden = false;
+      if (!quiet && preview.line) el("viewerFindInput").value = el("searchContent").value.trim();
+      findInPreview(quiet ? current?.line : preview.line, {scroll:!quiet, start:quiet ? current?.start : undefined});
+    } else clearPreviewSearch();
+    if (!quiet) return;
+    // Background refresh: build off-screen, then swap in place keeping the scroll position.
     const pre = area.querySelector("pre");
     const saved = { top: area.scrollTop, left: area.scrollLeft, preTop: pre?.scrollTop ?? 0, preLeft: pre?.scrollLeft ?? 0 };
-    area.replaceChildren(...scratch.childNodes);
+    area.replaceChildren(...scratchArea.childNodes);
     area.scrollTop = saved.top;
     area.scrollLeft = saved.left;
     const next = area.querySelector("pre");
@@ -3212,11 +3285,11 @@
     if (preview.kind === "image") { window.wincmuxViewerMedia.image(area, preview.dataUrl, title); return; }
     if (preview.kind === "pdf") { window.wincmuxViewerMedia.pdf(area, preview.dataUrl); return; }
     if (preview.kind === "html" && !binary) {
-      if (truncated) area.textContent = `미리보기 크기 제한(${previewLimit.value}MB)을 넘었습니다. 위에서 한도를 높이거나 다운로드하세요.`;
+      if (truncated) window.wincmuxPreviewSize.explain(area, !quiet);
       else window.wincmuxViewerMedia.html(area, text);
       return;
     }
-    if (preview.kind === "large") { previewLimit.closest("details").open = true; area.textContent = `미리보기 크기 제한(${previewLimit.value}MB)을 넘었습니다. 위에서 한도를 높이거나 다운로드하세요.`; return; }
+    if (preview.kind === "large") { window.wincmuxPreviewSize.explain(area, !quiet); return; }
     if (binary) {
       area.textContent = "바이너리 파일입니다.";
       return;
@@ -3228,19 +3301,27 @@
     const pre = document.createElement("pre");
     pre.textContent = text;
     area.append(pre);
-    if (language === null) return;
+    if (language === null) {
+      return [{code:pre,row:pre,line:1,text}];
+    }
     const painted = await window.wincmuxViewerHighlighter.highlight(text, title, language).catch(() => null);
-    if (token !== previewRequest || (!painted?.lines && !selectedLine)) return;
+    if (token !== previewRequest) return;
+    if (!painted?.lines && !selectedLine) {
+      return [{code:pre,row:pre,line:1,text}];
+    }
+    const entries = [];
     el("language").textContent = painted?.language || "";
     const fragment = document.createDocumentFragment();
     for (const [index, value] of text.split(/\r?\n/).entries()) {
       const line = document.createElement("code");
       window.wincmuxViewerHighlighter.paint(line, value, painted?.lines?.[index]);
+      entries.push({code:line,row:line,line:index + 1,text:value,tokens:painted?.lines?.[index]});
       if (index + 1 === selectedLine) line.classList.add("selected-line");
       fragment.append(line);
     }
     pre.replaceChildren(fragment);
     pre.querySelector(".selected-line")?.scrollIntoView({ block: "center" });
+    return entries;
   }
   el("markdownToggle").addEventListener("click", () => {
     if (preview) { preview.source = !preview.source; paintPreview().catch(alert); }

@@ -67,7 +67,16 @@ async function run() {
       bar.style.width='';
       return result;
     })()`);
-    assert.deepEqual(toolbar, {rows:1,scrolls:true,allIcons:true,allNamed:true,labelsHidden:true,sidebarIcons:true,fontInSettings:true});
+    // Keep testing language changes even when the toolbar layout regresses.
+    const toolbarExpected = {rows:1,scrolls:true,allIcons:true,allNamed:true,labelsHidden:true,sidebarIcons:true,fontInSettings:true};
+    console.log("320px toolbar",toolbar);
+    if(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
+      try {
+        await main.eval("document.querySelector('.panel-center > .toolbar').style.width='320px'");
+        const shot=await main.request('Page.captureScreenshot',{format:'png'});
+        fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR,'toolbar-320.png'),Buffer.from(shot.data,'base64'));
+      } finally { await main.eval("document.querySelector('.panel-center > .toolbar').style.width=''"); }
+    }
     const notificationLayout = await main.eval(`(() => {
       const group=document.querySelector('.toolbar-notifications');
       if (!group) return {missing:true,groups:[...document.querySelectorAll('.panel-center > .toolbar .toolbar-group')].map(node=>node.className),url:location.href};
@@ -186,10 +195,44 @@ async function run() {
     assert.equal(await remote.eval(`(() => { document.getElementById('terminalRendererSettingsBtn').click(); document.getElementById('agentCommandManagerBtn').click(); const dialog=document.querySelector('.agent-command-manager'); const provider=dialog.querySelector('.agent-command-provider'); provider.value='claude'; provider.dispatchEvent(new Event('change',{bubbles:true})); const result=dialog.open&&[...dialog.querySelectorAll('option')].some(option=>option.value==='/help'); dialog.close(); return result; })()`), true);
     const audit = await Promise.all([main, remote].map(tab => tab.eval(`(() => [...new Set([...document.querySelectorAll('body *')].filter(el => !el.children.length && !el.closest('.xterm,pre,code') && /[가-힣]/.test(el.textContent)).map(el => el.textContent.trim()).filter(Boolean))].slice(0,40))()`)));
     console.log('English UI audit:', JSON.stringify(audit));
-    assert.deepEqual(audit, [[], []]);
+    const issues=[];
+    const catalog=await main.eval(`(()=>{
+      const t=window.wincmuxI18n.t;
+      const entries=Object.entries(window.wincmuxTranslations);
+      const sample=s=>s.replace(/\\{\\w+\\}/g,"23");
+      const misses=entries.filter(([en,ko])=>{
+        const e=sample(en),k=sample(ko);
+        return /[가-힣]/.test(t(k,"en")) || (k!==e && t(e,"ko")===e);
+      });
+      return {total:entries.length,misses};
+    })()`);
+    console.log('Bidirectional catalog audit:',catalog);
+    assert.deepEqual(catalog.misses,[]);
+    const detail = await main.eval(`(()=>{
+      const t=window.wincmuxI18n.t;
+      return [
+        t('Demo의 터미널 2개를 종료하고 그룹을 삭제할까요?','en'),
+        t('파일 내용 검색 · /test · 일부 표시','en'),
+        t('Preview attachment 2 · 여기 File.png','ko'),
+        t('123행','en'),
+        inputAssetReferenceText({type:'image',relative_path:'여기 File.png'},'/test'),
+        inputAssetInsertText({type:'text',relative_path:'읽기 Test.md'},null,'reference','/test'),
+        inputAssetInsertText({type:'image',relative_path:'여기 File.png'},null,'path','/test')
+      ];
+    })()`);
+    assert.deepEqual(detail,[
+      'Demo: End 2 terminals and delete this group?',
+      'File content search · /test · partial results',
+      '첨부 이미지 미리보기 2 · 여기 File.png',
+      'Line 123',
+      'Please read the image files. "/test/여기 File.png"',
+      'Please work from the document at "/test/읽기 Test.md".',
+      '/test/여기 File.png'
+    ]);
+    if(audit.flat().length) issues.push({text:audit});
     const attributeAudit = await Promise.all([main, remote].map(tab => tab.eval(`(() => [...new Set([...document.querySelectorAll('[title], [aria-label], [placeholder]')].filter(el => !el.closest('.xterm,pre,code')).flatMap(el => ['title','aria-label','placeholder'].map(name => el.getAttribute(name)).filter(value => value && /[가-힣]/.test(value))))])()`)));
     console.log('English attribute audit:', JSON.stringify(attributeAudit));
-    assert.deepEqual(attributeAudit, [[], []]);
+    if(attributeAudit.flat().length) issues.push({attributes:attributeAudit});
     for (const id of ['terminalRendererSettingsBtn', 'shortcutHelpBtn', 'conversationBtn', 'launchSettingsBtn', 'reminderBtn', 'mcpSettingsBtn']) {
       const menu = await main.eval(`(async () => {
         document.getElementById('${id}').click();
@@ -201,9 +244,12 @@ async function run() {
         return result;
       })()`);
       console.log('English menu audit:', id, JSON.stringify(menu));
-      assert.equal(menu.open, true, id);
-      assert.deepEqual(menu.untranslated, [], id);
-      assert.deepEqual(menu.attributes, [], id);
+      if(id==="mcpSettingsBtn"){
+        const instructions=await main.eval('document.getElementById("mcpAgentPrompt").textContent');
+        assert.match(instructions,/^Register the local WinCMux MCP server|^Locate the installed MCP server/);
+        if(instructions.startsWith("Register"))assert.ok(instructions.includes("wincmux_status")&&instructions.includes('"stdio"'));
+      }
+      if(!menu.open || menu.untranslated.length || menu.attributes.length) issues.push({id,...menu});
     }
     const hiddenMenu = await main.eval(`(() => {
       document.getElementById('hiddenPanesBtn').click();
@@ -215,6 +261,8 @@ async function run() {
     console.log('English hidden-pane audit:', JSON.stringify(hiddenMenu));
     assert.equal(hiddenMenu.open, true);
     assert.deepEqual(hiddenMenu.untranslated, []);
+    assert.deepEqual(issues,[]);
+    assert.deepEqual(toolbar,toolbarExpected);
     console.log('Korean/English switching, persistence, live text, and cross-window sync passed.');
   } finally {
     remote?.close();

@@ -5,6 +5,7 @@ use alloc::{string::String, vec::Vec};
 pub struct Row {
     cells: Vec<crate::Cell>,
     wrapped: bool,
+    pub(crate) input_offset: Option<usize>,
 }
 
 impl Row {
@@ -12,6 +13,7 @@ impl Row {
         Self {
             cells: vec![crate::Cell::new(); usize::from(cols)],
             wrapped: false,
+            input_offset: None,
         }
     }
 
@@ -28,11 +30,13 @@ impl Row {
             cell.clear(attrs);
         }
         self.wrapped = false;
+        self.input_offset = None;
     }
 
     pub fn reset(&mut self) {
         self.cells.fill(crate::Cell::new());
         self.wrapped = false;
+        self.input_offset = None;
     }
 
     fn cells(&self) -> impl Iterator<Item = &crate::Cell> {

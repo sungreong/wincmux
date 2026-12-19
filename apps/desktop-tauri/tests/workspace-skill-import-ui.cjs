@@ -363,7 +363,7 @@ async function verifySkillImport(page, mode, io, withLibrary = true) {
     assert.equal(await page.eval(`document.querySelector(${JSON.stringify(shell + ' [data-provider]')}).value`), 'codex');
     await chooseDestination('library');
     await page.eval('document.querySelector("[data-apply-all]").click()');
-    await waitStatus(/(?:보관한 스킬|Skills saved to the library) 2 \/ 2/, 'documentation batch cached without installing');
+    await waitStatus(/^(?:공용 보관함에 저장한 스킬 |Skills saved to the shared library: )2 \/ 2$/, 'documentation batch cached without installing');
     assert.equal(await io.exists('.agents/skills/markdown-manager/SKILL.md'), false);
     assert.ok(fs.existsSync(io.libraryFile('markdown-manager')));
     if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
@@ -372,7 +372,7 @@ async function verifySkillImport(page, mode, io, withLibrary = true) {
     }
     await chooseDestination('both');
     await page.eval('document.querySelector("[data-apply-all]").click()');
-    await waitStatus(/(?:등록된 스킬|Skills registered) 2 \/ 2/, 'documentation group installed');
+    await waitStatus(/(?:이 워크스페이스에 등록한 스킬 |Skills installed in this workspace: )2 \/ 2 · (?:공용 보관함에 저장한 스킬 |Skills saved to the shared library: )2 \/ 2/, 'documentation group installed and saved');
     assert.equal(await io.exists('.agents/skills/markdown-manager/SKILL.md'), true);
     assert.equal(await io.exists('.agents/skills/markdown-writer/SKILL.md'), true);
     assert.equal(await io.exists('.agents/skills/skill-manager/SKILL.md'), false);
@@ -443,7 +443,7 @@ async function verifySkillImport(page, mode, io, withLibrary = true) {
     icon:!!button.querySelector("svg"), width:button.offsetWidth, title:button.title, label:button.getAttribute("aria-label")
   }))`);
   assert.equal(iconActions.length,3);
-  assert.ok(iconActions.every(action => action.icon && action.width === 32 && action.title.startsWith(action.label) && action.label));
+  assert.ok(iconActions.every(action => action.icon && action.width === 32 && action.title.startsWith(action.label) && action.label.endsWith(" · protect")));
   assert.equal(new Set(iconActions.map(action => action.label)).size,3);
   await clickAction(article('data-library','protect'), /보관함에서 삭제|Delete from library/);
   await confirmMove();
@@ -495,7 +495,8 @@ async function verifySkillImport(page, mode, io, withLibrary = true) {
       searchHeight:search.getBoundingClientRect().height,
       buttonsInDialog:buttons.every(button => {
         const box = button.getBoundingClientRect();
-        return box.left >= bounds.left && box.right <= bounds.right && button.scrollWidth <= button.clientWidth + 1;
+        const panel = content.getBoundingClientRect();
+        return box.left >= panel.left - 1 && box.right <= panel.right + 1 && button.scrollWidth <= button.clientWidth + 1;
       })};
   })()`);
   const capture = async size => {
@@ -518,11 +519,8 @@ async function verifySkillImport(page, mode, io, withLibrary = true) {
     assert.equal(narrow.navDirection, 'row');
     assert.ok(narrow.left >= 15 && narrow.right >= 15 && narrow.buttonsInDialog && narrow.separateFeedback);
     assert.equal(narrow.horizontalOverflow, 0);
-    assert.equal(await page.eval(`(() => {
-      const viewport = document.querySelector(".workspace-skill-table-scroll");
-      viewport.scrollLeft = viewport.scrollWidth;
-      return viewport.scrollLeft > 0;
-    })()`), true);
+    assert.equal(await page.eval(`${detailPanel('protect')}.closest("td").colSpan`), 3);
+    assert.ok(await page.eval(`${detailToggle('protect')}.getAttribute("aria-label").endsWith(" · protect")`));
     await capture('narrow');
   } finally {
     await page.request('Emulation.clearDeviceMetricsOverride', {});
@@ -939,11 +937,16 @@ async function verifyGroupNavigation(page, center, mode, io, workspaceName, empt
   const row = name => `[...document.querySelectorAll("[data-group-placements] tr")].find(row => row.querySelector(".workspace-skill-placement-name")?.title === ${JSON.stringify(name)})`;
   const tally = name => `${row(name)}?.cells[2].querySelector(".workspace-skill-placement-count").textContent`;
   const install = `${row(workspaceName)}?.querySelector('[data-install-missing="claude"]')`;
+  const placementState = name => `${row(name)}?.cells[2].querySelector('[data-placement-state]').dataset.placementState`;
+  const differentCount = name => `${row(name)}?.cells[2].querySelector("[data-placement-different]")?.dataset.placementDifferent ?? "0"`;
+  // The edited names[0] file counts as matching on older backends and as "different" once *_different is reported.
+  const differs = ((await center({operation:'group-inventory'})).placements[existing.id] || []).some(item => 'claude_different' in item);
   await until(() => page.eval(`Boolean(${shortcut})`),'group installation shortcut ready');
   await page.eval(`${shortcut}.click()`);
   if (emptyName) assert.equal(await page.eval(tally(emptyName)),'0 / 2');
-  assert.equal(await page.eval(tally(workspaceName)),'1 / 2');
-  assert.equal(await page.eval(`${row(workspaceName)}.cells[2].querySelector('[data-placement-state]').dataset.placementState`),'partial');
+  assert.equal(await page.eval(tally(workspaceName)),differs ? '0 / 2' : '1 / 2');
+  assert.equal(await page.eval(differentCount(workspaceName)),differs ? '1' : '0');
+  assert.equal(await page.eval(placementState(workspaceName)),'partial');
   const tableTop = () => page.eval('document.querySelector(".workspace-skill-placement-table").getBoundingClientRect().top');
   const originalTop = await tableTop();
   if (io.removeEmpty) {
@@ -953,13 +956,27 @@ async function verifyGroupNavigation(page, center, mode, io, workspaceName, empt
     await until(() => page.eval(`Boolean(${row(workspaceName)}?.querySelector(".workspace-skill-placement-error"))`),'failure shown in workspace row');
     await until(ready,'failed installation finished');
     assert.match(await page.eval(`${install}.getAttribute("aria-label")`),/다시 시도|Retry/);
+    const failure = await page.eval(`(() => {
+      const box = ${row(workspaceName)}.querySelector(".workspace-skill-placement-error");
+      const label = box.querySelector("summary")?.textContent ?? "";
+      return {summary:box.querySelector("p").textContent, alert:box.querySelector("p").getAttribute("role"),
+        expected:Number(/\\d+/.exec(label)?.[0] ?? 0), items:box.querySelectorAll("details li").length};
+    })()`);
+    assert.ok(failure.summary.trim(),'failure summary is visible');
+    assert.equal(failure.alert,'alert');
+    assert.equal(failure.items,failure.expected,'every failed skill is listed in the details');
     assert.equal(await page.eval('document.querySelector("[data-status]").textContent'),'');
     assert.equal(await tableTop(),originalTop);
     await io.removeEmpty(conflict);
   }
   await page.eval(`${install}.focus();${install}.click()`);
-  await until(() => page.eval(`${tally(workspaceName)} === "2 / 2"`),'missing skill shown as installed');
+  await until(() => page.eval(differs ? `${placementState(workspaceName)} === "different"` : `${tally(workspaceName)} === "2 / 2"`),'missing skill shown as installed');
   await until(ready,'installation finished');
+  if (differs) {
+    assert.equal(await page.eval(tally(workspaceName)),'1 / 2');
+    assert.equal(await page.eval(differentCount(workspaceName)),'1');
+    assert.equal(await page.eval(`Boolean(${install})`),false,'no install action when every skill is present');
+  }
   assert.equal(await io.read(pathFor(names[0])),'# Preserved workspace edit');
   assert.match(await io.read(pathFor(names[1])),/# Shared skill/);
   assert.equal(await io.exists('.agents/skills/' + names[1] + '/SKILL.md'),false);
@@ -977,6 +994,38 @@ async function verifyGroupNavigation(page, center, mode, io, workspaceName, empt
     }
     await page.request('Emulation.clearDeviceMetricsOverride');
   }
+  const retry = scope => `document.querySelector("${scope} [data-inventory-retry]")`;
+  assert.equal(await page.eval(`(() => {
+    const core = window.__TAURI__.core, invoke = core.invoke;
+    window.__wincmuxInventoryInvoke = invoke;
+    core.invoke = (command, args) => command === "workspace_skill_center" && args?.params?.operation === "group-inventory"
+      ? Promise.reject(new Error("Inventory fixture failure")) : invoke.call(core, command, args);
+    return core.invoke !== invoke;
+  })()`),true,'inventory request can be failed in the isolated window');
+  try {
+    await switchView(page,'library');
+    await switchView(page,'groups');
+    await until(() => page.eval(`Boolean(${retry("[data-group-panel=placements]")})`),'inventory failure shows a retry action');
+    const notice = await page.eval(`(() => {
+      const host = document.querySelector("[data-group-panel=placements] [data-inventory-error]");
+      return {text:host.textContent, role:host.getAttribute("role"), stale:Boolean(host.querySelector(".workspace-skill-inventory-stale")),
+        marked:document.querySelector("[data-group-panel=placements] .workspace-skill-group-table-scroll").hasAttribute("data-inventory-stale"),
+        overview:Boolean(${retry("[data-group-overview]")}), rows:document.querySelectorAll("[data-group-placements] tr").length,
+        name:${retry("[data-group-panel=placements]")}.getAttribute("aria-label")};
+    })()`);
+    assert.match(notice.text,/Inventory fixture failure/);
+    assert.equal(notice.role,'alert');
+    assert.equal(notice.stale && notice.marked,true,'previous status is kept only while marked stale');
+    assert.equal(notice.overview,true,'overview shows the same load error');
+    assert.ok(notice.rows > 0,'stale rows stay distinct from an empty result');
+    assert.match(notice.name,/다시 시도|Retry/);
+  } finally {
+    await page.eval('window.__TAURI__.core.invoke = window.__wincmuxInventoryInvoke; delete window.__wincmuxInventoryInvoke;');
+  }
+  await page.eval(`${retry("[data-group-panel=placements]")}.focus(); ${retry("[data-group-panel=placements]")}.click()`);
+  await until(() => page.eval(`!${retry("[data-group-panel=placements]")}`),'inventory retry recovers');
+  assert.equal(await page.eval('document.querySelector("[data-group-panel=placements] .workspace-skill-group-table-scroll").hasAttribute("data-inventory-stale")'),false);
+  assert.equal(await page.eval('document.activeElement.matches("[data-group-tab=placements]")'),true,'focus returns after the notice clears');
   await page.eval('document.querySelector("[data-group-tab=members]").click()');
   assert.equal(await page.eval('document.querySelector("[data-status]").textContent'),'');
   assert.equal(await page.eval('document.querySelector(".workspace-skills-dialog .ui-toast").hidden'),true);
@@ -1187,7 +1236,7 @@ async function run() {
       await page.eval('loadWorkspaces().then(()=>switchWorkspace('+JSON.stringify(id)+'))');
       return id;
     }
-    const workspace = process.argv.some(arg => ['--large-group','--library-details'].includes(arg)) ? null : await switchTo(root);
+    const workspace = process.argv.some(arg => ['--large-group','--library-details','--group-source-filter'].includes(arg)) ? null : await switchTo(root);
     const io = {
       read:name=>fs.readFileSync(path.join(root,name),'utf8'),
       write:(name,text)=>fs.writeFileSync(path.join(root,name),text),
@@ -1198,6 +1247,85 @@ async function run() {
     };
     if (process.argv.includes('--library-details')) {
       await verifyLibraryDetails(page, io);
+      return;
+    }
+    if (process.argv.includes('--group-source-filter')) {
+      const center = params => page.eval(`window.__TAURI__.core.invoke("workspace_skill_center",${JSON.stringify({params})})`);
+      const source = 'npx skills add npm:@arcjet/skills --skill protect -a codex';
+      for (const name of ['alpha','bravo','charlie']) {
+        await center({operation:'library-save',name,description:'Fixture skill',instructions:'# Test'});
+      }
+      const file = io.libraryFile('alpha');
+      const record = JSON.parse(fs.readFileSync(file,'utf8'));
+      record.origin = source;
+      record.skill.source = source;
+      fs.writeFileSync(file, JSON.stringify(record));
+      await center({operation:'group-save',name:'Alpha group',skills:['alpha']});
+      await center({operation:'group-save',name:'Second group',skills:['alpha','bravo']});
+      await page.eval('document.getElementById("workspaceSkillsBtn").click()');
+      const ready = () => page.eval('!!document.querySelector("#workspaceSkillsDialog[open]:not([aria-busy])")');
+      await until(ready,'open skills');
+      await switchView(page,'library');
+      const filter = 'document.querySelector("[data-library-group-filter]")';
+      const choose = name => page.eval(`(() => {
+        const select = ${filter};
+        select.value = [...select.options].find(item=>item.value===${JSON.stringify(name)} || item.textContent.startsWith(${JSON.stringify(name)})).value;
+        select.dispatchEvent(new Event('change'));
+      })()`);
+      const row = name => article('data-library',name);
+      const listed = () => page.eval('[...document.querySelectorAll("[data-library] .workspace-skill-number")].map(el=>el.textContent)');
+      assert.deepEqual(await listed(),['1','2','3']);
+      await choose('Alpha group');
+      assert.deepEqual(await listed(),['1']);
+      const dimensions = await page.eval(`(() => {
+        const icon = ${row('alpha')}.querySelector('.pane-icon-sync');
+        return [icon.getBoundingClientRect().width,icon.closest('button').getBoundingClientRect().width];
+      })()`);
+      assert.ok(dimensions[0]>=18 && dimensions[1]>=30,JSON.stringify(dimensions));
+      await choose('Second group');
+      assert.deepEqual(await listed(),['1','2']);
+      await searchSkills(page,'data-library','2');
+      assert.deepEqual(await listed(),['2']);
+      await searchSkills(page,'data-library','');
+      if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
+        await require('./check-hidden-window.cjs')(page, child);
+        const shot = await page.request('Page.captureScreenshot',{format:'png'});
+        fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR,'skill-library-group-filter.png'),Buffer.from(shot.data,'base64'));
+      }
+      await choose('ungrouped');
+      assert.deepEqual(await listed(),['3']);
+      await switchView(page,'groups');
+      await page.eval('[...document.querySelectorAll("[data-group-list] button")].find(btn=>btn.textContent==="Alpha group").click(); document.querySelector("[data-group-source-action]").click()');
+      assert.equal(await page.eval('document.activeElement.name'), 'source');
+      await page.eval('document.querySelector("[data-group-source-suggestion]").click()');
+      assert.equal(await page.eval('document.querySelector("[data-group-form]").elements.source.value'),source);
+      await page.eval('document.querySelector("[data-group-form]").requestSubmit()');
+      await until(()=>page.eval('!document.querySelector("[data-group-form]").closest("dialog").open'),'save group source');
+      const group = async () => (await center({operation:'group-list'})).items.find(item=>item.name==='Alpha group');
+      assert.equal((await group()).source,source);
+      assert.deepEqual((await group()).skills,['alpha']);
+      await page.eval('document.querySelector("[data-group-source-action]").click()');
+      assert.equal(await page.eval('document.querySelector(".workspace-skills-source [data-source]").value'),source);
+      await until(ready,'source preview complete',60000);
+      await page.eval('document.querySelector("[data-save-source-group]").click()');
+      await page.eval(`(() => {
+        const form = document.querySelector('[data-close-group]').closest('dialog').querySelector('form');
+        form.elements.name.value = 'Captured source';
+        form.requestSubmit();
+      })()`);
+      await until(async () => (await center({operation:'group-list'})).items.some(item=>item.name==='Captured source' && item.source===source),'captured group source',60000);
+      const more = Array.from({length:12},(_,index)=>`extra-${String(index+1).padStart(2,'0')}`);
+      for (const name of more) await center({operation:'library-save',name,description:'More fixtures',instructions:'# Test'});
+      await center({operation:'group-save',name:'Paged group',skills:['alpha',...more]});
+      await page.eval('document.querySelector("#workspaceSkillsDialog [data-close]").click();document.getElementById("workspaceSkillsBtn").click()');
+      await until(ready,'reload paging fixture');
+      await switchView(page,'library');
+      await choose('Paged group');
+      await page.eval('document.querySelector("[data-skill-panel=library] [data-skill-next]").click()');
+      assert.deepEqual(await listed(),['13','14','15']);
+      await choose('Alpha group');
+      assert.deepEqual(await listed(),['1']);
+      console.log('Group filter, original numbering, larger refresh target, source suggestion and exact round-trip import verified.');
       return;
     }
     if (process.argv.includes('--large-group')) {

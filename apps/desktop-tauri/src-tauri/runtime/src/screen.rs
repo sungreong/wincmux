@@ -12,7 +12,7 @@ static DONE_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bfor\s+\d+(?:\.\d+)?\s*s\s*[·•]\s*done(?:\s|$)").unwrap());
 #[derive(Default)]
 struct Callbacks {
-    rows: VecDeque<String>,
+    rows: VecDeque<(String, Option<usize>)>,
     bytes: usize,
     replies: String,
 }
@@ -25,9 +25,9 @@ impl vt100::Callbacks for Callbacks {
         let _ = row.write_formatted_basic(&mut text, &mut Default::default());
         text.push_str("\x1b[0m\r\n");
         self.bytes += text.len();
-        self.rows.push_back(text);
+        self.rows.push_back((text, row.input_offset()));
         while self.bytes > SCROLL_BYTES {
-            self.bytes -= self.rows.pop_front().unwrap().len();
+            self.bytes -= self.rows.pop_front().unwrap().0.len();
         }
     }
     fn unhandled_csi(
@@ -247,18 +247,28 @@ impl Screen {
             NonZeroU16::new(cols).unwrap(),
         );
     }
+    pub fn mark_input(&mut self, offset: usize) {
+        self.parser.screen_mut().wincmux_mark_input(offset);
+    }
+
     pub fn snapshot(&self, end: usize) -> Value {
         let screen = self.parser.screen();
         let (rows, cols) = screen.size();
         let mut history = String::new();
-        for row in &self.parser.callbacks().rows {
+        let mut history_anchors = Vec::new();
+        for (row, offset) in &self.parser.callbacks().rows {
+            if let Some(offset) = offset {
+                history_anchors.push((*offset, history.len()));
+            }
             history.push_str(row);
         }
         // Push retained lines into xterm's scrollback before painting its viewport.
         if !history.is_empty() {
             history.push_str(&"\r\n".repeat(rows.get() as usize));
         }
-        json!({"screen":screen.wincmux_snapshot(),"history":history,"rows":rows.get(),"cols":cols.get(),"end_offset":end})
+        let screen_anchors: Vec<_> = screen.wincmux_input_rows().collect();
+        json!({"screen":screen.wincmux_snapshot(),"history":history,"rows":rows.get(),"cols":cols.get(),"end_offset":end,
+            "history_anchors":history_anchors,"screen_anchors":screen_anchors})
     }
     pub fn text_snapshot(&self) -> Value {
         let screen = self.parser.screen();
@@ -281,6 +291,25 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_tracks_duplicate_inputs_as_distinct_rows_and_discards_expired_anchors() {
+        let mut screen = Screen::default();
+        screen.resize(60, 3);
+        screen.mark_input(10);
+        screen.process("❯ 같은 질문\r\n답변 1\r\n");
+        screen.mark_input(90);
+        screen.process("❯ 같은 질문\r\n답변 2");
+        let snapshot = screen.snapshot(140);
+        assert_eq!(snapshot["history_anchors"], json!([[10, 0]]));
+        assert_eq!(snapshot["screen_anchors"], json!([[90, 1]]));
+        screen.process(&format!("\r\n{}", "다음 출력\r\n".repeat(30_000)));
+        assert_eq!(screen.snapshot(900_000)["history_anchors"], json!([]));
+        screen.process("\x1b[?1049h");
+        screen.mark_input(910_000);
+        screen.process("\x1b[?1049l");
+        assert_eq!(screen.snapshot(920_000)["screen_anchors"], json!([]));
+    }
     fn same(a: PromptState, b: PromptState) -> bool {
         (
             a.visible,

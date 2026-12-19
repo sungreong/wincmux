@@ -4,6 +4,17 @@
 window.wincmuxPaneHeader = (() => {
   const KEY = "wincmux.paneHeader.pinned.v1";
   const EVENT = "wincmux:paneheaderchange";
+  const actions = {
+    fontDown: { label: "Decrease font size", icon: "fontDown", shortcut: "Ctrl+-" },
+    fontUp: { label: "Increase font size", icon: "fontUp", shortcut: "Ctrl+=" },
+    splitRight: { label: "Split right", icon: "splitRight", shortcut: "Ctrl+Alt+\\" },
+    splitDown: { label: "Split down", icon: "splitDown", shortcut: "Ctrl+Alt+-" },
+    movePane: { label: "Move terminal", icon: "movePane", shortcut: "Ctrl+Alt+P" },
+    hidePane: { label: "Hide terminal (keep running)", icon: "hidePane", shortcut: "Ctrl+Alt+W" },
+    find: { label: "Search terminal output", icon: "search", shortcut: "Ctrl+F" },
+    closePane: { label: "Close Pane", icon: "closePane", shortcut: "Ctrl+Alt+Q" },
+    files: { label: "File viewer", icon: "files" }
+  };
   const tr = text => window.wincmuxI18n?.t(text) || text;
   const read = () => {
     try {
@@ -90,11 +101,9 @@ window.wincmuxPaneHeader = (() => {
     box.replaceChildren(title, hint, ...rows);
     anchor.setAttribute("aria-expanded", "true");
     box.showPopover({ source: anchor });
-    const bounds = anchor.getBoundingClientRect();
-    box.style.left = `${Math.max(6, Math.min(bounds.right - box.offsetWidth, innerWidth - box.offsetWidth - 6))}px`;
-    box.style.top = `${Math.max(6, Math.min(bounds.bottom + 4, innerHeight - box.offsetHeight - 6))}px`;
+    window.wincmuxPlacePaneMenu(box, anchor, null, true);
     box.querySelector("input")?.focus({ preventScroll: true });
   }
 
-  return { EVENT, pinnedIds, save, capacity, visible, openSettings };
+  return { EVENT, actions, pinnedIds, save, capacity, visible, openSettings };
 })();

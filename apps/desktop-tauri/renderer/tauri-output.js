@@ -36,9 +36,10 @@ async function pumpTauriOutput(view) {
       if (!activeTauriOutput(view, flow)) return;
       view.restoringSnapshot = true;
       view.term.options.windowsPty = snapshot.windows_pty ?? { backend: "conpty" };
+      window.wincmuxHistoryOutput.clear(view.term);
       view.term.reset();
       view.term.resize(snapshot.cols, snapshot.rows);
-      await new Promise((resolve) => view.term.write((snapshot.history ?? "") + snapshot.screen, resolve));
+      await new Promise((resolve) => window.wincmuxHistoryOutput.restore(view.term, snapshot, resolve));
       if (!activeTauriOutput(view, flow)) return;
       view.hasOutput = true;
       hidePaneOverlay(view);
@@ -54,6 +55,7 @@ async function pumpTauriOutput(view) {
     const result = await rpc("session.tail", {
       session_id: flow.session,
       after_offset: flow.cursor,
+      include_input_anchors: true,
       max_bytes: flow.resizeLimit == null ? TAURI_OUTPUT_BATCH_BYTES
         : Math.min(TAURI_OUTPUT_BATCH_BYTES, flow.resizeLimit - flow.cursor)
     });
@@ -72,7 +74,7 @@ async function pumpTauriOutput(view) {
       flow.force = true;
       return;
     }
-    flow.queued = result.end_offset;
+    flow.queued = { start: result.start_offset, end: result.end_offset, anchors: result.input_anchors };
     enqueueStreamOutput(view.paneId, output, { sessionId: flow.session, source: "tail" });
   } catch (err) {
     if (activeTauriOutput(view, flow)) {
@@ -143,9 +145,29 @@ async function wincmuxTauriResizeOutput(view, cols, rows) {
 function wincmuxTauriBeginOutput(view) {
   const flow = view.tauriOutput;
   if (!flow?.queued || view.outputQueueLength > 0) return null;
-  const receipt = { flow, end: flow.queued };
+  const receipt = { flow, ...flow.queued };
   flow.queued = null;
   return receipt;
+}
+
+function wincmuxTauriHistoryReady(view) {
+  const flow = view?.tauriOutput;
+  if (!activeTauriOutput(view, flow) || (!flow.snapshotNeeded && flow.cursor >= flow.wanted)) {
+    return Promise.resolve();
+  }
+  return new Promise(resolve => {
+    const waiter = {
+      end: flow.wanted,
+      finish() {
+        clearTimeout(timer);
+        flow.waiters = flow.waiters.filter(item => item !== waiter);
+        resolve();
+      }
+    };
+    const timer = setTimeout(waiter.finish, 1500);
+    flow.waiters.push(waiter);
+    void pumpTauriOutput(view);
+  });
 }
 
 function wincmuxTauriFinishOutput(view, receipt, parsed) {

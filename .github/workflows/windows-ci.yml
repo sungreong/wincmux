@@ -31,20 +31,21 @@ jobs:
         run: npm test
       - name: Build Windows installer
         run: npm run package:win -- --ci --no-sign
-      - name: Verify WinCMux branding and name the release installer
+      - name: Verify WinCMux installer
         shell: pwsh
         run: |
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-          $installer = Get-Item -LiteralPath "apps/desktop-tauri/src-tauri/target/release/bundle/nsis/WinCMux_${version}_x64-setup.exe"
+          $installer = Get-Item -LiteralPath "artifacts/installers/WinCMux-$version-x64-setup.exe"
           if ($installer.VersionInfo.ProductName -cne 'WinCMux') { throw 'Expected the WinCMux product name' }
-          Rename-Item -LiteralPath $installer.FullName -NewName "WinCMux-$version-x64-setup.exe"
+          $latest = Get-Content -Raw artifacts/installers/latest.json | ConvertFrom-Json
+          if ($latest.installer -cne $installer.Name -or $latest.version -ne $version -or $latest.bytes -ne $installer.Length -or $latest.sha256 -ne (Get-FileHash $installer.FullName).Hash) { throw 'Invalid installer metadata' }
       - name: Runtime process lifecycle tests
         run: npm run test:runtime
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
           name: WinCMux-Windows-x64
-          path: apps/desktop-tauri/src-tauri/target/release/bundle/nsis/WinCMux-*-x64-setup.exe
+          path: artifacts/installers/WinCMux-*-x64-setup.exe
           if-no-files-found: error
 
   publish-release:

@@ -2,7 +2,10 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{atomic::Ordering, Arc, Mutex, RwLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, RwLock,
+    },
     time::Duration,
 };
 use tauri::{ipc::Channel, AppHandle, Emitter};
@@ -19,6 +22,7 @@ pub struct Remote {
     hidden: bool,
     instance: Mutex<String>,
     client_id: Mutex<String>,
+    pending_history: AtomicBool,
 }
 impl Remote {
     pub async fn new(
@@ -37,6 +41,7 @@ impl Remote {
             hidden,
             instance: Mutex::default(),
             client_id: Mutex::default(),
+            pending_history: AtomicBool::new(true),
         });
         remote.connect(true).await?;
         let weak = Arc::downgrade(&remote);
@@ -49,6 +54,7 @@ impl Remote {
                 };
                 if r.connected() {
                     delay = Duration::from_millis(250);
+                    r.flush_history().await;
                     continue;
                 }
                 let _ = r
@@ -66,6 +72,36 @@ impl Remote {
             }
         });
         Ok(remote)
+    }
+
+    pub fn queue_input_history(&self, input: &Value) -> Result<(), String> {
+        spool_history(&self.root.join("input-history-outbox"), input)
+            .map_err(|err| err.to_string())?;
+        self.pending_history.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    async fn flush_history(&self) {
+        if !self.pending_history.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let pending = flush_input_history(
+            &self.root.join("input-history-outbox"),
+            |input| async move {
+                matches!(
+                    tokio::time::timeout(
+                        Duration::from_secs(2),
+                        self.rpc("input_history.record", input)
+                    )
+                    .await,
+                    Ok(Ok(_))
+                )
+            },
+        )
+        .await;
+        if pending {
+            self.pending_history.store(true, Ordering::Release);
+        }
     }
     fn connected(&self) -> bool {
         self.connection
@@ -179,7 +215,7 @@ impl Remote {
                 }
                 let _ = self.app.emit("wincmux-notify", event);
             }
-            "notify.created" | "notify.reminders_changed" => {
+            "notify.created" | "notify.reminders_changed" | "notify.history_changed" => {
                 let _ = self.app.emit("wincmux-notify", event);
             }
             _ => {
@@ -236,5 +272,72 @@ impl Remote {
     }
     pub fn unsubscribe(&self, id: &str) {
         self.streams.lock().unwrap().remove(id);
+    }
+}
+
+fn spool_history(directory: &std::path::Path, input: &Value) -> std::io::Result<()> {
+    std::fs::create_dir_all(directory)?;
+    let name = uuid::Uuid::new_v4().to_string();
+    let staging = directory.join(format!("{name}.tmp"));
+    let write = std::fs::write(&staging, serde_json::to_vec(input)?)
+        .and_then(|()| std::fs::rename(&staging, directory.join(format!("{name}.json"))));
+    if write.is_err() {
+        let _ = std::fs::remove_file(staging);
+    }
+    write
+}
+
+async fn flush_input_history<F: std::future::Future<Output = bool>>(
+    directory: &std::path::Path,
+    send: impl Fn(Value) -> F,
+) -> bool {
+    let files = match std::fs::read_dir(directory) {
+        Ok(files) => files,
+        Err(err) => return err.kind() != std::io::ErrorKind::NotFound,
+    };
+    let mut delivered = 0;
+    for file in files
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+    {
+        let path = file.path();
+        let Ok(bytes) = std::fs::read(&path) else {
+            return true;
+        };
+        let Ok(input) = serde_json::from_slice(&bytes) else {
+            continue;
+        };
+        if !send(input).await || std::fs::remove_file(path).is_err() {
+            return true;
+        }
+        delivered += 1;
+        if delivered == 32 {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod input_history_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pending_input_survives_failed_delivery_and_reopening_outbox() {
+        let root =
+            std::env::temp_dir().join(format!("wincmux-history-outbox-{}", uuid::Uuid::new_v4()));
+        let payload = json!({"event_id":"submission","prompt":"안녕"});
+        spool_history(&root, &payload).unwrap();
+        assert!(flush_input_history(&root, |_| std::future::ready(false)).await);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        assert!(
+            !flush_input_history(&root, |input| {
+                assert_eq!(input, payload);
+                std::future::ready(true)
+            })
+            .await
+        );
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        std::fs::remove_dir(&root).unwrap();
     }
 }

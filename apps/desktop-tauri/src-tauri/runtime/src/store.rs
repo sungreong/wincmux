@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-const SCHEMA_VERSION: u32 = 19;
+const SCHEMA_VERSION: u32 = 25;
 
 #[derive(Deserialize)]
 struct Schema {
@@ -203,9 +203,87 @@ fn default_group(db: &Connection, workspace: &str) -> Result<String> {
     )?)
 }
 
+const COMPLETED_SCOPE: &str = "FROM notifications n JOIN workspaces w ON w.id=n.workspace_id
+        WHERE n.hidden_by IS NULL AND n.kind='task_done' AND n.source_kind!='pattern'
+        AND (?1 IS NULL OR n.workspace_id=?1) AND (?2 IS NULL OR n.workspace_id LIKE 'remote:'||?2||':%')
+        AND (?3 IS NULL OR date(n.created_at,'localtime')=?3)";
+
+fn completed_history(db: &Connection, p: &Value) -> Result<Value> {
+    if let Some(session) = p["session_id"].as_str() {
+        let items = rows(
+            db,
+            "SELECT id,created_at,kind,
+            json_extract(task_report,'$.request') AS request,
+            json_extract(task_report,'$.result') AS result,body
+            FROM notifications WHERE hidden_by IS NULL AND workspace_id=?1 AND session_id=?2
+            AND kind IN ('task_done','agent_error') AND source_kind!='pattern'
+            AND (?3 IS NULL OR workspace_id LIKE 'remote:'||?3||':%')
+            ORDER BY created_at DESC,rowid DESC LIMIT 20",
+            params![
+                text(p, "workspace_id")?,
+                session,
+                p["remote_backend"].as_str()
+            ],
+        )?;
+        return Ok(json!({"items":items}));
+    }
+    // Both the overview and each page use the same scope. Dates follow the desktop clock.
+    let scope = COMPLETED_SCOPE;
+    let workspace = p["workspace_id"].as_str();
+    let backend = p["remote_backend"].as_str();
+    let day = p["day"].as_str();
+    if let Some(mode) = p["group_by"].as_str() {
+        let (key, name) = match mode {
+            "day" => ("date(n.created_at,'localtime')", "NULL"),
+            "workspace" => ("n.workspace_id", "w.name"),
+            "all" => ("'all'", "NULL"),
+            _ => return Err("Unknown completed task grouping".into()),
+        };
+        // Snapshot only unread IDs, so an action never acknowledges later arrivals.
+        let mut groups = rows(
+            db,
+            &format!(
+                "SELECT {key} AS group_key,{name} AS name,COUNT(*) AS total,
+                json_group_array(n.id) FILTER (WHERE n.read_at IS NULL) AS unread
+                {scope} GROUP BY group_key ORDER BY MAX(n.created_at) DESC,group_key"
+            ),
+            params![workspace, backend, day],
+        )?;
+        for group in &mut groups {
+            group["unread"] = serde_json::from_str(text(group, "unread")?)?;
+        }
+        return Ok(json!({"groups":groups}));
+    }
+    let mut page = rows(
+        db,
+        &format!("SELECT n.id,n.created_at,n.read_at,n.workspace_id,w.name AS workspace_name,
+            json_extract(n.task_report,'$.agent') AS agent,json_extract(n.task_report,'$.request') AS request,
+            json_extract(n.task_report,'$.result') AS result,n.title,n.body {scope}
+            AND (?4 IS NULL OR (n.created_at,n.id)<(?4,?5))
+            AND (?6=0 OR n.read_at IS NULL)
+            ORDER BY n.created_at DESC,n.id DESC LIMIT 51"),
+        params![
+            workspace,
+            backend,
+            day,
+            p["before_time"].as_str(),
+            p["before_id"].as_str(),
+            p["unread_only"] == true
+        ],
+    )?;
+    let more = page.len() > 50;
+    page.truncate(50);
+    Ok(json!({"has_more":more,"items":page}))
+}
+
 pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
     let ok = json!({"ok": true});
     match method {
+        "input_history.record" => crate::input_history::record(db, p),
+        "input_history.groups" => crate::input_history::groups(db, p),
+        "input_history.entries" => crate::input_history::entries(db, p),
+        "input_history.hide" => crate::input_history::hide(db, p),
+        "input_history.restore" => crate::input_history::restore(db, p),
         "hidden.list" => Ok(
             json!({"items":rows(db,"SELECT * FROM hidden_sessions WHERE workspace_id=? ORDER BY sort_order,hidden_at DESC",[text(p,"workspace_id")?])?}),
         ),
@@ -221,17 +299,7 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
             Ok(ok)
         }
         "health.check" => Ok(json!({"status":"ok"})),
-        "activity.history" => {
-            let page = rows(db, "SELECT n.id,n.created_at,n.workspace_id,w.name AS workspace_name,
-                json_extract(n.task_report,'$.agent') AS agent,json_extract(n.task_report,'$.request') AS request,
-                json_extract(n.task_report,'$.result') AS result,n.title,n.body
-                FROM notifications n JOIN workspaces w ON w.id=n.workspace_id WHERE n.kind='task_done' AND n.source_kind!='pattern'
-                AND (?1 IS NULL OR n.workspace_id=?1) AND (?2 IS NULL OR n.workspace_id LIKE 'remote:'||?2||':%')
-                AND (?3 IS NULL OR (n.created_at,n.id)<(?3,?4))
-                ORDER BY n.created_at DESC,n.id DESC LIMIT 51",
-                params![p["workspace_id"].as_str(),p["remote_backend"].as_str(),p["before_time"].as_str(),p["before_id"].as_str()])?;
-            Ok(json!({"has_more":page.len()>50,"items":page.iter().take(50).collect::<Vec<_>>()}))
-        }
+        "activity.history" => completed_history(db, p),
         "workspace.list" => Ok(
             json!({"workspaces":rows(db,"SELECT w.*, (SELECT COUNT(*) FROM sessions s WHERE s.workspace_id=w.id AND s.status='running') AS running_count FROM workspaces w WHERE w.id NOT LIKE 'remote:%' ORDER BY w.pinned DESC, w.sort_order, w.last_active DESC",[])?}),
         ),
@@ -495,7 +563,7 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
             let mut items = rows(db, "SELECT n.id,n.workspace_id,w.name AS workspace_name,w.path AS workspace_path,n.created_at,n.read_at,n.kind,n.title,n.body,n.session_id,n.pane_id,n.resume_context,n.resumed_session_id,
                 EXISTS(SELECT 1 FROM sessions s WHERE s.id IN (n.session_id,n.resumed_session_id) AND s.workspace_id=n.workspace_id AND s.status='running') AS session_running
                 FROM notifications n JOIN workspaces w ON w.id=n.workspace_id
-                WHERE (?1 IS NULL OR (w.id LIKE 'remote:%' AND w.backend=?1))
+                WHERE n.hidden_by IS NULL AND (?1 IS NULL OR (w.id LIKE 'remote:%' AND w.backend=?1))
                 AND (?2 IS NULL OR (n.created_at,n.id)<(?2,?3))
                 AND (?4=0 OR n.read_at IS NULL)
                 AND (?5 IS NULL OR n.created_at>?5) AND (?6 IS NULL OR n.created_at<=?6)
@@ -508,7 +576,7 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
         "notify.unread" => {
             let items = rows(db,"SELECT n.*,w.name AS workspace_name,w.path AS workspace_path,
                 EXISTS(SELECT 1 FROM sessions s WHERE s.id IN (n.session_id,n.resumed_session_id) AND s.workspace_id=n.workspace_id AND s.status='running') AS session_running
-                FROM notifications n JOIN workspaces w ON w.id=n.workspace_id WHERE n.read_at IS NULL AND (?1 IS NULL OR n.workspace_id=?1) AND (?2 IS NULL OR (w.id LIKE 'remote:%' AND w.backend=?2)) ORDER BY n.created_at DESC",params![p["workspace_id"].as_str(),p["remote_backend"].as_str()])?;
+                FROM notifications n JOIN workspaces w ON w.id=n.workspace_id WHERE n.hidden_by IS NULL AND n.read_at IS NULL AND (?1 IS NULL OR n.workspace_id=?1) AND (?2 IS NULL OR (w.id LIKE 'remote:%' AND w.backend=?2)) ORDER BY n.created_at DESC",params![p["workspace_id"].as_str(),p["remote_backend"].as_str()])?;
             Ok(json!({"count":items.len(),"items":items}))
         }
         "notify.read_batch" => {
@@ -516,10 +584,64 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
                 .as_array()
                 .filter(|ids| ids.len() <= 250 && ids.iter().all(Value::is_string))
                 .ok_or("Invalid notification IDs")?;
-            let count = db.execute(&format!("UPDATE notifications SET read_at={NOW} WHERE read_at IS NULL
+            let count = db.execute(&format!("UPDATE notifications SET read_at={NOW} WHERE read_at IS NULL AND hidden_by IS NULL
                 AND id IN (SELECT value FROM json_each(?1))
                 AND (?2 IS NULL OR workspace_id IN (SELECT id FROM workspaces WHERE id LIKE 'remote:%' AND backend=?2))"),
                 params![json!(ids).to_string(),p["remote_backend"].as_str()])?;
+            Ok(json!({"count":count}))
+        }
+        "notify.hide" if p["completed_read"] == true => {
+            let workspace = p["workspace_id"].as_str().filter(|v| !v.is_empty());
+            if workspace.is_none() && p["all"] != true {
+                return Err("Select a completed task scope.".into());
+            }
+            let batch = id();
+            let count = db.execute(
+                &format!(
+                    "UPDATE notifications SET hidden_by=?4 WHERE id IN (
+                    SELECT n.id {COMPLETED_SCOPE} AND n.read_at IS NOT NULL
+                )"
+                ),
+                params![
+                    workspace,
+                    p["remote_backend"].as_str(),
+                    p["day"].as_str(),
+                    batch
+                ],
+            )?;
+            Ok(json!({"batch_id":batch,"count":count}))
+        }
+        "notify.hide" => {
+            if p["all"] != true
+                && p["notification_id"].as_str().is_none_or(str::is_empty)
+                && p["workspace_id"].as_str().is_none_or(str::is_empty)
+            {
+                return Err("Select a notification or workspace.".into());
+            }
+            let batch = id();
+            let hidden = rows(
+                db,
+                "UPDATE notifications SET hidden_by=?1
+                WHERE hidden_by IS NULL AND (?2 IS NULL OR id=?2)
+                  AND (?3 IS NULL OR workspace_id=?3)
+                  AND (?4 IS NULL OR workspace_id LIKE 'remote:'||?4||':%')
+                RETURNING id",
+                params![
+                    batch,
+                    p["notification_id"].as_str(),
+                    p["workspace_id"].as_str(),
+                    p["remote_backend"].as_str()
+                ],
+            )?;
+            let ids: Vec<_> = hidden.iter().take(250).map(|row| &row["id"]).collect();
+            Ok(json!({"batch_id":batch,"count":hidden.len(),"ids":ids}))
+        }
+        "notify.restore" => {
+            let count = db.execute(
+                "UPDATE notifications SET hidden_by=NULL WHERE hidden_by=?1
+                AND (?2 IS NULL OR workspace_id LIKE 'remote:'||?2||':%')",
+                params![text(p, "batch_id")?, p["remote_backend"].as_str()],
+            )?;
             Ok(json!({"count":count}))
         }
         "notify.mark_read" => {
@@ -530,7 +652,7 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
             Ok(ok)
         }
         "notify.clear" => {
-            db.execute(&format!("UPDATE notifications SET read_at={NOW} WHERE read_at IS NULL AND (?1 IS NULL OR workspace_id=?1) AND (?2 IS NULL OR workspace_id IN (SELECT id FROM workspaces WHERE id LIKE 'remote:%' AND backend=?2))"),params![p["workspace_id"].as_str(),p["remote_backend"].as_str()])?;
+            db.execute(&format!("UPDATE notifications SET read_at={NOW} WHERE read_at IS NULL AND hidden_by IS NULL AND (?1 IS NULL OR workspace_id=?1) AND (?2 IS NULL OR workspace_id IN (SELECT id FROM workspaces WHERE id LIKE 'remote:%' AND backend=?2))"),params![p["workspace_id"].as_str(),p["remote_backend"].as_str()])?;
             Ok(ok)
         }
         "notify.delivery_ack" => {
@@ -655,6 +777,45 @@ fn notice_resume_target(db: &Connection, notice: &Value) -> Result<Value> {
     ))
 }
 
+// Count wide characters conservatively so Korean and other CJK excerpts
+// leave room for the prefix in a narrow Windows toast.
+pub(crate) fn notice_line(text: &str, budget: usize) -> String {
+    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut width = 0;
+    let mut line = String::new();
+    for ch in clean.chars().filter(|c| !c.is_control()) {
+        width += if ch.is_ascii() { 1 } else { 2 };
+        if width > budget {
+            line.truncate(line.trim_end().len());
+            line.push('…');
+            break;
+        }
+        line.push(ch);
+    }
+    line
+}
+
+fn task_notice_text(workspace: &str, kind: &str, report: &Value) -> (String, String) {
+    let agent = report["agent"]
+        .as_str()
+        .and_then(crate::providers::get)
+        .map_or("Agent", |agent| agent.label);
+    let status = if kind == "agent_error" {
+        "Failed"
+    } else {
+        "Completed"
+    };
+    let title = format!("{agent} · {status} · {}", notice_line(workspace, 32));
+    let mut lines = Vec::new();
+    for (label, field) in [("Question", "request"), ("Response", "result")] {
+        let excerpt = notice_line(report[field].as_str().unwrap_or_default(), 56);
+        if !excerpt.is_empty() {
+            lines.push(format!("{label} · {excerpt}"));
+        }
+    }
+    (title, lines.join("\n"))
+}
+
 pub fn add_notification(db: &Connection, p: &Value) -> Result<(Value, bool)> {
     let ws = text(p, "workspace_id")?;
     let title = text(p, "title")?;
@@ -675,6 +836,18 @@ pub fn add_notification(db: &Connection, p: &Value) -> Result<(Value, bool)> {
         return Ok((duplicate, true));
     }
     let id = id();
+    let task_text = if matches!(kind, "task_done" | "agent_error") && p["task_report"].is_object() {
+        let workspace_name: String =
+            db.query_row("SELECT name FROM workspaces WHERE id=?", [ws], |row| {
+                row.get(0)
+            })?;
+        Some(task_notice_text(&workspace_name, kind, &p["task_report"]))
+    } else {
+        None
+    };
+    let (title, body) = task_text.as_ref().map_or((title, body), |(title, body)| {
+        (title.as_str(), body.as_str())
+    });
     let resume = &p["resume_context"];
     let target = resume_context(&resume["provider"], &resume["id"], &resume["profile_id"])
         .map(|value| value.to_string());
@@ -689,6 +862,26 @@ pub fn add_notification(db: &Connection, p: &Value) -> Result<(Value, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_task_notification_names_the_agent_and_previews_the_question_first() -> Result<()> {
+        let (title, body) = task_notice_text(
+            "WinCMux SSH",
+            "task_done",
+            &json!({"agent":"claude","request":format!("질문\n{}", "한".repeat(100)),"result":"확인했습니다."}),
+        );
+        assert_eq!(title, "Claude Code · Completed · WinCMux SSH");
+        let lines: Vec<_> = body.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("Question · 질문 한"));
+        assert!(lines[0].ends_with('…'));
+        assert_eq!(lines[1], "Response · 확인했습니다.");
+        assert_eq!(
+            task_notice_text("Docker", "agent_error", &json!({"agent":"cursor-agent"})),
+            ("Cursor · Failed · Docker".into(), String::new())
+        );
+        Ok(())
+    }
 
     #[test]
     fn session_group_batch_moves_atomically() -> Result<()> {
@@ -833,6 +1026,149 @@ mod tests {
     }
 
     #[test]
+    fn hidden_notifications_leave_unread_and_history_until_restored() -> Result<()> {
+        let db = open(Path::new(":memory:"))?;
+        let path = std::env::current_dir()?;
+        let a = dispatch(&db, "workspace.create", &json!({"name":"A","path":path}))?["workspace"]
+            ["id"]
+            .clone();
+        let b = dispatch(&db, "workspace.create", &json!({"name":"B","path":path}))?["workspace"]
+            ["id"]
+            .clone();
+        for workspace in [&a, &b] {
+            add_notification(
+                &db,
+                &json!({"kind":"task_done","workspace_id":workspace,"title":"Done","body":"Result"}),
+            )?;
+        }
+        let hidden = dispatch(&db, "notify.hide", &json!({"workspace_id":a}))?;
+        assert_eq!(hidden["count"], 1);
+        assert_eq!(dispatch(&db, "notify.unread", &json!({}))?["count"], 1);
+        assert_eq!(
+            dispatch(&db, "activity.history", &json!({"workspace_id":a}))?["items"],
+            json!([])
+        );
+        assert_eq!(
+            dispatch(&db, "notify.history", &json!({}))?["items"][0]["workspace_id"],
+            b
+        );
+        dispatch(&db, "notify.clear", &json!({}))?;
+        dispatch(
+            &db,
+            "notify.restore",
+            &json!({"batch_id":hidden["batch_id"]}),
+        )?;
+        assert_eq!(
+            dispatch(&db, "notify.unread", &json!({}))?["items"][0]["workspace_id"],
+            a
+        );
+        assert_eq!(
+            dispatch(&db, "notify.history", &json!({}))?["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn completed_history_groups_and_scoped_read() -> Result<()> {
+        let dir = std::env::temp_dir().join(id());
+        let db = open(&dir.join("state.db"))?;
+        for backend in ["ssh", "docker"] {
+            for space in ["one", "two"] {
+                let ws = format!("remote:{backend}:{space}");
+                dispatch(
+                    &db,
+                    "remote_project.register",
+                    &json!({
+                        "id":ws,"name":"Same name","backend":backend,"path":"/tmp"
+                    }),
+                )?;
+                for n in 0..55 {
+                    add_notification(
+                        &db,
+                        &json!({
+                            "workspace_id":ws,"kind":"task_done","title":format!("Done {n}")
+                        }),
+                    )?;
+                }
+                add_notification(
+                    &db,
+                    &json!({"workspace_id":ws,"kind":"assistant_prompt","title":"Pending"}),
+                )?;
+            }
+        }
+        db.execute(
+            "UPDATE notifications SET created_at='2026-12-18T02:00:00Z'",
+            [],
+        )?;
+        db.execute(
+            "UPDATE notifications SET created_at='2026-12-15T02:00:00Z' WHERE title='Done 0'",
+            [],
+        )?;
+        let summary =
+            |mode| completed_history(&db, &json!({"remote_backend":"ssh","group_by":mode}));
+        let days = summary("day")?;
+        assert_eq!(days["groups"][0]["total"], 108);
+        assert_eq!(days["groups"][1]["total"], 2);
+        let day = &days["groups"][1]["group_key"];
+        let page = completed_history(&db, &json!({"remote_backend":"ssh","day":day}))?;
+        assert_eq!(page["items"].as_array().unwrap().len(), 2);
+        let groups = summary("workspace")?;
+        assert_eq!(groups["groups"].as_array().unwrap().len(), 2);
+        let first = &groups["groups"][0];
+        let marked = dispatch(
+            &db,
+            "notify.read_batch",
+            &json!({"remote_backend":"ssh","ids":first["unread"]}),
+        )?;
+        assert_eq!(marked["count"], 55);
+        let total = summary("all")?;
+        assert_eq!(total["groups"][0]["total"], 110);
+        assert_eq!(total["groups"][0]["unread"].as_array().unwrap().len(), 55);
+        let remaining = completed_history(
+            &db,
+            &json!({"workspace_id":first["group_key"],"unread_only":true}),
+        )?;
+        assert_eq!(remaining["items"], json!([]));
+        let hidden = dispatch(
+            &db,
+            "notify.hide",
+            &json!({
+                "remote_backend":"ssh","completed_read":true,"all":true,"day":day
+            }),
+        )?;
+        assert_eq!(hidden["count"], 1);
+        assert_eq!(summary("all")?["groups"][0]["total"], 109);
+        dispatch(
+            &db,
+            "notify.restore",
+            &json!({"batch_id":hidden["batch_id"]}),
+        )?;
+        assert_eq!(summary("all")?["groups"][0]["total"], 110);
+        let hidden = dispatch(
+            &db,
+            "notify.hide",
+            &json!({
+                "remote_backend":"ssh","completed_read":true,"all":true
+            }),
+        )?;
+        assert_eq!(hidden["count"], 55);
+        assert_eq!(summary("all")?["groups"][0]["total"], 55);
+        assert_eq!(
+            dispatch(&db, "notify.unread", &json!({"remote_backend":"ssh"}))?["count"],
+            57
+        );
+        assert_eq!(
+            dispatch(&db, "notify.unread", &json!({"remote_backend":"docker"}))?["count"],
+            112
+        );
+        Ok(())
+    }
+
+    #[test]
     fn completed_history_survives_reopen_and_pages_within_workspace() -> Result<()> {
         let dir = std::env::temp_dir().join(id());
         let path = dir.join("state.db");
@@ -923,6 +1259,79 @@ mod tests {
     }
 
     #[test]
+    fn profile_migration_reopens_saved_input_from_schema_twenty_one() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("wincmux-profile-schema-{}", id()));
+        let path = root.join("wincmux.db");
+        {
+            let db = open(&path)?;
+            dispatch(
+                &db,
+                "input_history.record",
+                &json!({"workspace_id":"workspace","session_id":"old-pane","event_id":"old-input","provider":"claude","prompt":"Keep this prompt."}),
+            )?;
+            db.execute_batch(
+                "DELETE FROM schema_versions WHERE version>=22;
+                DROP INDEX idx_input_history_session_output_offset;
+                ALTER TABLE input_history DROP COLUMN output_offset;
+                ALTER TABLE input_history DROP COLUMN profile_known;
+                ALTER TABLE input_history DROP COLUMN profile_id;",
+            )?;
+        }
+        let db = open(&path)?;
+        assert_eq!(
+            row(
+                &db,
+                "SELECT prompt,profile_known FROM input_history WHERE event_id='old-input'",
+                []
+            )?,
+            json!({"prompt":"Keep this prompt.","profile_known":0})
+        );
+        drop(db);
+        assert_eq!(
+            open(&path)?.query_row("SELECT MAX(version) FROM schema_versions", [], |row| row
+                .get::<_, u32>(0))?,
+            SCHEMA_VERSION
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn output_offset_migration_keeps_schema_twenty_two_input_unanchored() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("wincmux-offset-schema-{}", id()));
+        let path = root.join("wincmux.db");
+        {
+            let db = open(&path)?;
+            dispatch(
+                &db,
+                "input_history.record",
+                &json!({"workspace_id":"workspace","session_id":"pane","event_id":"old","provider":"claude","prompt":"Old prompt","profile_id":null}),
+            )?;
+            db.execute_batch(
+                "DELETE FROM schema_versions WHERE version>=23; DROP INDEX idx_input_history_session_output_offset; ALTER TABLE input_history DROP COLUMN output_offset;",
+            )?;
+        }
+        let db = open(&path)?;
+        assert_eq!(
+            row(
+                &db,
+                "SELECT prompt,output_offset,profile_known FROM input_history WHERE event_id='old'",
+                []
+            )?,
+            json!({"prompt":"Old prompt","output_offset":null,"profile_known":1})
+        );
+        assert_eq!(
+            db.query_row("SELECT MAX(version) FROM schema_versions", [], |row| row
+                .get::<_, u32>(0))?,
+            SCHEMA_VERSION
+        );
+        assert_eq!(
+            row(&db, "SELECT name FROM sqlite_master WHERE name='idx_input_history_session_output_offset'", [])?["name"],
+            "idx_input_history_session_output_offset"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn schema_twelve_backs_up_existing_database_before_migration() -> Result<()> {
         let root = std::env::temp_dir().join(format!("wincmux-schema-{}", id()));
         std::fs::create_dir_all(&root)?;
@@ -958,9 +1367,10 @@ mod tests {
                 .get::<_, u32>(0))?,
             SCHEMA_VERSION
         );
-        assert!(std::fs::read_dir(&root)?
-            .filter_map(|e| e.ok())
-            .any(|e| e.file_name().to_string_lossy().contains("pre-v19")));
+        assert!(std::fs::read_dir(&root)?.filter_map(|e| e.ok()).any(|e| e
+            .file_name()
+            .to_string_lossy()
+            .contains(&format!("pre-v{SCHEMA_VERSION}-"))));
         Ok(())
     }
 

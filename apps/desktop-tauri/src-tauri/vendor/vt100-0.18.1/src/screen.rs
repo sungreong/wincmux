@@ -490,6 +490,22 @@ impl Screen {
         crate::term::CursorStyle::new(self.cursor_style, CursorStyle::Default).write_buf(contents);
     }
 
+    /// Associates a submission offset with the active normal cursor row.
+    pub fn wincmux_mark_input(&mut self, offset: usize) {
+        if !self.alternate_screen() {
+            let row = self.grid.pos().row;
+            if let Some(row) = self.grid.drawing_row_mut(row) {
+                row.input_offset = Some(offset);
+            }
+        }
+    }
+
+    /// Iterates input offsets in the normal viewport, indexed by screen row.
+    pub fn wincmux_input_rows(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        (0..self.grid.size().rows())
+            .filter_map(|row| Some((self.grid.drawing_row(row)?.input_offset?, usize::from(row))))
+    }
+
     /// WinCMux extension: snapshot both grids and the saved normal cursor.
     pub fn wincmux_snapshot(&self) -> String {
         let mut normal = self.clone();

@@ -19,6 +19,9 @@
     if (!korean.has(ko)) korean.set(ko, en);
     if (/\{\w+\}/.test(en)) patterns.push({ en, ko, enRe: compile(en), koRe: compile(ko) });
   }
+  // Prefer the full message when a shorter template can consume its suffix.
+  const specificity = pattern => pattern.ko.replace(/\{\w+\}/g, "").length;
+  patterns.sort((a,b) => specificity(b) - specificity(a));
   const textOriginal = new WeakMap();
   const textRendered = new WeakMap();
   const attrState = new WeakMap();

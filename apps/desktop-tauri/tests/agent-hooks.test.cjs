@@ -101,6 +101,9 @@ for (const provider of ['codex', 'gemini']) test(provider + ' hook delivers both
     })).session.session_id;
     const rpc = (method, params = {}) => client.rpc(method, { session_id: session, ...params });
     await until(async () => (await rpc('session.tail')).output.includes('AGENT_FIXTURE_READY'), 'terminal fixture');
+    const history = () => rpc('input_history.entries', { workspace_id: workspace.id,
+      conversation_id: '5aa68522-d211-4803-b291-357338a846ad' }).then(result => result.items);
+    assert.deepEqual(await history(), []);
     for (const [event, excerpt] of [['UserPromptSubmit', 'Run checks'], ['Stop', 'All checks passed']]) {
       const raw = provider === 'gemini' ? ({ UserPromptSubmit: 'BeforeAgent', Stop: 'AfterAgent' })[event] : event;
       await rpc('session.write', { data: '#hook:' + raw + '#' });
@@ -109,6 +112,19 @@ for (const provider of ['codex', 'gemini']) test(provider + ' hook delivers both
           && item.conversation_id === '5aa68522-d211-4803-b291-357338a846ad'
       ), event + ' through registered command');
     }
+    const completed = await until(async () => (await client.rpc("notify.unread", { workspace_id: workspace.id }))
+      .items.find(item => item.kind === "task_done"), "completion notification");
+    assert.equal(completed.title, (provider === "codex" ? "Codex" : "Gemini CLI") + " · Completed · Report");
+    assert.deepEqual(completed.body.split("\n"), ["Question · Run checks More text", "Response · All checks passed"]);
+    assert.deepEqual((await history()).map(row => row.prompt), ['Run checks\nMore text']);
+    await rpc('session.write', { data: '\r', history: { event_id: randomUUID(), provider, prompt: 'Run checks\nMore text' } });
+    const receipt = (await rpc('agent.list')).items.find(item => item.session_id === session).hook.count;
+    const promptEvent = provider === 'gemini' ? 'BeforeAgent' : 'UserPromptSubmit';
+    await rpc('session.write', { data: '#hook:' + promptEvent + '#' });
+    await until(async () => (await rpc('agent.list')).items.some(
+      item => item.session_id === session && item.hook.count === receipt + 1
+    ), 'managed send acknowledged');
+    assert.deepEqual((await history()).map(row => row.prompt), ['Run checks\nMore text', 'Run checks\nMore text']);
   } finally {
     if (client) await client.rpc('runtime.shutdown_all', { confirmed: true }).catch(() => {});
     client?.close();

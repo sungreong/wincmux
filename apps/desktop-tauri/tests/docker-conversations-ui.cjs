@@ -102,7 +102,7 @@ async function run() {
     assert.equal(await remote.eval('document.querySelectorAll(".hidden-pane-storage .pane").length'), 1);
     await remote.eval(`document.getElementById('hiddenRemotePanes').click()`);
     await remote.eval(`document.querySelector('#hiddenRemotePanesList button').click()`);
-    await remote.eval(`document.getElementById('closeHiddenRemotePanes').click()`);
+    assert.equal(await remote.eval(`document.getElementById('hiddenRemotePanesList').classList.contains('open')`), false);
     assert.equal(await remote.eval('document.querySelectorAll(".hidden-pane-storage .pane").length'), 0);
     assert.equal(await remote.eval('document.querySelectorAll(".pane-group-root:not([hidden]) .pane").length'), 1);
     await remote.eval(`(() => {

@@ -1,5 +1,40 @@
 "use strict";
 (() => {
+  // Both pane menus live in the top layer, outside the clipping pane.
+  window.wincmuxPlacePaneMenu = (menu, anchor, pointer = null, alignEnd = false) => {
+    const events = new AbortController();
+    const { signal } = events;
+    function place() {
+      if (!anchor.getClientRects().length) return menu.hidePopover();
+      const rect = anchor.getBoundingClientRect();
+      const x = pointer ? pointer.clientX : alignEnd ? rect.right - menu.offsetWidth : rect.left;
+      const top = pointer ? pointer.clientY : rect.top - 4;
+      const bottom = pointer ? pointer.clientY : rect.bottom + 4;
+      const below = innerHeight - bottom - 6;
+      const above = top - 6;
+      menu.style.maxHeight = "";
+      const flip = menu.offsetHeight > below && above > below;
+      const available = flip ? above : below;
+      if (available >= 64) menu.style.maxHeight = available + "px";
+      const y = flip ? top - menu.offsetHeight : bottom;
+      menu.style.left = Math.max(6, Math.min(x, innerWidth - menu.offsetWidth - 6)) + "px";
+      menu.style.top = Math.max(6, Math.min(y, innerHeight - menu.offsetHeight - 6)) + "px";
+    }
+    const observer = new ResizeObserver(place);
+    observer.observe(anchor);
+    menu.addEventListener("beforetoggle", event => {
+      if (event.newState === "closed") {
+        events.abort();
+        observer.disconnect();
+      }
+    }, { signal });
+    window.addEventListener("resize", place, { signal });
+    document.addEventListener("scroll", event => {
+      if (!menu.contains(event.target)) place();
+    }, { capture: true, signal });
+    place();
+  };
+
   function metadata(storageKey) {
     let entries = {};
     try {
@@ -50,6 +85,18 @@
     return node;
   }
 
+  function setActionContent(control, label, iconHtml, shortcut) {
+    const icon = element("span", "pane-btn-icon-svg");
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = iconHtml;
+    control.dataset.hasIcon = "1";
+    control.replaceChildren(icon, element("span", "pane-btn-label", label));
+    if (shortcut) {
+      control.dataset.shortcut = shortcut;
+      control.append(element("span", "pane-btn-shortcut", shortcut));
+    }
+  }
+
   const menu = element("div", "terminal-context-menu");
   menu.setAttribute("popover", "auto");
   menu.setAttribute("role", "menu");
@@ -83,21 +130,23 @@
       if (!items.length) return;
       menuTrigger?.setAttribute("aria-expanded", "false");
       menuTrigger = source === trigger ? trigger : null;
-      menu.replaceChildren(...items.map(({ label, run, disabled, danger }) => {
+      menu.replaceChildren(...items.map(({ label, run, disabled, danger, icon, shortcut }) => {
         const item = button(label, () => {
           menu.hidePopover();
           if (source.isConnected) source.focus({ preventScroll: true });
           run();
         }, danger ? "terminal-danger" : "");
+        if (icon) {
+          item.dataset.action = icon;
+          setActionContent(item, t(label), paneIcon[icon], shortcut);
+        }
         item.setAttribute("role", "menuitem");
         item.disabled = Boolean(disabled);
         return item;
       }));
-      const bounds = source.getBoundingClientRect();
       menu.showPopover({ source });
       menuTrigger?.setAttribute("aria-expanded", "true");
-      menu.style.left = `${Math.max(6, Math.min(atPointer ? event.clientX : bounds.left, innerWidth - menu.offsetWidth - 6))}px`;
-      menu.style.top = `${Math.max(6, Math.min(atPointer ? event.clientY : bounds.bottom, innerHeight - menu.offsetHeight - 6))}px`;
+      window.wincmuxPlacePaneMenu(menu, source, atPointer ? event : null, source === trigger);
       menu.querySelector("button:enabled")?.focus({ preventScroll: true });
     }
     surface.addEventListener("contextmenu", event => show(event, event.clientX !== 0 || event.clientY !== 0));
@@ -358,5 +407,5 @@
     dialog.showModal();
   }
 
-  window.wincmuxTerminalManagement = { metadata, bindMenu, open };
+  window.wincmuxTerminalManagement = { metadata, bindMenu, open, setActionContent };
 })();

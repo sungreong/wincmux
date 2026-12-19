@@ -127,11 +127,15 @@
     return groups;
   }
 
-  function mount({ notices, read, list, currentTarget, open, report, hookStatus, historyLoad, historyWorkspace, teamInventory, teamScope }) {
+  function mount({ notices, read, list, currentTarget, open, report, hookStatus, historyLoad, historyWorkspace, historyDismiss, teamInventory, refreshTeamInventory, teamScope, inputHistory, sendTeamMessage }) {
     const picker = document.getElementById("activityPicker");
     const panel = document.getElementById("activityList");
     const history = historyLoad && window.wincmuxTaskHistory({
-      picker, panel, load: historyLoad, workspace: historyWorkspace, selectHistory: () => select("history")
+      picker, panel, load: historyLoad, workspace: historyWorkspace, selectHistory: () => select("history"),
+      request: inputHistory.request, dismiss: historyDismiss
+    });
+    const inputs = inputHistory && window.wincmuxInputHistory({
+      ...inputHistory, picker, panel, select: () => select("inputs")
     });
     let active = false;
     let previous = "";
@@ -203,8 +207,10 @@
           team.show(true);
           return;
         }
-        if (row.fromTeam) team.hide();
-        await open(row, activate);
+        await open(row, async () => {
+          await activate();
+          if (row.fromTeam && !row.workspaceOnly) team.hide();
+        });
         if (row.setup) {
           registration.set(JSON.stringify([row.workspaceId, row.setupProvider]), {value:true, next:Date.now()+30000});
           refresh();
@@ -215,7 +221,7 @@
         }
       }, report, changed: render
     });
-    if (teamInventory) team = window.wincmuxTeamView({ directory, inventory: teamInventory, scope: teamScope, annotate, report });
+    if (teamInventory) team = window.wincmuxTeamView({ directory, inventory: teamInventory, refreshInventory: refreshTeamInventory, scope: teamScope, annotate, report, historyLoad, sendTeamMessage });
     scope.onclick = () => {
       all = !all;
       if (all) directory.request();
@@ -224,6 +230,7 @@
     previousPane.onclick = () => directory.returnToPrevious();
     function refresh() {
       history?.refresh();
+      inputs?.refresh();
       directory.publish();
       render();
     }
@@ -369,10 +376,13 @@
     function select(value) {
       active = value === true;
       history?.show(value === "history");
+      inputs?.show(value === "inputs");
       panel.hidden = !active;
       for (const node of notices) node.hidden = value !== false;
       picker.firstElementChild.setAttribute("aria-pressed", String(active));
       picker.lastElementChild.setAttribute("aria-pressed", String(value === false));
+      picker.firstElementChild.title = translate("Activity");
+      picker.lastElementChild.title = translate("Notifications");
       render();
     }
     picker.firstElementChild.onclick = () => select(true);
@@ -406,7 +416,22 @@
       if (row) directory.go(row).catch(report);
     };
     select(false);
+    refresh.openInput = (row, item, workspace) => {
+      select("inputs");
+      return inputs.openEntry(row, item, workspace);
+    };
     return refresh;
   }
-  window.wincmuxActivity = { mount, summary, renderSummary, description, providerName, setupProvider, stateLabel, activityTool, matchesActivity, toolChoices, conversationOpenLabel };
+  function taskNotice(row) {
+    if (!row.task_report || !["task_done", "agent_error"].includes(row.kind)) return null;
+    const title = row.title.replace(/ · (Completed|Failed) · /, (_, status) =>
+      ` · ${translate(status)} · `);
+    const lines = (row.body || "").split("\n");
+    const question = lines.find(line => line.startsWith("Question · "))?.slice("Question · ".length);
+    const rest = lines.filter(line => !line.startsWith("Question · ")).map(line =>
+      line.replace(/^Response · /, translate("Response") + " · "));
+    return { title, question: question ? translate("Question") + " · " + question : "", body: rest.join("\n") };
+  }
+
+  window.wincmuxActivity = { mount, summary, renderSummary, description, providerName, setupProvider, stateLabel, activityTool, matchesActivity, toolChoices, conversationOpenLabel, taskNotice };
 })();

@@ -2,7 +2,7 @@
 (() => {
   const RANK = { info: 0, warning: 1, error: 2 };
   const MAX_BODY = 4000;
-  let toast, text, closeButton, announcement, timer;
+  let toast, text, closeButton, announcement, timer, errorDeadline;
   let current = null; // { key, rank, host } of the toast that is visible now
   let pending = null; // latest suppressed message that should appear once current ends
   let hoverOrFocus = false;
@@ -50,6 +50,8 @@
 
   function hide() {
     clearTimeout(timer);
+    clearTimeout(errorDeadline);
+    current?.release?.();
     const returnTo = toast.contains(document.activeElement) ? focusReturn : null;
     if (toast.hidePopover && toast.matches(":popover-open")) toast.hidePopover();
     toast.hidden = true;
@@ -122,7 +124,7 @@
           // Repeats may extend the display only up to twice its normal time.
           const left = current.start + current.base * 2 - Date.now();
           if (!hoverOrFocus && left > 0) arm(Math.min(current.base, left));
-          return;
+          return current.close;
         }
         // A less important notice must not cover an important one; show it afterwards.
         if (rank < current.rank) {
@@ -160,10 +162,20 @@
       announcement.textContent = "";
       announcement.textContent = text.textContent;
       const base = duration(severity, body.length);
-      current = { key, rank, host, base, start: Date.now() };
+      clearTimeout(errorDeadline);
+      current?.release?.();
+      const notice = { key, rank, host, base, start: Date.now() };
+      // A retry can dismiss its own error without clearing a newer notification.
+      notice.close = () => { if (current === notice) dismiss(false); };
+      current = notice;
+      if (severity === "error") {
+        errorDeadline = setTimeout(notice.close, 60000);
+        notice.release = window.wincmuxErrors?.record(body, notice.close);
+      }
       hoverOrFocus = toast.matches(":hover") || toast.contains(document.activeElement);
       arm(base);
       if (hoverOrFocus) clearTimeout(timer);
+      return notice.close;
     }
   };
 })();

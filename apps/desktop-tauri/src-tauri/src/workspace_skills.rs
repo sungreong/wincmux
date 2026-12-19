@@ -814,6 +814,12 @@ fn install_local(
 }
 
 fn local_list(root: &Path) -> Result<Value> {
+    local_list_with_descriptions(root, false)
+}
+
+const SKILL_DESCRIPTION_BYTES: u64 = 8192;
+
+fn local_list_with_descriptions(root: &Path, descriptions: bool) -> Result<Value> {
     let mut items = Vec::new();
     for (provider, agent) in AGENTS {
         let folder = directory(root, agent, false)?;
@@ -828,12 +834,12 @@ fn local_list(root: &Path) -> Result<Value> {
             if !plain(&marker).unwrap_or(false) || !marker.is_file() {
                 continue;
             }
-            if let Ok(mut spec) = manifest(&entry.path()) {
+            let mut item = if let Ok(mut spec) = manifest(&entry.path()) {
                 if entry.file_name().to_str() != Some(spec.name.as_str()) {
                     continue;
                 }
                 spec.files.clear();
-                items.push(json!({"provider":provider,"agent":agent,"skill":spec}));
+                json!({"provider":provider,"agent":agent,"skill":spec})
             } else {
                 let metadata = marker.metadata().ok();
                 let created = metadata.as_ref().and_then(|meta| meta.created().ok());
@@ -841,14 +847,24 @@ fn local_list(root: &Path) -> Result<Value> {
                 let seconds = |stamp: Option<std::time::SystemTime>| {
                     i64::try_from(stamp?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).ok()
                 };
-                items.push(unmanaged_skill(
+                unmanaged_skill(
                     provider,
                     agent,
                     &entry.file_name().to_string_lossy(),
                     seconds(created),
                     seconds(modified),
-                ));
+                )
+            };
+            if descriptions {
+                let mut bytes = Vec::new();
+                if fs::File::open(&marker)
+                    .and_then(|file| file.take(SKILL_DESCRIPTION_BYTES).read_to_end(&mut bytes))
+                    .is_ok()
+                {
+                    item["summary"] = json!(library::skill_description(&bytes));
+                }
             }
+            items.push(item);
         }
     }
     Ok(json!({"items":items}))
@@ -971,6 +987,45 @@ impl RemoteTarget {
             .await?)
     }
 
+    async fn matches_skill(
+        &self,
+        agent: &str,
+        name: &str,
+        hashes: &BTreeMap<String, String>,
+    ) -> bool {
+        use crate::ssh_terminal::quote;
+        let mut expected = String::new();
+        for (path, hash) in hashes {
+            if path.eq_ignore_ascii_case(META)
+                || !path.split('/').all(segment)
+                || hash.len() != 64
+                || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                return false;
+            }
+            expected.push_str(&format!("{hash}  {path}\n"));
+        }
+        if expected.is_empty() {
+            return false;
+        }
+        let script = format!(
+            r#"test ! -L {agent} && test ! -L {skills} && test ! -L {target} &&
+            cd {target} &&
+            test -z "$(find . ! -type d ! -type f -print -quit)" &&
+            test "$(find . -type f ! -path './{META}' | wc -l)" -eq {count} &&
+            printf '%s' {expected} | sha256sum -c - >/dev/null 2>&1 &&
+            printf 'match'"#,
+            agent = quote(agent),
+            skills = quote(&format!("{agent}/skills")),
+            target = quote(&format!("{agent}/skills/{name}")),
+            count = hashes.len(),
+            expected = quote(&expected),
+        );
+        self.run(&script)
+            .await
+            .is_ok_and(|output| output == b"match")
+    }
+
     async fn manifest(&self, agent: &str, name: &str) -> Result<(Installed, Vec<u8>)> {
         use crate::ssh_terminal::quote;
         let skills = format!("{agent}/skills");
@@ -1048,6 +1103,11 @@ impl RemoteTarget {
         )
     }
     async fn list(&self) -> Result<Value> {
+        self.list_with_descriptions(false).await
+    }
+
+    async fn list_with_descriptions(&self, descriptions: bool) -> Result<Value> {
+        let describe = if descriptions { "1" } else { "0" };
         let script = r#"
         for agent in .claude .agents .codex .cursor; do
           skills="$agent/skills"
@@ -1063,14 +1123,31 @@ impl RemoteTarget {
             if [ -z "$meta" ]; then
               dates=$(stat -c '%W %Y' "$dir/SKILL.md" 2>/dev/null) || dates=
             fi
-            printf '%s %s %s %s\n' "$agent" "$name" "$meta" "$dates"
+            summary=
+            if [ "$describe" = 1 ]; then
+              summary=$(head -c 8192 "$dir/SKILL.md" | base64 | tr -d '\r\n')
+            fi
+            printf '%s %s %s %s %s\n' "$agent" "$name" "$meta" "$summary" "$dates"
           done
         done
         "#;
+        let script = format!("describe={describe}\n{script}");
+        let output = if descriptions {
+            self.host
+                .exec(
+                    &self.project.path,
+                    self.project.container.as_deref(),
+                    &script,
+                    16 * 1024 * 1024,
+                )
+                .await?
+        } else {
+            self.run(&script).await?
+        };
         let mut items = Vec::new();
-        for line in std::str::from_utf8(&self.run(script).await?)?.lines() {
-            let columns: Vec<_> = line.splitn(4, ' ').collect();
-            let [agent, name, record, dates] = columns.as_slice() else {
+        for line in std::str::from_utf8(&output)?.lines() {
+            let columns: Vec<_> = line.splitn(5, ' ').collect();
+            let [agent, name, record, summary, dates] = columns.as_slice() else {
                 continue;
             };
             let Some((provider, _)) = AGENTS.iter().find(|(_, folder)| folder == agent) else {
@@ -1081,19 +1158,26 @@ impl RemoteTarget {
                 .decode(record)
                 .ok()
                 .and_then(|raw| serde_json::from_slice::<Installed>(&raw).ok());
-            if let Some(spec) = spec.as_mut().filter(|spec| spec.name == name) {
+            let mut item = if let Some(spec) = spec.as_mut().filter(|spec| spec.name == name) {
                 spec.files.clear();
-                items.push(json!({"provider":provider,"agent":agent,"skill":spec}));
+                json!({"provider":provider,"agent":agent,"skill":spec})
             } else {
                 let (created, modified) = dates.split_once(' ').unwrap_or_default();
-                items.push(unmanaged_skill(
+                unmanaged_skill(
                     provider,
                     agent,
                     &name,
                     created.parse().ok(),
                     modified.parse().ok(),
-                ));
+                )
+            };
+            if descriptions {
+                item["summary"] = json!(STANDARD
+                    .decode(summary)
+                    .ok()
+                    .and_then(|bytes| library::skill_description(&bytes)));
             }
+            items.push(item);
         }
         Ok(json!({"items":items}))
     }
@@ -1367,10 +1451,18 @@ async fn action(
             let (release, items, _) = fetch(input, &auth).await?;
             Ok(json!({"release":release,"items":items,"provider":provider}))
         }
-        Some("list") => match remote {
-            Some(remote) => remote.list().await,
-            None => tokio::task::spawn_blocking(move || local_list(&root)).await?,
-        },
+        Some("list") => {
+            let descriptions = p["include_descriptions"] == true;
+            match remote {
+                Some(remote) => remote.list_with_descriptions(descriptions).await,
+                None => {
+                    tokio::task::spawn_blocking(move || {
+                        local_list_with_descriptions(&root, descriptions)
+                    })
+                    .await?
+                }
+            }
+        }
         Some("read-installed" | "share-installed" | "remove") => {
             let agent = p["agent"]
                 .as_str()

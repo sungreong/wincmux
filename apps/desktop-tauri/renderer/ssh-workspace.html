@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="./workspace-reminders.css">
   <link rel="stylesheet" href="./ui-toast.css">
 <link rel="stylesheet" href="./workspace-activity.css">
+<link rel="stylesheet" href="./input-history.css">
 </head>
 <body>
 <header class="top">
@@ -29,9 +30,10 @@
   <span id="workspaceContext" class="workspace-context" title="현재 워크스페이스" hidden></span>
   <span id="sshStatus" role="status">연결되지 않음</span>
   <div class="workspace-notice-tools" role="group" aria-label="알림">
-    <button type="button" id="terminalRendererSettingsBtn" class="icon-control" data-icon="display" title="화면 설정" aria-label="화면 설정" aria-haspopup="dialog"></button>
-    <button type="button" id="workspaceAlerts" class="icon-control" data-icon="bell" title="알림" aria-label="알림" aria-haspopup="dialog"><span id="workspaceAlertCount" hidden></span></button>
+    <button type="button" id="workspaceAlerts" class="icon-control" data-icon="bell" title="Toggle notifications panel (Ctrl+Shift+N)" aria-label="알림" aria-controls="workspaceAlertDialog" aria-expanded="false"><span id="workspaceAlertCount" hidden></span></button>
     <button type="button" id="reminderBtn" class="icon-control" data-icon="clock" title="예약 알림" aria-label="예약 알림" aria-haspopup="dialog"><span id="reminderCount"></span></button>
+    <button type="button" id="remoteConversationBtn" class="icon-control" data-icon="conversation" title="Browse and resume saved Claude, Codex, and Cursor conversations here" aria-label="Browse and resume saved Claude, Codex, and Cursor conversations here" aria-haspopup="dialog"></button>
+    <button type="button" id="terminalRendererSettingsBtn" class="icon-control" data-icon="display" title="화면 설정" aria-label="화면 설정" aria-haspopup="dialog"></button>
   </div>
   <button type="button" id="disconnect" class="icon-control" data-icon="detach" title="연결 끊기" aria-label="연결 끊기" hidden></button>
   <details id="connectionOptions" hidden>
@@ -40,6 +42,7 @@
   </details>
 </header>
 <progress id="workspaceProgress" aria-label="Working…" hidden></progress>
+<div class="remote-content">
 <main>
   <section id="setup">
     <header class="setup-heading">
@@ -131,9 +134,9 @@
       <section class="terminals">
         <header class="terminal-launch">
           <strong>터미널</strong><button type="button" id="newTerminal" class="icon-control launch-add" data-launcher="shell" title="셸 터미널 추가" aria-label="셸 터미널 추가"></button>
-          <button type="button" id="remoteConversationBtn" class="icon-control" data-icon="conversation" title="Browse and resume saved Claude, Codex, and Cursor conversations here" aria-label="Browse and resume saved Claude, Codex, and Cursor conversations here" aria-haspopup="dialog"></button>
           <button type="button" id="hiddenRemotePanes" class="icon-control" data-icon="hidePane" title="숨긴 터미널 보기" aria-label="숨긴 터미널 보기" aria-haspopup="dialog"><span id="hiddenRemotePanesLabel" class="count-badge" hidden>0</span></button>
           <div class="terminal-tools" role="group" aria-label="터미널 보기">
+            <button type="button" id="inputAssetsBtn" class="icon-control" title="Input Assets" aria-label="Input Assets" aria-haspopup="dialog" aria-controls="inputAssetsDialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="17" height="17" aria-hidden="true"><path d="M20 11 11 20a6 6 0 0 1-8-8L13 2a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3l9-9"/></svg></button>
             <button type="button" id="workspaceSkillsBtn" class="icon-control workspace-skills-button" aria-haspopup="dialog" aria-controls="workspaceSkillsDialog" title="Workspace skills" aria-label="Workspace skills"></button>
             <button type="button" id="equalizeRemotePanes" class="icon-control" data-icon="equalize" title="Arrange panes" aria-label="Arrange panes" aria-haspopup="dialog" hidden></button>
             <button type="button" id="toggleRemoteViewer" class="icon-control" data-icon="files" title="파일 보기" aria-label="파일 보기" aria-expanded="false" aria-pressed="false" aria-controls="remoteViewer"></button>
@@ -146,7 +149,7 @@
         <header>
           <button type="button" id="fileTab" aria-pressed="true">파일</button>
           <button type="button" id="gitTab" aria-pressed="false">Git</button>
-          <button type="button" id="refreshViewer" aria-label="다시 불러오기">↻</button>
+          <button type="button" id="refreshViewer" data-icon="sync" title="다시 불러오기" aria-label="다시 불러오기"></button>
           <button type="button" id="closeRemoteViewer" class="viewer-close" aria-label="파일 보기 닫기" title="파일 보기 닫기">×</button>
         </header>
 
@@ -180,9 +183,10 @@
               </div>
               <button id="downloadRemoteFile" type="button" class="viewer-icon-button" data-viewer-icon="install" aria-label="파일 다운로드" title="파일 다운로드" hidden></button>
               <button type="button" id="markdownToggle" hidden>소스 보기</button>
-              <details class="preview-settings"><summary aria-label="미리보기 설정" title="미리보기 설정">⚙</summary><label>미리보기 최대 크기 <select id="previewLimit" aria-label="미리보기 최대 크기" title="HTML·이미지·PDF 미리보기 최대 크기"><option value="8">8MB</option><option value="16">16MB</option><option value="32">32MB</option><option value="64">64MB</option></select></label></details>
+              <button class="preview-settings" type="button" popovertarget="previewSizeMenu" aria-label="미리보기 설정" title="미리보기 설정">⚙</button><div id="previewSizeMenu" class="viewer-size-menu" popover><label>미리보기 최대 크기 <select id="previewLimit" aria-label="미리보기 최대 크기" title="HTML·이미지·PDF 미리보기 최대 크기"><option value="8">8MB</option><option value="16">16MB</option><option value="32">32MB</option><option value="64">64MB</option></select></label></div>
               <button id="closePreview" type="button" class="viewer-icon-button" data-viewer-icon="sessions" title="목록만" aria-label="목록만"></button>
             </header>
+            <div id="viewerFindBar" class="workspace-viewer-find" hidden></div>
             <div id="previewPlaceholder" role="status" aria-live="polite">왼쪽 목록에서 파일을 선택하세요.</div>
             <div id="preview" hidden></div>
           </div>
@@ -191,25 +195,16 @@
     </div>
     </div>
   </section>
-  <p id="notice" role="alert" hidden></p>
+  <div id="notice" hidden><span id="noticeText" role="alert"></span><button type="button" id="closeNotice" class="icon-control" data-icon="close" title="알림 닫기" aria-label="알림 닫기"></button></div>
 </main>
+<div id="rightResizeHandle" class="resize-handle" title="Resize right panel"></div>
 <dialog id="workspaceAlertDialog" class="workspace-alert-dialog" aria-labelledby="workspaceAlertTitle">
   <header>
     <h2 id="workspaceAlertTitle">알림</h2>
-    <button type="button" id="clearWorkspaceAlerts" class="icon-control" data-icon="readAll" title="모두 읽음" aria-label="모두 읽음"></button>
     <button type="button" id="closeWorkspaceAlerts" class="icon-control" data-icon="close" title="알림 닫기" aria-label="알림 닫기"></button>
   </header>
-  <div id="activityPicker" class="activity-picker"><button type="button">Activity</button><button type="button">Notifications</button></div>
-          <div id="activityList" class="activity-list" hidden></div>
-<section id="noticeViews">
-          <nav class="notice-view-tabs" aria-label="알림 보기">
-            <button type="button" id="noticeGrouped" aria-pressed="true">워크스페이스별</button>
-            <button type="button" id="noticeTimeline" aria-pressed="false">전체 이력</button>
-          </nav>
-          <div id="workspaceAlertList"></div>
-          <div id="noticeTimelineList" hidden></div>
-        </section>
 </dialog>
+</div>
 <dialog id="registerDialog" aria-labelledby="registerTitle">
   <form id="registerForm">
     <h2 id="registerTitle">Windows SSH에 저장</h2>
@@ -245,11 +240,7 @@
     <button type="button" data-split-launch="shell">셸</button>
   </footer>
 </dialog>
-<dialog id="hiddenRemotePanesDialog" aria-labelledby="hiddenRemotePanesTitle">
-  <h2 id="hiddenRemotePanesTitle">숨긴 터미널</h2>
-  <div id="hiddenRemotePanesList"></div>
-  <footer><button type="button" id="closeHiddenRemotePanes">닫기</button></footer>
-</dialog>
+<div id="hiddenRemotePanesList" class="hidden-panes-popover"></div>
 <dialog id="renameRemoteTerminalDialog" aria-labelledby="renameRemoteTerminalTitle">
   <form>
     <h2 id="renameRemoteTerminalTitle"></h2>
@@ -300,7 +291,8 @@
 </dialog>
 <dialog id="directoryDialog" aria-labelledby="directoryTitle">
   <h2 id="directoryTitle">원격 폴더 선택</h2>
-  <p id="browsePath"></p>
+  <p id="browsePath" data-i18n-ignore></p>
+  <input id="browseFilter" type="search" placeholder="Search loaded folders" aria-label="Search loaded folders" aria-controls="directoryList" autofocus>
   <progress id="browseProgress" aria-label="Loading folders…" hidden></progress>
   <p id="browseFeedback" role="status" hidden></p>
   <div id="directoryList"></div>
@@ -345,6 +337,12 @@
 <script src="./provider-catalog.js"></script>
 <script src="./i18n.catalog.js"></script>
 <script src="./i18n.js"></script>
+<script src="./composer-queue.js"></script>
+    <script src="./conversation-controls.js"></script>
+    <script src="./terminal-defaults.js"></script>
+    <script src="./hidden-terminal-picker.js"></script>
+    <script src="./notification-panel.js"></script>
+    <script src="./error-notifications.js"></script>
 <script src="./ui-toast.js"></script>
 <link rel="stylesheet" href="./terminal-management.css">
 <script src="./terminal-management.js"></script>
@@ -354,7 +352,10 @@
 <script src="./vendor/addon-search.js"></script>
 <script src="./vendor/addon-web-links.js"></script>
 <script src="./vendor/addon-webgl.js"></script>
+<script src="./vendor/addon-unicode11.js"></script>
 <script src="./terminal-links.js"></script>
+<script src="./pane-icons.js"></script>
+
 <script src="./agent-command-input.js"></script>
 <script src="./agent-command-manager.js"></script>
 <script src="./workspace-skill-groups.js"></script>
@@ -365,9 +366,8 @@
 <script src="./terminal-scroll-jump.js"></script>
 <script src="./terminal-copy.js"></script>
 <script src="./remote-terminal-clipboard.js"></script>
-<script src="./pane-icons.js"></script>
 <script src="./pane-header-actions.js"></script>
-<script src="./viewer-media.js"></script>
+<script src="./viewer-popovers.js"></script><script src="./viewer-media.js"></script>
 <script src="./viewer-filter-summary.js"></script>
 <script src="./viewer-extension-filter.js"></script>
 <script src="./viewer-folder-rules.js"></script>
@@ -376,21 +376,56 @@
 <script src="./viewer-folder-picker.js"></script>
 <script src="./viewer-markdown.js"></script>
 <script src="./vendor/highlight/languages-list.js"></script>
-<script src="./viewer-highlighter.js"></script>
+<script src="./viewer-find.js"></script>
+    <script src="./viewer-highlighter.js"></script>
 <script src="./viewer-live.js"></script>
+<dialog id="inputAssetsDialog" aria-label="Input Assets">
+  <header><strong id="inputAssetsLocation" data-i18n-ignore></strong><button type="button" id="inputAssetsClose" title="Close" aria-label="Close">×</button></header>
+  <div id="wsInputAssets" class="ws-input-assets" style="display:none"></div>
+  <div id="inputAssetsStatus" role="status"></div>
+  <input id="inputAssetsPicker" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+</dialog>
+<template id="remoteImageControls">
+  <input class="terminalImageFiles" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+  <button class="terminalImageAdd composer-icon-button" type="button" title="이미지 첨부" aria-label="이미지 첨부">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.6"/><path d="m4 17 4-4 3 3 5-6 5 6"/></svg>
+  </button>
+  <div class="terminalImages" aria-label="첨부 이미지" role="group" hidden></div>
+  <dialog class="attachmentPreview" aria-label="첨부 이미지 미리보기">
+    <strong class="attachmentTitle"></strong>
+    <img alt="">
+    <div>
+      <button type="button" class="attachmentDelete">저장된 이미지 삭제</button>
+      <button type="button" class="attachmentClose" autofocus>닫기</button>
+    </div>
+  </dialog>
+</template>
+<link rel="stylesheet" href="./input-assets.css">
+    <script src="./workspace-images.js"></script>
+    <script src="./image-markup.js"></script>
+    <script src="./image-size.js"></script>
+    <script src="./input-assets.js"></script>
+    <script src="./remote-input-assets.js"></script>
 <script src="./remote-agent-composer.js"></script>
 <script src="./remote-shell-composer.js"></script>
 <script src="./remote-conversations.js"></script>
 <script src="./workspace-viewer-panel.js"></script>
 <script src="./remote-pane-layout.js"></script>
+<link rel="stylesheet" href="./pane-overview.css">
+<script src="./pane-overview.js"></script>
+<script src="./team-timeline.js"></script>
 <script src="./agent-report.js"></script><script src="./team-view.js"></script>
 <script src="./activity-windows.js"></script>
     <script src="./task-history.js"></script>
+    <script src="./input-history-output.js"></script>
+    <script src="./input-history-jump.js"></script>
+    <script src="./input-history.js"></script>
     <script src="./workspace-activity.js"></script>
     <script src="./notification-timeline.js"></script>
     <script src="./notification-groups.js"></script>
     <script src="./remote-workspace-alerts.js"></script>
 <link rel="stylesheet" href="./account-profiles.css"><link rel="stylesheet" href="./form-controls.css"><link rel="stylesheet" href="./viewer-chrome.css"><link rel="stylesheet" href="./remote-connection.css"><link rel="stylesheet" href="./remote-dialogs.css"><script src="./custom-agents.js"></script><script src="./account-profiles.js"></script>
+<script src="./remote-directory.js"></script>
 <script src="./ssh-workspace.js"></script>
 <script src="./renderer.reminders.js"></script>
 </body>

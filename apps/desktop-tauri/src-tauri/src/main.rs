@@ -5,6 +5,7 @@ mod custom_usage;
 mod desktop;
 mod git_clone;
 mod local_docker;
+mod mcp_images;
 mod mcp_skills;
 mod remote;
 mod remote_agent;
@@ -18,6 +19,7 @@ mod ssh_viewer;
 mod ssh_window;
 mod toast;
 mod web_preview;
+mod workspace_images;
 mod workspace_skills;
 mod workspace_viewer;
 use desktop::Desktop;
@@ -30,7 +32,7 @@ use std::{
         Arc,
     },
 };
-use tauri::{ipc::Channel, AppHandle, Manager, State, WindowEvent};
+use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
 use wincmux_runtime::{core, store, terminal};
 
@@ -325,6 +327,9 @@ async fn open_activity_conversation(
 
 #[tauri::command]
 fn focus_activity_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    if hidden_benchmark() {
+        return Ok(());
+    }
     window
         .unminimize()
         .and_then(|_| window.show())
@@ -335,11 +340,41 @@ fn focus_activity_window(window: tauri::WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 async fn desktop_action(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     desktop: State<'_, Arc<Desktop>>,
     remote: State<'_, Arc<Remote>>,
     action: String,
     params: Value,
 ) -> Result<Value, String> {
+    if action == "forward-input-history-jump" {
+        let workspace = params["workspace_id"].as_str().unwrap_or_default();
+        let label = if workspace.starts_with("remote:docker:") {
+            "docker-workspace"
+        } else if workspace.starts_with("remote:ssh:") {
+            "ssh-workspace"
+        } else {
+            return Err("Select a remote workspace.".into());
+        };
+        app.get_webview_window(label)
+            .ok_or("The remote workspace is closed.")?;
+        app.emit_to(label, "wincmux-input-history-jump", params)
+            .map_err(|error| error.to_string())?;
+        return Ok(json!({"ok":true}));
+    }
+    if action == "focus-input-history-pointer" {
+        if window.is_focused().map_err(|error| error.to_string())? {
+            let size = window.inner_size().map_err(|error| error.to_string())?;
+            let scale = window.scale_factor().map_err(|error| error.to_string())?;
+            let x = params["x"].as_f64().unwrap_or(-1.0) * scale;
+            let y = params["y"].as_f64().unwrap_or(-1.0) * scale;
+            if x >= 0.0 && y >= 0.0 && x < f64::from(size.width) && y < f64::from(size.height) {
+                window
+                    .set_cursor_position(tauri::PhysicalPosition::new(x, y))
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        return Ok(json!({"ok":true}));
+    }
     if action == "custom-agent-usage" {
         return custom_usage::local(params).await;
     }

@@ -7,7 +7,7 @@ const readline = require('node:readline');
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 
-let version = '0.2.248';
+let version = '0.2.294';
 try { version = require('../../package.json').version; } catch { /* Bundled resource has no package.json. */ }
 const pipe = process.env.WINCMUX_TAURI_PIPE || '\\\\.\\pipe\\wincmux-tauri-rpc';
 const catalog = require(fs.existsSync(path.join(__dirname, 'catalog.json'))
@@ -52,11 +52,23 @@ const tool = (name, description, inputSchema, readOnlyHint) => ({
 });
 
 const skillFolders = ['.claude', '.agents', '.codex', '.cursor'];
+const skillLookup = {
+  ...workspaceSelector, inventory: {type:'string',enum:['workspace','library']},
+  skill_name:{type:'string',description:'Exact skill name. Returns the SKILL.md instructions. Without a workspace, searches the shared library.'},
+  agent:{type:'string',enum:skillFolders}
+};
 const tools = [
   tool('wincmux_status', 'Show the running WinCMux core version and instance status.', OBJECT, true),
+  tool('wincmux_help','List MCP tools, pass tool for its schema and example, or pass skill_name for the full installed or library skill document.',
+    required({...skillLookup,tool:{type:'string',description:'Tool name with or without wincmux_ prefix, or an exact skill name.'}},[]),true),
   tool('wincmux_list_workspaces', 'List WinCMux workspaces and their IDs and project paths.', OBJECT, true),
+  tool('wincmux_list_sent_inputs', 'List sent questions and commands by workspace and optional terminal session. Each item has an id for wincmux_jump_to_sent_input.',
+    required({ workspace_id: wid, session_id: sid, query: { type: 'string', maxLength: 300 },
+      offset: { type: 'integer', minimum: 0, maximum: 10000 } }, ['workspace_id']), true),
+  tool('wincmux_jump_to_sent_input', 'Select an input history entry in the open WinCMux window and scroll the matching terminal to that question. Returns the actual jump status and pane name.',
+    required({ workspace_id: wid, entry_id: { type: 'integer', minimum: 1 } }, ['workspace_id', 'entry_id']), false),
   tool('wincmux_list_skills', 'List skills installed in a workspace or in the WinCMux library. Use the exact workspace ID for an active SSH or Docker workspace.',
-    required({ ...workspaceSelector, inventory: { type: 'string', enum: ['workspace', 'library'] } }, []), true),
+    required(skillLookup, []), true),
   tool('wincmux_preview_skills', 'Look up an import source and return its skill names, folders and revision. GitHub authentication is configured in the WinCMux app.',
     required({ ...workspaceSelector, source: skillSource }, ['source']), true),
   tool('wincmux_check_skill_update', 'Compare the current installed skill with its latest source revision and list changed files.',
@@ -105,6 +117,13 @@ const tools = [
     required({ ...workspaceSelector, group_id: { type: 'string' }, agent: { type: 'string', enum: terminalAgents }, profile_id: { type: 'string' }, conversation_id: conversationId, direction: { type: 'string', enum: ['horizontal', 'vertical'] } }, ['group_id']), false),
   tool('wincmux_list_conversations', 'List recent saved chat titles and IDs for the exact local workspace and agent profile. Use the ID to resume a chat.',
     required({ ...workspaceSelector, agent: { type: 'string', enum: profileAgents }, profile_id: { type: 'string' } }, ['agent']), true),
+  tool('wincmux_upload_images', 'Upload images to one live local, SSH or Docker pane. Use workspace_id, pane_id and session_id from list_terminals(scope=all). Save only by default. insert types the references without Enter. submit queues the references and question for a supported agent. Use only images chosen by the user. Maximum 20 MiB total.',
+    required({workspace_id:wid,pane_id:{type:'string'},session_id:sid,
+      images:{type:'array',minItems:1,maxItems:16,items:required({
+        path:{type:'string',description:'Absolute image file path on the Windows MCP host. Use either path or data_url.'},
+        data_url:{type:'string',description:'Base64 data URL for PNG, JPEG, WebP or GIF.'},title:{type:'string',maxLength:120}
+      },[])},question:{type:'string'},delivery:{type:'string',enum:['save','insert','submit']}
+    },['workspace_id','pane_id','session_id','images']),false),
   tool('wincmux_terminal_input', 'Type text directly into a running terminal. Set enter=true to submit once (Cursor receives Enter separately after paste). This sends immediately, including while an agent is busy; use wincmux_queue_followup to wait.',
     required({ session_id: sid, text: { type: 'string', maxLength: 16000 }, enter: { type: 'boolean' } }, ['session_id', 'text']), false),
   tool('wincmux_press_key', 'Press Enter, Escape, Tab, Ctrl+C, or an arrow in a running terminal.',
@@ -193,11 +212,15 @@ function captureWindow(args) {
 }
 
 async function skillCall(args, params) {
+  if (['library-list','library-document'].includes(params.operation) && !args.workspace_id && !args.workspace)
+    return coreCall('workspace.skills',{workspace_id:'library',args:params},pipe+'-skills',105000);
   const id = args.workspace_id;
   const workspace_id = typeof id === 'string' && /^remote:(ssh|docker):/.test(id)
     ? id : (await resolveWorkspace(args)).id;
   return coreCall('workspace.skills', { workspace_id, args: params }, pipe + '-skills', 105000);
 }
+
+const environmentProfile = { id: 'environment', name: 'Environment account', blocked: null };
 
 async function accountCatalog(workspace_id, provider) {
   const catalog = await coreCall('account.catalog.list', { workspace_id, provider }).catch(error => {
@@ -205,11 +228,14 @@ async function accountCatalog(workspace_id, provider) {
     if (!legacyCursor && !/unknown method|method not found|unsupported method/i.test(error.message)) throw error;
     return { profiles_loaded: false, catalog_supported: false, default_id: null, profiles: [] };
   });
+  const environment = Object.hasOwn(catalog, 'environment_profile')
+    ? (catalog.environment_profile ? { ...environmentProfile, name: catalog.environment_profile } : null)
+    : environmentProfile;
   return {
     profiles_loaded: catalog.profiles_loaded,
     catalog_supported: catalog.catalog_supported !== false,
-    default_id: catalog.default_id ?? (catalog.profiles_loaded || catalog.catalog_supported === false ? 'environment' : null),
-    profiles: [...catalog.profiles, { id: 'environment', name: 'Environment account', blocked: null }],
+    default_id: catalog.default_id ?? (environment && (catalog.profiles_loaded || catalog.catalog_supported === false) ? environment.id : null),
+    profiles: environment ? [...catalog.profiles, environment] : catalog.profiles,
   };
 }
 
@@ -237,7 +263,9 @@ async function launchProfile(workspace_id, agent, requested) {
     return null;
   }
   const catalog = await accountCatalog(workspace_id, agent);
-  const profile = catalog.profiles.find(row => row.id === (requested ?? catalog.default_id));
+  const selected = requested ?? catalog.default_id;
+  const profile = catalog.profiles.find(row => row.id === selected)
+    ?? (selected == null && catalog.profiles_loaded ? environmentProfile : null);
   if (!profile && !catalog.catalog_supported) throw Error('This core supports only the environment account for ' + agent);
   if (!profile) throw Error(catalog.profiles_loaded
     ? 'Account profile is unavailable. List profiles and select an available profile ID.'
@@ -247,7 +275,7 @@ async function launchProfile(workspace_id, agent, requested) {
   if (status.usable === false) {
     throw Error(`Account profile "${profile.name}" cannot launch ${agent}: ${profile.blocked ?? status.auth_state}. Check the account in WinCMux or select another profile.`);
   }
-  return { ...status, source: requested ? 'explicit' : catalog.profiles_loaded ? 'workspace_default' : 'legacy_environment' };
+  return { ...status, source: requested ? 'explicit' : catalog.default_id && catalog.profiles_loaded ? 'workspace_default' : 'legacy_environment' };
 }
 
 function accountParams(agent, profile) {
@@ -267,6 +295,80 @@ async function resumeSuffix(workspace, agent, profile, id) {
   return ' ' + flag + ' ' + id;
 }
 
+async function skillInfo(args) {
+  const library = args.inventory==='library' || (!args.inventory && !args.workspace && !args.workspace_id);
+  if (args.agent && !skillFolders.includes(args.agent)) throw Error('Invalid agent folder.');
+  const listed = await skillCall(args,{operation:library?'library-list':'list',include_descriptions:true});
+  const items = listed.items.filter(item=>!args.agent || args.agent===item.agent);
+  if (args.skill_name===undefined) return {...listed,items};
+  const name = string(args.skill_name,'skill_name').trim();
+  const matches = items.filter(item=>item.skill.name===name);
+  if (!matches.length) throw Error('Skill not found: '+name+'. Check inventory and workspace_id with wincmux_list_skills.');
+  if (matches.length>1) return {name,choose_agent:matches.map(item=>item.agent),message:'Specify agent to choose the installed copy.'};
+  const item = matches[0];
+  const doc = await skillCall(library ? args : {workspace_id:listed.workspace_id},
+    library ? {operation:'library-document',name} : {operation:'read-installed',agent:item.agent,name});
+  return {workspace_id:listed.workspace_id,inventory:library?'library':'workspace',...item,
+    document:'SKILL.md',instructions:doc.text};
+}
+
+function help(args) {
+  if (args.skill_name!==undefined) return skillInfo(args);
+  if (args.tool===undefined) return {
+    version, tools:tools.map(t=>({name:t.name,description:t.description,read_only:t.annotations.readOnlyHint})),
+    examples:[{tool:'upload_images'},{skill_name:'demo',inventory:'library'},{workspace_id:'<workspace_id>',skill_name:'demo'}]
+  };
+  const key=string(args.tool,'tool').trim();
+  const spec=tools.find(t=>t.name===key || t.name==='wincmux_'+key);
+  if (!spec) return skillInfo({...args,skill_name:key});
+  const schema=spec.inputSchema;
+  const example=Object.fromEntries((schema.required||[]).map(field=>{
+    const prop=schema.properties[field];
+    return [field,prop.enum?.[0] ?? (prop.type==='integer' ? prop.minimum??1 : '<'+field+'>')];
+  }));
+  if (spec.name==='wincmux_upload_images') Object.assign(example,{
+    images:[{path:'C:\\Screenshots\\example.png'}],question:'표시한 부분을 설명해 주세요.',delivery:'insert'
+  });
+  if (spec.name==='wincmux_list_terminals') example.scope='all';
+  if (spec.name.includes('skill')) example.workspace_id='<workspace_id>';
+  return {...spec,example:{name:spec.name,arguments:example}};
+}
+
+async function uploadImages(args) {
+  const target = Object.fromEntries(['workspace_id','pane_id','session_id'].map(key=>[key,string(args[key],key)]));
+  const { images, question = '', delivery = 'save' } = args;
+  if (!Array.isArray(images) || !images.length || images.length>16) throw Error('Choose 1 to 16 images.');
+  if (!['save','insert','submit'].includes(delivery) || typeof question!=='string' || (question && delivery==='save'))
+    throw Error('Use insert or submit with a question.');
+  let remaining = 20*1024*1024;
+  const payload = [];
+  for (const item of images) {
+    if (!item || (item.path===undefined)===(item.data_url===undefined)) throw Error('Provide either path or data_url per image.');
+    let dataUrl = item.data_url;
+    if (item.path!==undefined) {
+      const file = string(item.path,'path');
+      if (!path.isAbsolute(file) || (process.platform==='win32' && !/^[a-z]:[\\/]/i.test(file))) throw Error('Use an absolute local image path.');
+      const ext = path.extname(file).slice(1).toLowerCase();
+      if (!['png','jpg','jpeg','gif','webp'].includes(ext)) throw Error('Unsupported image format.');
+      const stat = await fs.promises.lstat(file);
+      if (!stat.isFile() || stat.size>remaining) throw Error('Choose regular images up to 20 MiB total.');
+      const data = await fs.promises.readFile(file);
+      dataUrl = 'data:image/'+(ext==='jpg'?'jpeg':ext)+';base64,'+data.toString('base64');
+    }
+    if (typeof dataUrl!=='string' || !/^data:image\/(png|jpeg|gif|webp);base64,/.test(dataUrl)) throw Error('Invalid image data URL.');
+    remaining -= Buffer.byteLength(dataUrl.slice(dataUrl.indexOf(',')+1),'base64');
+    if (remaining<0) throw Error('Images exceed 20 MiB.');
+    const title = item.title ?? (item.path ? path.basename(item.path) : 'Image '+(payload.length+1));
+    if (typeof title!=='string' || !title.trim() || title.length>120) throw Error('Use an image title of 1–120 characters.');
+    payload.push({title,dataUrl});
+  }
+  if (pendingInput.has(target.session_id)) throw Error('Terminal submission in progress');
+  pendingInput.add(target.session_id);
+  try {
+    return await coreCall('pane.images',{...target,images:payload,question,delivery},pipe+'-images',180000);
+  } finally { pendingInput.delete(target.session_id); }
+}
+
 async function dispatchTool(name, args = {}, resolvedProfile) {
   if (!args || Array.isArray(args) || typeof args !== 'object') throw Error('arguments must be an object');
   let settings;
@@ -277,12 +379,34 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
   }
   if (!settings.enabled && name !== 'wincmux_status') throw Error('WinCMux MCP is turned off in the app settings');
   switch (name) {
+    case 'wincmux_help': return help(args);
     case 'wincmux_status': return settings.enabled
       ? { ...(await coreCall('runtime.info')), mcp_enabled: true, development_folder: settings.development_folder ?? null }
       : { mcp_enabled: false, transport: 'stdio' };
     case 'wincmux_list_workspaces': return coreCall('workspace.list');
+    case 'wincmux_list_sent_inputs': {
+      const workspace_id = string(args.workspace_id, 'workspace_id');
+      const offset = Number.isSafeInteger(args.offset) ? Math.max(0, Math.min(10000, args.offset)) : 0;
+      const result = await coreCall('input_history.groups', {
+        workspace_id, session_id: args.session_id, query: args.query?.slice(0, 300),
+        entries_mode: true, offset
+      });
+      return { workspace_id, total: result.total, items: result.items.map(row => ({
+        id: row.id, session_id: row.session_id, conversation_id: row.conversation_id,
+        pane_name: row.pane_name, provider: row.provider, sent_at: row.sent_at, preview: row.preview
+      })), next_offset: result.next ? offset + result.items.length : null };
+    }
+    case 'wincmux_jump_to_sent_input': {
+      if (!Number.isSafeInteger(args.entry_id) || args.entry_id < 1) throw Error('Select a positive entry_id from wincmux_list_sent_inputs.');
+      try {
+        return await coreCall('input_history.jump', { workspace_id: string(args.workspace_id, 'workspace_id'), entry_id: args.entry_id });
+      } catch (error) {
+        if (/method not found/i.test(error.message)) throw Error('Update the running WinCMux app and core to 0.2.265 or later to jump to sent input.');
+        throw error;
+      }
+    }
     case 'wincmux_list_skills':
-      return skillCall(args, { operation: args.inventory === 'library' ? 'library-list' : 'list' });
+      return skillInfo(args);
     case 'wincmux_list_skill_groups':
       return skillCall(args, {operation:'group-list'});
     case 'wincmux_apply_skill_group':
@@ -568,6 +692,7 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
         throw error;
       }
     }
+    case 'wincmux_upload_images': return uploadImages(args);
     case 'wincmux_terminal_input': {
       const session_id = string(args.session_id, 'session_id');
       if (typeof args.text !== 'string' || args.text.length > 16000) throw Error('text must be at most 16000 characters');
@@ -686,7 +811,7 @@ async function handle(message) {
     case 'initialize': return { result: {
       protocolVersion: '2025-11-25', capabilities: { tools: { listChanged: false } },
       serverInfo: { name: 'wincmux', version },
-      instructions: 'Use list_workspaces and list_terminals to select a live session before sending input. terminal_input sends immediately; queue_followup waits for readiness.'
+      instructions: 'Use wincmux_help with tool or skill_name for details. Use list_terminals(scope=all) to select a live pane before upload_images. terminal_input sends immediately; queue_followup waits for readiness.'
     } };
     case 'ping': return { result: {} };
     case 'tools/list': return { result: { tools } };
@@ -705,8 +830,10 @@ function start() {
   input.on('line', async line => {
     let message;
     try {
-      if (Buffer.byteLength(line, 'utf8') > 1024 * 1024) throw Error('MCP request too large');
+      const bytes = Buffer.byteLength(line,'utf8');
+      if (bytes > 28*1024*1024) throw Error('MCP request too large');
       message = JSON.parse(line);
+      if (bytes > 1024*1024 && !(message.method==='tools/call' && message.params?.name==='wincmux_upload_images')) throw Error('MCP request too large');
       const response = await handle(message);
       if (response) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id ?? null, ...response }) + '\n');
     } catch (error) {

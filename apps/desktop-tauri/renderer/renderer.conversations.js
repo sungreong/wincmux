@@ -1,11 +1,8 @@
 (() => {
+  let controls;
   let dialog, list, info, error, search, provider, children, heading, fromDate, toDate, view, favoritesOnly, compact, pageSize, sortOrder, pageLabel, previous, next;
   let workspaceId = null, targetPaneId = null, targetProfiles, items = [], generation = 0, busy = false, page = 1;
   const preferenceKey = 'wincmux.conversations.preferences.v1';
-  const layoutKey = 'wincmux.conversations.compact.v1';
-  const sizeKey = 'wincmux.conversations.pageSize.v1';
-  const sortKey = 'wincmux.conversations.sort.v1';
-  const sortOptions = ['newest', 'oldest', 'largest', 'smallest'];
   function readPreferences() {
     try {
       const saved = JSON.parse(localStorage.getItem(preferenceKey) || '{}');
@@ -15,37 +12,13 @@
   const preferences = readPreferences();
   const itemKey = item => `${item.provider}:${item.id}`;
   const marked = (item, field) => preferences[itemKey(item)]?.[field] === true;
-  function setMarked(item, field, enabled) {
+  function setMarked(item, field, enabled, focusTarget = null) {
+    const focusSnapshot = controls?.captureFocus(focusTarget);
     const key = itemKey(item), next = { ...preferences[key], [field]: enabled };
     if (!next.favorite && !next.hidden) delete preferences[key]; else preferences[key] = next;
     localStorage.setItem(preferenceKey, JSON.stringify(preferences));
     render();
-  }
-  function localDay(seconds) {
-    if (!Number.isFinite(seconds)) return '';
-    const date = new Date(seconds * 1000);
-    if (Number.isNaN(date.getTime())) return '';
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  }
-  const timeValue = item => Number.isFinite(item.updated_at) ? item.updated_at : 0;
-  const newestFirst = (a, b) => timeValue(b) - timeValue(a) || itemKey(a).localeCompare(itemKey(b));
-  function compareConversations(a, b) {
-    if (sortOrder.value === 'oldest') return timeValue(a) - timeValue(b) || itemKey(a).localeCompare(itemKey(b));
-    if (sortOrder.value === 'largest' || sortOrder.value === 'smallest') {
-      const left = Number.isFinite(a.size_bytes) ? a.size_bytes : null;
-      const right = Number.isFinite(b.size_bytes) ? b.size_bytes : null;
-      if (left === null) return right === null ? newestFirst(a, b) : 1;
-      if (right === null) return -1;
-      return (sortOrder.value === 'largest' ? right - left : left - right) || newestFirst(a, b);
-    }
-    return newestFirst(a, b);
-  }
-  function formatBytes(bytes) {
-    if (!Number.isFinite(bytes)) return '';
-    if (bytes < 1024) return `${bytes} B`;
-    const unit = bytes < 1024 * 1024 ? 'KiB' : 'MiB';
-    const value = bytes / (unit === 'KiB' ? 1024 : 1024 * 1024);
-    return `${new Intl.NumberFormat(window.wincmuxI18n?.language === 'ko' ? 'ko-KR' : 'en-US', { maximumFractionDigits: 1 }).format(value)} ${unit}`;
+    controls?.restoreFocus(focusSnapshot);
   }
   const resumable = window.wincmuxProviders.filter(p => p.resume && p.uiEnabled !== false);
   const names = Object.fromEntries(resumable.map(p => [p.id, p.label]));
@@ -77,6 +50,9 @@
     const wsId = context.workspaceId ?? workspaceId;
     const pane = context.paneId ?? targetPaneId;
     if (!idPattern.test(item.id) || !Object.hasOwn(names, item.provider)) throw new Error('대화 ID가 올바르지 않습니다.');
+    const focusSnapshot = dialog?.open
+      ? controls?.captureFocus(context.focusTarget ?? { type: 'row', provider: item.provider, id: item.id, action: 'resume' })
+      : null;
     sameWorkspace(wsId); busy = true;
     if (dialog) { dialog.dataset.busy = 'true'; render(); }
     try {
@@ -94,28 +70,19 @@
       return session;
     } finally {
       busy = false;
-      if (dialog) { dialog.dataset.busy = 'false'; render(); }
+      if (dialog) {
+        dialog.dataset.busy = 'false';
+        render();
+        if (dialog.open) controls?.restoreFocus(focusSnapshot);
+      }
     }
   }
   function render() {
     if (!list) return;
     list.replaceChildren();
-    const query = search.value.trim().toLowerCase();
-    const visible = items.filter(item => (!provider.value || item.provider === provider.value)
-      && `${item.title} ${item.id} ${item.cwd}`.toLowerCase().includes(query)
-      && (view.value === 'all' || marked(item, 'hidden') === (view.value === 'hidden'))
-      && (!favoritesOnly.checked || marked(item, 'favorite'))
-      && (!fromDate.value || localDay(item.updated_at) >= fromDate.value)
-      && (!toDate.value || (localDay(item.updated_at) && localDay(item.updated_at) <= toDate.value))).sort(compareConversations);
-    const size = Number(pageSize.value), pages = Math.max(1, Math.ceil(visible.length / size));
-    page = Math.min(page, pages);
-    const start = (page - 1) * size;
-    const hiddenCount = items.filter(item => marked(item, 'hidden')).length;
-    info.textContent = `${visible.length}개 대화 · 숨김 ${hiddenCount}개 · 원본은 각 도구가 보관합니다.`;
-    pageLabel.textContent = `${page} / ${pages} 페이지${visible.length ? ` · ${start + 1}–${Math.min(start + size, visible.length)} / ${visible.length}` : ''}`;
-    previous.disabled = page <= 1; next.disabled = page >= pages;
-    dialog.classList.toggle('conversation-compact', compact.checked);
-    for (const item of visible.slice(start, start + size)) {
+    const visible = controls.pageItems(items);
+    for (let rowIndex = 0; rowIndex < visible.length; rowIndex++) {
+      const item = visible[rowIndex];
       const row = element('article', 'conversation-row'); row.dataset.id = item.id; row.dataset.provider = item.provider;
       const icon = element('span', `conversation-icon conversation-${item.provider}`);
       icon.innerHTML = window.wincmuxLaunchProfiles.iconMarkup(item.provider);
@@ -123,29 +90,47 @@
       const title = element('strong', 'conversation-title', item.title || `${names[item.provider]} 대화`);
       const locale = window.wincmuxI18n?.language === 'ko' ? 'ko-KR' : 'en-US';
       const time = Number.isFinite(item.updated_at) ? new Date(item.updated_at * 1000).toLocaleString(locale) : '';
-      const bytes = formatBytes(item.size_bytes);
+      const bytes = controls.formatBytes(item.size_bytes);
       const meta = element('span', 'conversation-meta', `${names[item.provider]} · ${time}${bytes ? ` · ${bytes}` : ''}${item.archived ? ` · ${window.wincmuxI18n?.t('보관됨') ?? '보관됨'}` : ''}`);
       if (bytes) meta.title = '원본 대화 파일 크기 · 메시지 수나 토큰 수가 아닙니다.';
       const cwd = element('span', 'conversation-cwd', item.cwd); cwd.title = item.cwd;
       const id = element('span', 'conversation-id', item.id); id.title = item.source_path;
       detail.append(title, meta, cwd, id);
+      let missingId = null;
+      const missingText = window.wincmuxI18n?.t('Restore the original folder for this conversation.') ?? '대화를 실행했던 원래 폴더를 복원하세요.';
+      if (!item.cwd_exists) {
+        const missing = element('span', 'conversation-meta conversation-missing-cwd', missingText);
+        missingId = `conversation-missing-${rowIndex}`;
+        missing.id = missingId;
+        detail.append(missing);
+      }
       const actions = element('div', 'conversation-actions');
       const favorite = element('button', 'conversation-mark', marked(item, 'favorite') ? '★' : '☆');
       favorite.type = 'button'; favorite.dataset.action = 'favorite';
       favorite.setAttribute('aria-label', marked(item, 'favorite') ? '즐겨찾기 해제' : '즐겨찾기');
       favorite.setAttribute('aria-pressed', String(marked(item, 'favorite')));
       favorite.title = favorite.getAttribute('aria-label');
-      favorite.addEventListener('click', () => setMarked(item, 'favorite', !marked(item, 'favorite')));
+      favorite.addEventListener('click', () => setMarked(item, 'favorite', !marked(item, 'favorite'), { type: 'row', provider: item.provider, id: item.id, action: 'favorite', index: rowIndex }));
       const hide = element('button', 'conversation-mark', marked(item, 'hidden') ? '복원' : '숨기기');
       hide.type = 'button'; hide.dataset.action = 'hide';
       hide.setAttribute('aria-label', marked(item, 'hidden') ? '대화 숨김 해제' : '대화 숨기기');
       hide.title = hide.getAttribute('aria-label');
-      hide.addEventListener('click', () => setMarked(item, 'hidden', !marked(item, 'hidden')));
+      hide.addEventListener('click', () => setMarked(item, 'hidden', !marked(item, 'hidden'), { type: 'row', provider: item.provider, id: item.id, action: 'hide', index: rowIndex }));
       actions.append(favorite, hide);
       const button = element('button', 'conversation-resume', item.cwd_exists ? '이 대화 재개' : '폴더 없음');
-      button.type = 'button'; button.disabled = busy || !item.cwd_exists || window.wincmuxProviders.some(p => p.id === item.provider && p.uiEnabled === false);
-      button.title = item.cwd_exists ? item.resume_command : '대화를 실행했던 원래 폴더를 복원하세요.';
-      button.addEventListener('click', () => { void resume(item, { accountProfiles: targetProfiles }).catch(showError); });
+      const providerDisabled = window.wincmuxProviders.some(p => p.id === item.provider && p.uiEnabled === false);
+      button.type = 'button'; button.disabled = busy || providerDisabled;
+      if (!item.cwd_exists) {
+        button.setAttribute('aria-disabled', 'true');
+        button.setAttribute('aria-describedby', missingId);
+        button.title = missingText;
+      } else {
+        button.title = item.resume_command;
+      }
+      button.addEventListener('click', () => {
+        if (!item.cwd_exists) return;
+        void resume(item, { accountProfiles: targetProfiles, focusTarget: { type: 'row', provider: item.provider, id: item.id, action: 'resume', index: rowIndex } }).catch(showError);
+      });
       row.append(icon, detail, actions, button); list.append(row);
     }
     if (!visible.length) list.append(element('p', 'conversation-empty', items.length
@@ -177,6 +162,7 @@
   }
   async function nativePicker(kind) {
     if (busy) return;
+    const focusSnapshot = dialog?.open ? controls?.captureFocus({ type: 'picker', picker: kind }) : null;
     const wsId = workspaceId; sameWorkspace(wsId); busy = true; render();
     try {
       const pane = await destination(targetPaneId, wsId);
@@ -185,7 +171,11 @@
         force: false, workspaceId: wsId, cwd: selectedWorkspace().path, accountProfiles: targetProfiles, strictCwd: true, focusTerm: true });
       if (!sid) throw new Error('대화 선택기를 시작하지 못했습니다.');
       dialog.close();
-    } finally { busy = false; render(); }
+    } finally {
+      busy = false;
+      render();
+      if (dialog?.open) controls?.restoreFocus(focusSnapshot);
+    }
   }
   function ensureDialog() {
     if (dialog) return;
@@ -217,17 +207,9 @@
     sortOrder = dialog.querySelector('#conversationSort');
     pageLabel = dialog.querySelector('.conversation-pagination span');
     previous = dialog.querySelector('[data-page="previous"]'); next = dialog.querySelector('[data-page="next"]');
-    compact.checked = localStorage.getItem(layoutKey) === '1';
-    pageSize.value = ['10', '20', '50'].includes(localStorage.getItem(sizeKey)) ? localStorage.getItem(sizeKey) : '10';
-    sortOrder.value = sortOptions.includes(localStorage.getItem(sortKey)) ? localStorage.getItem(sortKey) : 'newest';
-    const filterChanged = () => { page = 1; render(); };
-    search.addEventListener('input', filterChanged);
-    for (const control of [provider, fromDate, toDate, view, favoritesOnly]) control.addEventListener('change', filterChanged);
-    compact.addEventListener('change', () => { localStorage.setItem(layoutKey, compact.checked ? '1' : '0'); render(); });
-    pageSize.addEventListener('change', () => { localStorage.setItem(sizeKey, pageSize.value); page = 1; render(); });
-    sortOrder.addEventListener('change', () => { localStorage.setItem(sortKey, sortOrder.value); page = 1; render(); list.scrollTop = 0; });
-    previous.addEventListener('click', () => { page--; render(); list.scrollTop = 0; });
-    next.addEventListener('click', () => { page++; render(); list.scrollTop = 0; });
+    controls = window.wincmuxConversationControls({ dialog, list, info, search, provider, fromDate, toDate, view, favoritesOnly,
+      compact, pageSize, sortOrder, pageLabel, previous, next, marked, itemKey, render,
+      getPage: () => page, setPage: value => { page = value; } });
     children.addEventListener('change', () => { void refresh(); });
     dialog.querySelector('[data-action="refresh"]').addEventListener('click', () => { void refresh(true); });
     dialog.querySelector('[data-action="close"]').addEventListener('click', () => dialog.close());

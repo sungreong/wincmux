@@ -8,6 +8,70 @@ const { setTimeout: delay } = require('node:timers/promises');
 const source = readFileSync(path.join(__dirname, '../renderer/tauri-output.js'), 'utf8');
 const panes = readFileSync(path.join(__dirname, '../renderer/renderer.panes.js'), 'utf8');
 
+test('history anchors use raw UTF-8 positions and xterm markers survive reflow', () => {
+  const window = {};
+  const trackerSource = readFileSync(path.join(__dirname, '../renderer/input-history-output.js'), 'utf8');
+  vm.runInNewContext(trackerSource, { window, TextEncoder });
+  const tracker = window.wincmuxHistoryOutput;
+  const writes = [];
+  let line = 0;
+  const markers = [];
+  const term = {
+    buffer: { active: { type: 'normal' } },
+    write(data, done) {
+      const value = Buffer.from(data).toString();
+      writes.push(value);
+      line += value.split('\n').length - 1;
+      done?.();
+    },
+    registerMarker() {
+      const marker = { line, isDisposed: false, dispose() { this.isDisposed = true; } };
+      markers.push(marker);
+      return marker;
+    }
+  };
+  const first = '한글\n';
+  const offset = Buffer.byteLength(first);
+  tracker.write(term, first + 'question\n', 0, [offset, offset + Buffer.byteLength('question\n')]);
+  assert.equal(writes.join(''), first + 'question\n');
+  assert.equal(tracker.locate(term, offset).anchorLine, 1);
+  markers[0].line = 3;
+  assert.equal(tracker.locate(term, offset).anchorLine, 3);
+  tracker.clear(term);
+  assert.ok(markers.every(marker => marker.isDisposed));
+  assert.equal(tracker.locate(term, offset).anchorLine, undefined);
+});
+
+test('snapshot anchors map UTF-8 history boundaries and screen rows separately', () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(path.join(__dirname, '../renderer/input-history-output.js'), 'utf8'), { window, TextEncoder });
+  const tracker = window.wincmuxHistoryOutput;
+  const buffer = { type: 'normal', baseY: 0, cursorY: 0 };
+  const history = '한글\r\n❯ same\r\n';
+  const term = {
+    rows: 3, cols: 80,
+    buffer: { active: buffer },
+    write(data, done) {
+      const text = Buffer.from(data).toString();
+      if (text === 'paint viewport') Object.assign(buffer, { baseY: 2, cursorY: 2 });
+      else buffer.cursorY += text.split('\n').length - 1;
+      done?.();
+    },
+    registerMarker(relative) { return { line: buffer.baseY + buffer.cursorY + relative, dispose() {} }; }
+  };
+  tracker.restore(term, {
+    history, screen: 'paint viewport', rows: 3, cols: 80,
+    history_anchors: [[100, Buffer.byteLength('한글\r\n')]],
+    screen_anchors: [[250, 1]]
+  }, () => {});
+  assert.equal(tracker.locate(term, 100).anchorLine, 1);
+  assert.equal(tracker.locate(term, 250).anchorLine, 3);
+  assert.equal(tracker.locate(term, 250).restored, true);
+  tracker.clear(term);
+  tracker.restore(term, { screen: 'paint viewport', rows: 3, cols: 90, screen_anchors: [[250, 1]] }, () => {});
+  assert.equal(tracker.locate(term, 250).anchorLine, undefined);
+});
+
 function harness({ oldCore = false, gap = false, fail = false } = {}) {
   const events = [];
   let output = 'old 한글\r\n';
@@ -29,6 +93,9 @@ function harness({ oldCore = false, gap = false, fail = false } = {}) {
   };
   const context = {
     state, performance, setTimeout, clearTimeout,
+    window: { wincmuxHistoryOutput: { clear() {}, restore(term, snapshot, done) {
+      term.write((snapshot.history ?? '') + snapshot.screen, done);
+    } } },
     isPaneViewAttached: () => true, hidePaneOverlay() {}, schedulePaneFit() {},
     setStatus(message) { throw new Error(message); },
     rpc: async (method, params) => {
@@ -127,10 +194,11 @@ test('pane initialization actually activates the installed Unicode provider', ()
     window: { Terminal, FitAddon: { FitAddon }, Unicode11Addon: { Unicode11Addon },
       wincmuxTerminalLinks: { create: () => ({ handler: { activate() {} }, attach() {} }) } },
     currentPaneFontSize: () => 14, state: { selectedWorkspaceId: 'workspace', terminal: { unicode_width: 'unicode11' } },
-    PANE_TERMINAL_FONT_FAMILY: 'monospace', document: { documentElement: {} },
+    localStorage: { getItem: () => null }, document: { documentElement: {} },
     getComputedStyle: () => ({ getPropertyValue: () => '#000000' }), console
   };
   vm.createContext(context);
+  vm.runInContext(readFileSync(path.join(__dirname, '../renderer/terminal-defaults.js'), 'utf8'), context);
   const term = vm.runInContext(initialization + '\nreturn term; }\ncreatePaneView("pane", {});', context);
   assert.equal(term.unicode.activeVersion, '11');
   assert.equal(term.options.windowsPty.backend, 'conpty');

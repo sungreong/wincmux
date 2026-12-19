@@ -82,6 +82,17 @@ pub struct Notice {
     pub source: &'static str,
 }
 
+impl Notice {
+    pub fn identify_agent(&mut self, provider: &str) {
+        if matches!(self.kind, "task_done" | "agent_error") {
+            let report = self.task_report.get_or_insert_with(|| json!({}));
+            if report["agent"].is_null() && !provider.is_empty() {
+                report["agent"] = json!(provider);
+            }
+        }
+    }
+}
+
 pub struct Resume {
     pub tool: String,
     pub cmd: String,
@@ -110,12 +121,15 @@ pub struct Conversation {
     resume_seen: HashSet<String>,
     work_excerpt: Option<String>,
     response_excerpt: Option<String>,
+    managed_request: Option<String>,
+    work_request: Option<String>,
     hook_provider: Option<String>,
     conversation_id: Option<Uuid>,
     hook_agent_id: Option<String>,
     hook_event: Option<String>,
     hook_turn_id: Option<String>,
     hook_count: u64,
+    turn_steps: Vec<(&'static str, u64)>,
     hook_completed_count: u64,
     terminal_completed_count: u64,
     last_terminal_output: Option<Instant>,
@@ -188,13 +202,15 @@ impl Conversation {
             "followup_ready":followup_ready,
             "conversation_id":self.conversation_id.filter(|_| self.hook_active || self.finished_hook_turn()).map(|id| id.to_string()),
             "completed_at_ms":self.completed_at_ms,"changed_at_ms":self.changed_at_ms,"work_excerpt":self.work_excerpt,
+            "work_request":self.work_request,
+            "work_reply":(self.finished_hook_turn() && self.state != "error").then_some(self.work_excerpt.as_ref()).flatten(),
             "work_provider":self.hook_provider.as_deref().filter(|_| self.hook_active || self.finished_hook_turn()),
             "status_message":(self.source == "osc7501" && self.reason != "Program reported status through OSC 7501").then_some(&self.reason),
             "terminal_completed_count":self.terminal_completed_count,"terminal_ready":self.terminal_ready(),
             "terminal_prompt_visible":self.screen_prompt_visible,"terminal_prompt_empty":self.screen_prompt_empty,
             "hook":{"received":self.hook_count>0,"active":self.hook_active,"count":self.hook_count,
                 "provider":self.hook_provider,"agent_id":self.hook_agent_id,
-                "last_event":self.hook_event,"last_seen_at":self.hook_seen_at,
+                "last_event":self.hook_event,"last_seen_at":self.hook_seen_at,"steps":self.turn_steps,
                 "completed_count":self.hook_completed_count}})
     }
 
@@ -205,6 +221,13 @@ impl Conversation {
             .filter(|s: &String| !s.is_empty());
     }
 
+    pub fn note_managed_request(&mut self, text: &str) {
+        let excerpt = crate::store::notice_line(text, 56);
+        self.managed_request = (!excerpt.is_empty()).then_some(excerpt);
+        let excerpt = crate::store::notice_line(text, 160);
+        self.work_request = (!excerpt.is_empty()).then_some(excerpt);
+    }
+
     pub fn reporting_hook(
         &mut self,
         provider: &str,
@@ -213,7 +236,7 @@ impl Conversation {
         turn_id: Option<&str>,
         excerpt: Option<&str>,
     ) -> Result<Option<Notice>, String> {
-        let request = if event == "Stop"
+        let request = if matches!(event, "Stop" | "StopFailure")
             && self.agent_turn_submitted
             && self.hook_event.as_deref() != Some("Stop")
         {
@@ -235,9 +258,21 @@ impl Conversation {
         if event == "UserPromptSubmit" || (event == "Stop" && notice.is_some()) {
             self.report_excerpt(excerpt.or(response.as_deref()));
         }
-        if let Some(done) = notice.as_mut().filter(|n| n.kind == "task_done") {
+        if let Some(prompt) = excerpt.filter(|_| event == "UserPromptSubmit") {
+            self.note_managed_request(prompt);
+        }
+        if let Some(done) = notice
+            .as_mut()
+            .filter(|n| matches!(n.kind, "task_done" | "agent_error"))
+        {
+            let managed = self.managed_request.take();
+            let result = if done.kind == "task_done" {
+                self.work_excerpt.as_deref()
+            } else {
+                None
+            };
             done.task_report =
-                Some(json!({"agent":provider, "request":request, "result":self.work_excerpt}));
+                Some(json!({"agent":provider, "request":managed.or(request), "result":result}));
         }
         Ok(notice)
     }
@@ -293,6 +328,24 @@ impl Conversation {
             .ok()
             .map(|d| d.as_secs());
         self.hook_event = Some(event.into());
+        if matches!(signal, HookEvent::SessionStart | HookEvent::PromptSubmit) {
+            self.turn_steps.clear();
+        }
+        let step = match signal {
+            HookEvent::PromptSubmit => Some("request"),
+            HookEvent::NeedsInput => Some("blocked"),
+            HookEvent::ToolDone => Some("tool"),
+            HookEvent::TurnDone if !duplicate_stop && !stale_stop => Some("done"),
+            HookEvent::TurnFailed => Some("error"),
+            _ => None,
+        };
+        if let Some(step) = step {
+            if self.turn_steps.len() == 24 {
+                self.turn_steps.remove(0);
+            }
+            self.turn_steps
+                .push((step, chrono::Utc::now().timestamp_millis() as u64));
+        }
         if signal == HookEvent::SessionStart || self.hook_provider.as_deref() != Some(provider) {
             self.conversation_id = None;
         }
@@ -301,6 +354,8 @@ impl Conversation {
         }
         self.hook_provider = Some(provider.into());
         if signal == HookEvent::SessionStart {
+            self.managed_request = None;
+            self.work_request = None;
             self.work_excerpt = None;
             self.agent_turn_submitted = false;
             self.startup_ready_seen = false;
@@ -320,6 +375,7 @@ impl Conversation {
             self.hook_active = true;
             if signal == HookEvent::PromptSubmit {
                 self.work_excerpt = None;
+                self.work_request = None;
                 self.agent_turn_submitted = true;
                 self.startup_ready_seen = false;
                 self.awaiting_prompt_hook = false;
@@ -379,6 +435,7 @@ impl Conversation {
     }
 
     fn end_hook(&mut self, reason: &str) {
+        self.managed_request = None;
         self.startup_ready_seen = false;
         self.awaiting_prompt_hook = false;
         self.hook_active = false;
@@ -489,6 +546,8 @@ impl Conversation {
     }
     pub fn scheduled_terminal_input(&mut self) {
         self.work_excerpt = None;
+        self.managed_request = None;
+        self.work_request = None;
         self.submitted_done_fingerprint = self.screen_done_fingerprint;
         self.agent_turn_submitted = true;
         self.startup_ready_seen = false;
@@ -567,6 +626,8 @@ impl Conversation {
     }
     pub fn scheduled_input(&mut self) {
         self.work_excerpt = None;
+        self.managed_request = None;
+        self.work_request = None;
         self.agent_turn_submitted = true;
         self.startup_ready_seen = false;
         self.awaiting_prompt_hook = true;
@@ -691,6 +752,8 @@ impl Conversation {
         self.gemini_session |= GEMINI_LAUNCH.is_match(&self.input);
         let keys = PASTE.replace_all(text, "");
         if keys.contains(['\r', '\n']) {
+            self.managed_request = None;
+            self.work_request = None;
             if self.finished_hook_turn() {
                 self.work_excerpt = None;
                 self.set_state("unknown", "none", "New terminal input");
@@ -749,16 +812,17 @@ impl Conversation {
             let notice = if self.explicit && !self.hook_active && self.revision != previous {
                 match self.state {
                     "done" | "blocked" | "error" => Some(Notice {
-                        task_report: None,
-                        kind: if self.state == "done" {
-                            "task_done"
-                        } else {
-                            "assistant_prompt"
+                        task_report: (self.state != "blocked")
+                            .then(|| json!({"request":self.managed_request.take()})),
+                        kind: match self.state {
+                            "done" => "task_done",
+                            "error" => "agent_error",
+                            _ => "assistant_prompt",
                         },
-                        title: if self.state == "done" {
-                            "Assistant response completed"
-                        } else {
-                            "Assistant needs attention"
+                        title: match self.state {
+                            "done" => "Assistant response completed",
+                            "error" => "Assistant turn failed",
+                            _ => "Assistant needs attention",
                         },
                         body: self.reason.clone(),
                         key: format!("status:{}", self.revision),
@@ -851,7 +915,7 @@ impl Conversation {
         lines.reverse();
         let body: String = lines.join(" ").chars().take(220).collect();
         Some(Notice {
-            task_report: None,
+            task_report: Some(json!({"request":self.managed_request.take()})),
             kind: "task_done",
             source: "pattern",
             title: "Assistant response completed",
@@ -1075,6 +1139,46 @@ mod tests {
                 assert!(d.snapshot()["work_excerpt"].is_null());
             }
         }
+    }
+
+    #[test]
+    fn team_report_separates_request_from_reply() {
+        let mut detector = Conversation::new("powershell", &[]);
+        let id = Uuid::new_v4().to_string();
+        let id = Some(id.as_str());
+        detector
+            .reporting_hook("claude", "SessionStart", id, None, None)
+            .unwrap();
+        detector
+            .reporting_hook(
+                "claude",
+                "UserPromptSubmit",
+                id,
+                None,
+                Some("Review group filters"),
+            )
+            .unwrap();
+        assert_eq!(detector.snapshot()["work_request"], "Review group filters");
+        assert!(detector.snapshot()["work_reply"].is_null());
+        detector
+            .reporting_hook("claude", "Stop", id, None, Some("The filter test passed"))
+            .unwrap();
+        assert_eq!(detector.snapshot()["work_request"], "Review group filters");
+        assert_eq!(detector.snapshot()["work_reply"], "The filter test passed");
+        detector
+            .reporting_hook(
+                "claude",
+                "UserPromptSubmit",
+                id,
+                None,
+                Some("Check the narrow layout"),
+            )
+            .unwrap();
+        assert_eq!(
+            detector.snapshot()["work_request"],
+            "Check the narrow layout"
+        );
+        assert!(detector.snapshot()["work_reply"].is_null());
     }
 
     #[test]

@@ -119,6 +119,8 @@
 .workspace-skills-dialog button:hover:not(:disabled) { background: var(--surface-hover); }
 .workspace-skills-dialog button:disabled { color: var(--text-tertiary); }
 .workspace-skills-dialog :is(input,textarea) { background: var(--surface-input); font-size: var(--type-body); }
+.workspace-skills-dialog input[type="search"],
+.workspace-skills-dialog .workspace-skills-source input { border-color: var(--border-input); }
 .workspace-skills-dialog input::placeholder { color: var(--text-tertiary); }
 .workspace-skills-dialog label select { width: auto; margin: 0; }
 .workspace-skills-dialog :is(.workspace-skills-nav button,[data-close],.workspace-skill-remove) {
@@ -173,6 +175,10 @@
 .workspace-skill-group-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
 .workspace-skill-group-toolbar input { min-width: 0; flex: 1 1 180px; }
 .workspace-skill-group-heading { display: grid; gap: var(--space-2); margin-bottom: var(--space-3); }
+.workspace-skill-group-source { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-block: var(--space-2); }
+.workspace-skill-group-source p, .workspace-skill-capture-source { min-width: 0; overflow-wrap: anywhere; }
+.workspace-skill-group-source p { margin: 0; }
+.workspace-skills-dialog :is(.workspace-skill-group-source, .workspace-skill-capture-source) code { font-size: var(--type-label); overflow-wrap: anywhere; }
 .workspace-skills-dialog [data-group-back] {
   display: inline-flex;
   justify-self: start;
@@ -263,6 +269,30 @@
 .workspace-skill-placement-state { display: block; font-size: var(--type-label); }
 [data-placement-state="complete"] .workspace-skill-placement-state { color: var(--success); }
 [data-placement-state="partial"] .workspace-skill-placement-state { color: var(--warning); }
+[data-placement-state="different"] .workspace-skill-placement-state { color: var(--warning); }
+.workspace-skill-placement-different {
+  display: block;
+  color: var(--warning);
+  font-size: var(--type-label);
+  font-variant-numeric: tabular-nums;
+}
+[data-inventory-stale] :is(.workspace-skill-placement-cell > div, .workspace-skill-placement-link) { font-style: italic; }
+.workspace-skill-inventory-error:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-block: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-inline-start: 2px solid var(--danger);
+  font-size: var(--type-label);
+}
+.workspace-skill-inventory-error p { flex: 1 1 16rem; min-width: 0; margin: 0; color: var(--danger); overflow-wrap: anywhere; }
+.workspace-skill-inventory-error .workspace-skill-inventory-stale { color: var(--text-secondary); }
+.workspace-skill-inventory-error button { flex: none; min-height: var(--control-height); }
+.workspace-skill-inventory-error [aria-disabled="true"] { opacity: .55; cursor: wait; }
+.workspace-skills-dialog .workspace-skill-group-apply-hint { margin: var(--space-2) 0 0; color: var(--text-secondary); font-size: var(--type-label); }
+.workspace-skill-group-apply-hint:empty { margin: 0; }
 :is(.workspace-skill-placement-count, .workspace-skill-placement-path) {
   display: block;
   color: var(--text-secondary);
@@ -276,7 +306,12 @@
   white-space: nowrap;
 }
 .workspace-skill-placement-name { font-weight: var(--weight-strong); }
-.workspace-skills-dialog .workspace-skill-placement-error { margin: var(--space-1) 0 0; font-size: var(--type-label); }
+.workspace-skills-dialog .workspace-skill-placement-error { margin: var(--space-1) 0 0; font-size: var(--type-label); overflow-wrap: anywhere; }
+.workspace-skill-placement-error p { margin: 0; }
+.workspace-skill-placement-error summary { width: fit-content; margin-top: 2px; color: var(--accent-hover); cursor: pointer; }
+.workspace-skill-placement-error summary:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.workspace-skill-placement-error ul { margin: var(--space-1) 0 0; padding-inline-start: var(--space-4); }
+.workspace-skill-placement-error li + li { margin-top: 2px; }
 .workspace-skills-dialog .workspace-skill-placement-link { color: var(--accent-hover); }
 .workspace-skill-members td > .workspace-skill-row-icon { display: inline-grid; }
 .workspace-skills-dialog [data-group-apply]:not([hidden]) { border-top: 1px solid var(--border-default); margin-top: var(--space-3); padding-top: var(--space-3); }
@@ -474,6 +509,15 @@
 .workspace-skill-library-changes:empty { display: none; }
 .workspace-skill-list-tools [hidden], .workspace-skill-picker [hidden] { display: none !important; }
 .workspace-skill-list-tools [data-add-skill] { margin-inline-start: auto; }
+.workspace-skill-list-tools .workspace-skill-library-group { flex: 0 1 220px; min-width: 0; }
+.workspace-skill-library-group > span { flex: none; color: var(--text-secondary); }
+.workspace-skills-dialog .workspace-skill-library-group select { flex: 1 1 auto; inline-size: 100%; min-inline-size: 7rem; max-inline-size: 16rem; text-overflow: ellipsis; }
+[data-library] > p[role="status"] { margin: var(--space-3) 0 0; color: var(--text-secondary); }
+@media (max-width: 520px) {
+  .workspace-skill-list-tools:has(.workspace-skill-library-group) input[type="search"] { flex-basis: 100%; }
+  .workspace-skill-list-tools .workspace-skill-library-group { flex: 1 1 160px; }
+  .workspace-skills-dialog .workspace-skill-library-group select { max-inline-size: none; }
+}
 .workspace-skills-dialog [data-library] time, .workspace-skills-dialog [data-library] [data-skill-source] { color: var(--text-secondary); }
 .workspace-skills-dialog [data-library] time { font-size: var(--type-label); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .workspace-skills-dialog [data-skill-document] { width: min(760px, calc(100vw - 32px)); }
@@ -559,6 +603,8 @@
 /* 3×30px icons + gaps need ≥114px with cell padding; keep 120px in compact too. */
 .workspace-skill-table[data-compact] thead th:last-child { width: 120px; }
 .workspace-skill-table .workspace-skill-actions .workspace-skill-row-icon { width: 30px; }
+.workspace-skills-dialog .workspace-skill-row-icon svg.pane-icon-sync { width: 18px; height: 18px; stroke-width: 1.8; }
+.workspace-skill-table .workspace-skill-actions .workspace-skill-row-icon:has(.pane-icon-sync) { width: 32px; }
 @media (max-width: 520px) {
   .workspace-skill-list-controls > .workspace-skill-pager { flex: 1 1 100%; justify-content: space-between; }
 }

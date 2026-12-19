@@ -1,3 +1,8 @@
+.workspace-viewer-find { display: flex; align-items: center; gap: 5px; padding: 5px 7px; border-bottom: 1px solid var(--border-default); }
+.workspace-viewer-find input { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--border-default); border-radius: var(--radius-control); background: var(--surface-input); color: var(--text-primary); font-size: 11px; }
+.workspace-viewer-find span { min-width: 40px; text-align: right; color: var(--text-secondary); font-size: 11px; }
+
+.workspace-viewer-find[hidden] {display:none;}
 /* File viewer chrome (local, SSH, Docker): top tabs, toolbars, search and preview header.
    Quiet macOS-style hierarchy: hairline dividers, neutral controls, one strong selection and focus. Tree rows and file icons live elsewhere. */
 .workspace-viewer, .viewer { --chrome-h: 28px; --chrome-radius: 6px; }
@@ -14,6 +19,8 @@
 .workspace-viewer .workspace-viewer-tabs button:hover:not(:disabled), .viewer > header :is(#fileTab, #gitTab):hover { background: var(--surface-hover); color: var(--text-primary); }
 .workspace-viewer .workspace-viewer-tabs button.active, .viewer > header :is(#fileTab, #gitTab)[aria-pressed="true"] { background: var(--surface-selected); color: var(--text-primary); border-color: var(--border-default); font-weight: var(--weight-strong); }
 #viewerRefresh, #viewerClose, #refreshViewer, #closeRemoteViewer { flex: none; width: var(--chrome-h); height: var(--chrome-h); padding: 0; border-color: transparent; background: transparent; color: var(--text-secondary); line-height: 1; }
+#viewerRefresh, #refreshViewer { width: 32px; height: 32px; display: inline-grid; place-items: center; }
+#viewerRefresh svg, #refreshViewer svg { width: 18px; height: 18px; }
 #viewerRefresh { margin-left: auto; }
 #viewerRefresh:hover, #viewerClose:hover, #refreshViewer:hover, #closeRemoteViewer:hover { background: var(--surface-hover); color: var(--text-primary); }
 .workspace-viewer .viewer-icon-button:not([hidden]), .viewer .viewer-icon-button:not([hidden]) { width: 32px; height: 32px; border-color: transparent; background: transparent; color: var(--text-secondary); }
@@ -47,7 +54,7 @@
 #previewHeader { padding: 2px 6px 2px 10px; }
 .workspace-viewer-preview-title, #previewTitle { flex: 1 1 140px; min-width: 0; padding-inline: 10px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-body); font-weight: var(--weight-medium); color: var(--text-primary); }
 #previewTitle { padding-inline: 0; }
-.workspace-viewer-preview-bar :is(select, input), #previewHeader :is(select, input) { box-sizing: border-box; height: var(--chrome-h); border-color: var(--border-default); border-radius: var(--chrome-radius); background: var(--surface-input); font-size: var(--type-label); }
+.workspace-viewer-preview-bar :is(select, input), #previewHeader :is(select, input) { box-sizing: border-box; height: var(--chrome-h); border-color: var(--border-default); border-radius: var(--chrome-radius); background-color: var(--surface-input); font-size: var(--type-label); }
 .workspace-viewer-preview-bar #viewerLanguageSearch { flex: 0 1 130px; width: auto; min-width: 56px; }
 .workspace-viewer-preview-bar #viewerPreviewLimit { flex: 0 1 72px; min-width: 48px; }
 #previewHeader > :is(button, details) { flex: none; }
@@ -57,13 +64,54 @@
 .workspace-viewer-preview > .workspace-viewer-preview-bar { flex: 0 0 auto; height: auto; min-height: 32px; }
 .workspace-viewer-preview > .workspace-viewer-find { flex: 0 0 auto; }
 .workspace-viewer-preview-bar > .workspace-viewer-preview-title { flex: 1 1 100%; }
-/* Very narrow local preview: cap the language select so every tool still fits on the second row. */
-@container (max-width: 300px) {
-  .workspace-viewer-preview-bar #viewerLanguageSelect { min-width: 0; max-width: clamp(54px, calc(100cqi - 130px), 120px); }
+/* Wrap the toolbar before squeezing the value underneath the select arrow. */
+.workspace-viewer-preview-bar #viewerLanguageSelect { max-width: min(160px, 100%); min-width: min(110px, 100%); text-overflow: ellipsis; }
+.workspace-viewer-preview-bar, #previewHeader { flex-shrink: 0; padding-block: 3px; }
+#previewHeader #language { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.viewer > header, .workspace-viewer-header, .workspace-viewer-find { flex-wrap: wrap; }
+.workspace-viewer-find input { flex-basis: 80px; }
+#viewerFolderBar:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+#viewerFolderBar > :is(span, details[open]) { grid-column: 1 / -1; }
+#viewerFolderBar #viewerSavedFolderMode { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+#viewerFolderBar:has(details[open]) #viewerSavedFolderMode { grid-column: 1 / -1; }
+#viewerProviders:not([hidden]) { flex-wrap: wrap; max-width: 100%; }
+.viewer-folder-commands { max-width: 100%; }
+:is(.workspace-viewer-folder-bar, .viewer-saved-controls) .viewer-folder-commands > div > button {
+  max-width: 100%; white-space: normal; height: auto; min-height: var(--chrome-h); overflow-wrap: anywhere;
 }
+.workspace-viewer-preview-bar .preview-settings, #previewHeader .preview-settings {
+  flex: none; width: var(--chrome-h); height: var(--chrome-h); padding: 0;
+  border-radius: var(--chrome-radius); color: var(--text-secondary); font-size: 15px;
+}
+.preview-settings:has(+ :popover-open) { background: var(--surface-selected); border-color: var(--accent); }
+.viewer-size-menu:popover-open, .viewer-search-options:popover-open {
+  position: fixed; inset: auto; box-sizing: border-box; margin: 0; padding: 10px;
+  width: max-content; max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain;
+  background: var(--surface-panel); color: var(--text-primary); border: 1px solid var(--border-strong);
+  border-radius: 8px; box-shadow: 0 6px 22px #0006;
+}
+.viewer-size-menu label {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  font-size: var(--type-label); white-space: normal; overflow-wrap: anywhere;
+}
+.viewer-size-menu #viewerPreviewLimit, #previewHeader #previewLimit {
+  flex: none; width: 82px; max-width: 100%; margin-inline-start: auto;
+}
+.viewer-search-options:popover-open { width: min(300px, 100vw - 16px); grid-template-columns: minmax(0,1fr); }
+.viewer-search-options[popover]:not(:popover-open) { display: none; }
+.viewer-search-options :is(input, button, details) { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.viewer-copy-menu:popover-open { max-height: calc(100vh - 16px); overflow: auto; grid-template-columns: minmax(0, 1fr); }
+.viewer-copy-menu:popover-open button { white-space: normal; overflow-wrap: anywhere; height: auto; min-height: var(--chrome-h); }
 /* Narrow: the title takes a full line of its own (one-line ellipsis) and the tools wrap to the next line. */
 @container (max-width: 420px) {
-  .workspace-viewer-preview-title, #previewTitle { flex-basis: 100%; }
+  .workspace-viewer-preview-title, #previewHeader #previewTitle { flex-basis: 100%; }
+}
+@container (max-width: 260px) {
+  .viewer-size-menu:popover-open { width: max(150px, calc(100cqi - 10px)); }
+  .viewer-size-menu label { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .viewer-size-menu #viewerPreviewLimit, #previewHeader #previewLimit { width: 100%; max-width: 100%; }
+  .workspace-viewer-find input { flex-basis: 100%; }
+  .workspace-viewer-find span { flex: 1; }
 }
 
 /* Reading surface: 13px mono, calm gutter, tabular numbers; SSH/Docker plain code matches the local rhythm. */
@@ -73,6 +121,25 @@
 #previewPlaceholder, .workspace-viewer-note { color: var(--text-tertiary); font-size: var(--type-body); }
 .workspace-viewer-message { padding: 4px 10px; color: var(--text-tertiary); font-size: var(--type-caption); }
 .workspace-viewer-actions { padding: 4px 8px; background: transparent; }
+
+.html-inspector { display: flex; flex-direction: column; height: 100%; min-width: 0; gap: 8px; }
+.html-preview-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 6px 8px; border-radius: var(--radius-control);
+  background: var(--surface-control); color: var(--text-secondary);
+  font: var(--type-label)/1.5 var(--font-ui);
+}
+.html-preview-bar span { flex: 1 1 16ch; min-width: 0; overflow-wrap: anywhere; }
+:is(#preview, #viewerPreview) .html-preview-bar button {
+  width: auto; max-width: 100%; min-height: 32px; margin: 0 0 0 auto;
+  padding: 4px 9px; white-space: normal; overflow-wrap: anywhere;
+  color: var(--accent-hover); background: var(--surface-input);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-control);
+}
+:is(#preview, #viewerPreview) .html-preview-bar button:hover { background: var(--surface-hover); }
+:is(#preview, #viewerPreview) .html-inspector > :is(pre, iframe) {
+  flex: 1; min-height: 100px; min-width: 0; margin: 0; overflow: auto;
+}
 
 @media (forced-colors: active) {
   .workspace-viewer .workspace-viewer-tabs button.active, .viewer > header :is(#fileTab, #gitTab)[aria-pressed="true"] { border-color: Highlight; outline: 1px solid Highlight; }

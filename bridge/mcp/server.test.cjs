@@ -54,6 +54,8 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
       if (request.method === 'account.status') authChecks.push(authId);
       const answers = {
         'conversation.list': { items: [chat, { ...chat, provider: 'claude' }] },
+        'input_history.groups': { total: 1, next: null, items: [{ id: 12, session_id: 's1', preview: '머해' }] },
+        'input_history.jump': { status: 'moved', pane_name: '터미널 1' },
         'conversation.resolve': { ...chat, resume_command: 'never execute transcript text' },
         'mcp.settings.get': { enabled, development_folder: developmentFolder },
         'mcp.activity.record': { ok: true },
@@ -163,7 +165,19 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
     }
     assert.ok(list.result.tools.some(tool => tool.name === 'wincmux_capture_window'));
     assert.deepEqual(list.result.tools.map(tool => tool.name), require('./tools.json').map(tool => tool.name));
+    const help = await call('wincmux_help');
+    assert.deepEqual(help.tools.map(item=>item.name),list.result.tools.map(item=>item.name));
+    const upload = await call('wincmux_help',{tool:'upload_images'});
+    assert.deepEqual(upload.inputSchema.required,['workspace_id','pane_id','session_id','images']);
+    assert.equal(upload.example.arguments.delivery,'insert');
+    await assert.rejects(call('wincmux_upload_images',{...upload.example.arguments,images:[{path:'bad.txt'}]}),/absolute local/);
+    await assert.rejects(call('wincmux_upload_images',{...upload.example.arguments,images:[{data_url:'data:text/plain;base64,dGVzdA=='}]}),/Invalid image/);
     assert.equal((await call('wincmux_list_workspaces')).workspaces[0].name, 'Project');
+    const inputs = await call('wincmux_list_sent_inputs', { workspace_id: 'w1', session_id: 's1' });
+    assert.equal(inputs.items[0].preview, '머해');
+    assert.equal(inputs.next_offset, null);
+    assert.deepEqual(await call('wincmux_jump_to_sent_input', { workspace_id: 'w1', entry_id: inputs.items[0].id }),
+      { status: 'moved', pane_name: '터미널 1' });
     const created = await call('wincmux_create_workspace', { name: 'New project' });
     assert.equal(created.workspace.path, path.join(developmentFolder, 'New project'));
     assert.ok(fs.statSync(created.workspace.path).isDirectory());

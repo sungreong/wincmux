@@ -37,13 +37,6 @@ function parseStoredMap(storageKey) {
   }
 }
 
-const PANE_FONT_LIMITS = {
-  default: Number(localStorage.getItem(STORAGE_KEYS.terminalFontDefault) ?? 14),
-  min: 6,
-  max: 20,
-  step: 1
-};
-
 const QUICK_TOOLS = [
   ...window.wincmuxProviders.filter(provider => provider.launcher),
   { id: "powershell", label: "PowerShell" }
@@ -439,11 +432,12 @@ async function rpc(method, params = {}) {
 
 let lastUnreadBadgeCount = null;
 
-async function updateUnreadBadge(count) {
+async function updateUnreadBadge(count, includeErrors = true) {
   if (typeof window.wincmux?.setUnreadBadge !== "function") {
     return;
   }
-  const normalized = Number.isFinite(Number(count)) ? Math.max(0, Math.floor(Number(count))) : 0;
+  const normalized = (Number.isFinite(Number(count)) ? Math.max(0, Math.floor(Number(count))) : 0)
+    + (includeErrors ? window.wincmuxErrors.count : 0);
   if (lastUnreadBadgeCount === normalized) {
     return;
   }
@@ -689,7 +683,7 @@ function renderGroupBar() {
     setStatus("Pane group: All");
   });
   terminalManager.bindMenu(allBtn, allBtn, () => [
-    { label: "Manage terminals", run: () => openLocalTerminalManager(null) }
+    { icon: "sessions", label: "Manage terminals", run: () => openLocalTerminalManager(null) }
   ]);
   tabList.appendChild(allBtn);
 
@@ -726,10 +720,10 @@ function renderGroupBar() {
       });
     }
     terminalManager.bindMenu(btn, btn, () => [
-      { label: "New terminal in group", run: () => createTerminalInGroup(group.id).catch(err => setStatus(String(err), true)) },
-      group.name !== "Default" && { label: "Rename group", run: () => showGroupRenameInput(group, btn) },
-      { label: "Manage group terminals", run: () => openLocalTerminalManager(group.id) },
-      { label: "Close group terminals…", danger: true,
+      { icon: "add", label: "New terminal in group", run: () => createTerminalInGroup(group.id).catch(err => setStatus(String(err), true)) },
+      group.name !== "Default" && { icon: "edit", label: "Rename group", run: () => showGroupRenameInput(group, btn) },
+      { icon: "group", label: "Manage group terminals", run: () => openLocalTerminalManager(group.id) },
+      { icon: "closePane", label: "Close group terminals…", danger: true,
         disabled: !localTerminalRows(ws.id, group.id).some(row => !row.favorite),
         run: () => openLocalTerminalManager(group.id, "unstarred") }
     ]);
@@ -1324,12 +1318,12 @@ async function maybeNotifyPromptFromOutput(sessionId, outputChunk, workspaceIdHi
 
 function applyPanelWidths() {
   const left = Math.max(220, Math.min(520, state.leftWidth));
-  const right = Math.max(240, Math.min(520, state.rightWidth));
+  const right = window.wincmuxNotificationPanel.width(state.rightWidth);
   appGrid.style.setProperty("--left-panel-width", `${left}px`);
   appGrid.style.setProperty("--right-panel-width", `${right}px`);
 }
 
-const compactPanelLayout = window.matchMedia("(max-width: 900px)");
+const compactPanelLayout = window.wincmuxNotificationPanel.compact;
 let compactPanel = null;
 compactPanelLayout.addEventListener("change", () => {
   compactPanel = null;
@@ -1353,8 +1347,9 @@ function setToolbarBtnLabel(btn, text) {
     btn.title = "Toggle workspace panel (Ctrl+B)";
     btn.setAttribute("aria-label", btn.title);
   } else if (btn.id === "toggleNotificationPanelBtn") {
-    const count = state.notifications.length;
+    const count = state.notifications.length + window.wincmuxErrors.count;
     text = count ? `Notifications ${count}` : "Notifications";
+    btn.setAttribute("aria-expanded", String(!panelCollapsed("right")));
     btn.setAttribute("aria-pressed", String(!panelCollapsed("right")));
     btn.title = "Toggle notifications panel (Ctrl+Shift+N)";
     btn.setAttribute("aria-label", btn.title);
@@ -1363,6 +1358,21 @@ function setToolbarBtnLabel(btn, text) {
   }
   const span = btn.querySelector(".toolbar-btn-label") ?? btn;
   span.textContent = text;
+}
+
+const overlayToolbar = appGrid.querySelector(".panel-center > .toolbar");
+if (overlayToolbar) {
+  const positionOverlays = () => {
+    if (innerWidth > 900) return;
+    const bottom = appGrid.getBoundingClientRect().bottom;
+    appGrid.style.setProperty("--panel-overlay-top", (overlayToolbar.getBoundingClientRect().bottom + 4) + "px");
+    appGrid.style.setProperty("--panel-overlay-bottom", Math.max(0, innerHeight - bottom) + "px");
+  };
+  const observer = new ResizeObserver(positionOverlays);
+  observer.observe(overlayToolbar);
+  observer.observe(appGrid);
+  window.addEventListener("resize", positionOverlays);
+  positionOverlays();
 }
 
 function applyPanelVisibility() {
@@ -1391,10 +1401,6 @@ function rememberShellCommand(cmd) {
 
 function paneFontStorageKey(workspaceId, paneId) {
   return `${workspaceId}:${paneId}`;
-}
-
-function clampPaneFontSize(value) {
-  return Math.max(PANE_FONT_LIMITS.min, Math.min(PANE_FONT_LIMITS.max, Number(value) || PANE_FONT_LIMITS.default));
 }
 
 function currentPaneFontSize(workspaceId, paneId) {
@@ -1496,59 +1502,29 @@ window.addEventListener("beforeunload", flushPerfLogQueue);
 
 function initResizeHandles(onResize) {
   const leftHandle = $("leftResizeHandle");
-  const rightHandle = $("rightResizeHandle");
-
-  const bindDrag = (handle, side) => {
-    handle.addEventListener("mousedown", (ev) => {
-      ev.preventDefault();
-      const startX = ev.clientX;
-      const start = side === "left" ? state.leftWidth : state.rightWidth;
-      let dragRaf = null;
-
-      const flushDragResize = () => {
-        dragRaf = null;
+  window.wincmuxNotificationPanel.resize(state.rightWidth, size => {
+    state.rightWidth = size;
+    applyPanelWidths();
+    onResize();
+  });
+  leftHandle.addEventListener("mousedown", event => {
+    event.preventDefault();
+    const offset = state.leftWidth - event.clientX;
+    let frame;
+    function move(e) {
+      state.leftWidth = offset + e.clientX;
+      if (!frame) frame = requestAnimationFrame(() => {
+        frame = null;
         applyPanelWidths();
         onResize();
-      };
-
-      const scheduleDragResize = () => {
-        if (dragRaf) {
-          return;
-        }
-        dragRaf = window.requestAnimationFrame(flushDragResize);
-      };
-
-      const onMove = (e) => {
-        const delta = e.clientX - startX;
-        if (side === "left") {
-          state.leftWidth = start + delta;
-        } else {
-          state.rightWidth = start - delta;
-        }
-        scheduleDragResize();
-      };
-
-      const onUp = () => {
-        if (dragRaf) {
-          cancelAnimationFrame(dragRaf);
-          flushDragResize();
-        }
-        if (side === "left") {
-          localStorage.setItem(STORAGE_KEYS.leftWidth, String(state.leftWidth));
-        } else {
-          localStorage.setItem(STORAGE_KEYS.rightWidth, String(state.rightWidth));
-        }
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
-      };
-
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
-    });
-  };
-
-  bindDrag(leftHandle, "left");
-  bindDrag(rightHandle, "right");
+      });
+    }
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", () => {
+      localStorage.setItem(STORAGE_KEYS.leftWidth, String(state.leftWidth));
+      window.removeEventListener("mousemove", move);
+    }, { once: true });
+  });
 }
 
 function notificationStats() {
@@ -1691,6 +1667,7 @@ function localGroupStates(groupId) {
 }
 
 function renderAgentPaneStates() {
+  window.wincmuxPaneOverview?.refresh();
   for (const button of groupBar.querySelectorAll("[data-activity-group]")) {
     window.wincmuxActivity.renderSummary(button.querySelector(".activity-summary"), localGroupStates(button.dataset.activityGroup));
   }
@@ -2064,12 +2041,16 @@ const localNoticeActionLabel = row => notificationActionLabel(row, state.running
 const refreshNoticeTimeline = notificationTimeline(notificationList,rpc,()=>state.notifications,
   ids=>dismissNativeNotifications({ids}),row=>openNotificationById(row.id),localNoticeActionLabel);
 const localNotificationGroup = notificationGroupList();
+window.wincmuxErrors.subscribe(() => {
+  setToolbarBtnLabel(toggleNotificationPanelBtn, "Notifications");
+  void updateUnreadBadge(state.notifications.length);
+});
 function renderNotifications() {
   void refreshNoticeTimeline();
   const expanded = new Set([...notificationList.querySelectorAll("details[open]")].map(node => node.parentElement.dataset.notificationId));
   const readButton = document.getElementById("markLatestReadBtn");
   const workspace = selectedWorkspace();
-  readButton.textContent = workspace ? workspace.name + " · " + window.wincmuxI18n.t("Read all") : window.wincmuxI18n.t("Read workspace");
+  window.wincmuxNotificationPanel.workspaceLabel(readButton, workspace?.name);
   readButton.disabled = !workspace || !state.notifications.some(row => row.workspace_id === workspace.id);
   notificationList.innerHTML = "";
   if (state.notifications.length === 0) {
@@ -2085,58 +2066,15 @@ function renderNotifications() {
   const grouped = groupedNotificationsByWorkspace();
 
   for (const [workspaceId, entries] of grouped) {
-    const {section,header,list} = localNotificationGroup(workspaceId,
-      entries[0].row.workspace_name || workspaceNameById(workspaceId),entries.map(entry=>entry.row),true);
-    const markBtn = document.createElement("button");
-    markBtn.className = "notif-group-mark";
-    markBtn.type = "button";
-    markBtn.dataset.workspaceId = workspaceId;
-    const markLabel = window.wincmuxI18n.t("Mark all read") + " · " + (entries[0].row.workspace_name || workspaceNameById(workspaceId));
-    if (typeof paneIcon !== "undefined" && paneIcon.readAll) markBtn.innerHTML = paneIcon.readAll;
-    else markBtn.textContent = "Read all";
-    markBtn.title = markLabel;
-    markBtn.setAttribute("aria-label", markLabel);
-
-    header.append(markBtn);
+    const {section,list} = localNotificationGroup(workspaceId,
+      entries[0].row.workspace_name || workspaceNameById(workspaceId),entries.map(entry=>entry.row),refreshNoticeTimeline.hide);
     notificationList.appendChild(section);
 
     for (const { row: n, target } of entries) {
-      const li = document.createElement("li");
-      li.dataset.notificationId = n.id;
       const index = target.paneId ? leafPanes().findIndex((p) => p.pane_id === target.paneId) : -1;
       const paneLabel = index >= 0 ? `Terminal ${index + 1}` : (target.sessionId ? "Terminal" : workspaceNameById(workspaceId));
       const metaText = paneLabel;
-      const openBtn = document.createElement("button");
-      openBtn.type = "button";
-      openBtn.className = "notif-open";
-      const label = localNoticeActionLabel(n);
-      openBtn.title = window.wincmuxI18n.t(label);
-
-      const titleEl = document.createElement("span");
-      titleEl.className = "notif-title";
-      titleEl.textContent = n.kind === "task_done" ? "작업 완료" : n.kind === "assistant_prompt" ? "입력 필요" : n.kind === "agent_error" ? "작업 오류" : n.title;
-
-      const metaEl = document.createElement("span");
-      metaEl.className = "notif-meta muted";
-      metaEl.textContent = metaText;
-
-      const bodyEl = document.createElement("span");
-      bodyEl.className = "notif-body muted";
-      const internalStatus = n.source_kind === "osc7501" || /^Program reported status/.test(n.body ?? "");
-      bodyEl.textContent = internalStatus ? "" : n.source_kind === "hook"
-        ? n.kind === "assistant_prompt" ? "승인을 기다리고 있습니다." : n.kind === "task_done" ? "에이전트 응답이 완료됐습니다." : n.kind === "agent_error" ? "에이전트 작업이 오류로 종료됐습니다." : n.body
-        : n.body;
-      bodyEl.hidden = !bodyEl.textContent;
-
-      const details = document.createElement("details");
-      details.open = expanded.has(n.id);
-      const summary = document.createElement("summary");
-      summary.append(titleEl, metaEl);
-      details.append(summary, bodyEl);
-      openBtn.textContent = window.wincmuxI18n.t(label);
-      details.append(openBtn);
-      li.append(details);
-      list.appendChild(li);
+      list.append(notificationItem(n, metaText, expanded, localNoticeActionLabel, refreshNoticeTimeline.hide));
     }
   }
 

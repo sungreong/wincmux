@@ -52,7 +52,7 @@ function load() {
   const window = { wincmuxI18n: { t: value => value } };
   const context = {
     window, document, Date,
-    setTimeout: (fn) => { const id = nextId++; timers.set(id, fn); return id; },
+    setTimeout: (fn, ms) => { const id = nextId++; timers.set(id, {fn, ms}); return id; },
     clearTimeout: id => timers.delete(id)
   };
   const source = fs.readFileSync(path.join(__dirname, '../renderer/ui-toast.js'), 'utf8');
@@ -64,8 +64,11 @@ function load() {
     return el && !el.hidden ? { text: el.children[0].textContent, host: el.parentElement } : null;
   };
   // Runs the pending auto-dismiss timer, as if the toast's display time had passed.
-  const expire = () => { const [id, fn] = [...timers].at(-1) ?? []; if (id) { timers.delete(id); fn(); } };
-  return { toast, body, dialog, shown, expire };
+  const expire = () => {
+    const [id, task] = [...timers].sort((a,b) => a[1].ms - b[1].ms)[0] ?? [];
+    if (id) { timers.delete(id); task.fn(); return task.ms; }
+  };
+  return { toast, body, dialog, shown, expire, timers };
 }
 
 function findToast(root) {
@@ -134,4 +137,28 @@ test('the user closing a notice still drops the queue', () => {
   toast.show('main info', 'info');
   findToast(body).children[1].listeners.click();
   assert.equal(shown(), null);
+});
+
+test('hover and repeated errors cannot keep an error visible past one minute', () => {
+  const { toast, body, shown, expire, timers } = load();
+  toast.show('missing position', 'error');
+  findToast(body).listeners.mouseenter();
+  const deadline = [...timers.keys()][0];
+  toast.show('missing position', 'error');
+  assert.deepEqual([...timers.keys()], [deadline]);
+  assert.equal(expire(), 60000);
+  assert.equal(shown(), null);
+  assert.equal(timers.size, 0);
+});
+
+test('a retry only dismisses its own error and preserves pending notices', () => {
+  const { toast, shown, timers } = load();
+  const previous = toast.show('missing position', 'error');
+  const close = toast.show('different error', 'error');
+  previous();
+  assert.equal(shown().text, 'Error · different error');
+  toast.show('saved');
+  close();
+  assert.equal(shown().text, 'saved');
+  assert.equal(timers.size, 1);
 });

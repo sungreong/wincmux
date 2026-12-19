@@ -86,7 +86,7 @@ window.wincmuxWorkspaceSkills = {
       </div>
         <p>Use a repository URL for the whole collection. Use a GitHub folder URL to limit the collection to a group.</p>
         <p>In a pasted npx command, --skill '*' selects all skills and --skill NAME selects one. Use -a codex, -a claude-code, or -a cursor to select the agent.</p>
-        <p>After finding skills, install one result or all skills in the source results. WinCMux installs in the selected workspace. To install globally from a terminal, add -g to the npx command.</p>
+         <p>After finding skills, use Add to to choose where they go. Shared library only saves skills for later use. This workspace only installs them for the selected agent. Workspace and shared library does both. To install globally from a terminal, add -g to the npx command.</p>
       </details>
       <details class="workspace-skill-guide" data-own-skill-guide><summary>Register your own skill</summary>
         <p>In the shared library, select Add skill and Write a skill. Save it, then register it for Claude Code, Codex, or both.</p>
@@ -189,7 +189,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
     const center = params => window.__TAURI__.core.invoke("workspace_skill_center", { params });
     const views = [...dialog.querySelectorAll("[data-skill-view]")];
     const groupUI = window.wincmuxSkillGroups(dialog, {
-      center, work, status, library, showView, rowIcon, readLibraryDocument, confirmSize,
+      center, work, status, library, showView, rowIcon, readLibraryDocument, confirmSize, findSource,
       applied: id => id === current?.key ? installed() : undefined
     });
     const installedPicker = window.wincmuxSkillPicker(dialog, {
@@ -209,7 +209,17 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
         get("#" + view.getAttribute("aria-controls")).hidden = !active;
       }
       get(".workspace-skills-content").scrollTop = 0;
+      if (name === "installed") installedList.updateLayout();
       if (name === "groups") void groupUI.loadInventory();
+    }
+    function findSource(input) {
+      destination.value = "library";
+      showView("candidates");
+      source.value = input;
+      source.dispatchEvent(new Event("input"));
+      syncImportDestination();
+      source.focus();
+      source.form.requestSubmit();
     }
     for (const view of views) {
       view.addEventListener("click", () => {
@@ -227,8 +237,9 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
       node.addEventListener("click", run);
       return node;
     }
-    function rowIcon(node, icon, detail = "") {
-      const label = node.textContent;
+    function rowIcon(node, icon, {skill, detail} = {}) {
+      const action = window.wincmuxI18n.t(node.textContent, "en");
+      const label = t(skill ? action + " · " + skill : action);
       node.setAttribute("aria-label", label);
       node.title = detail ? label + " · " + detail : label;
       node.classList.add("workspace-skill-row-icon");
@@ -475,6 +486,18 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
       search.placeholder = searchLabel;
       search.setAttribute("aria-label", searchLabel);
       const size = tools.querySelector("select");
+      const isLibrary = attribute === "data-library";
+      let groupFilter, groupLabel, groupOptions = [], knownGroups = new Set();
+      if (isLibrary) {
+        groupLabel = document.createElement("label");
+        groupLabel.className = "workspace-skill-library-group";
+        const text = document.createElement("span");
+        text.textContent = "Group";
+        groupFilter = document.createElement("select");
+        groupFilter.dataset.libraryGroupFilter = "";
+        groupLabel.append(text, groupFilter);
+        size.closest("label").before(groupLabel);
+      }
       const pager = document.createElement("div");
       pager.className = "workspace-skill-pager";
       const count = document.createElement("output");
@@ -544,22 +567,18 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
         }
       }
       if (grouped) {
-        let frame = 0;
-        const layout = new ResizeObserver(() => {
-          if (frame) return;
-          frame = requestAnimationFrame(() => {
-            frame = 0;
-            layoutInstalledTable();
-          });
-        });
-        // Only controls: list border-box height changes when the table reflows and loops RO.
+        const layout = new ResizeObserver(layoutInstalledTable);
+        // The table is outside the observed controls, so resizing its columns cannot resize their height.
         layout.observe(controls, { box: "border-box" });
       }
       function render() {
         const query = search.value.normalize().toLocaleLowerCase().trim();
         const terms = query.split(/\s+/).filter(Boolean);
         const exact = /^\d+$/.test(query) && entries[Number(query) - 1];
-        const matches = entries.filter(entry => (!activeAgent || activeAgent === entry.agent)
+        const group = groupFilter?.value || "";
+        const inGroup = entry => !group || (group === "ungrouped"
+          ? !entry.groups.some(id => knownGroups.has(id)) : entry.groups.includes(group.slice(6)));
+        const matches = entries.filter(entry => (!activeAgent || activeAgent === entry.agent) && inGroup(entry)
           && (exact ? entry === exact : terms.every(term => entry.search.includes(term))));
         const pageSize = Number(size.value);
         const pages = Math.max(1, Math.ceil(matches.length / pageSize));
@@ -571,8 +590,9 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
         else list.append(...visible.map(entry => entry.row));
         const empty = !entries.length && !query;
         controls.hidden = empty && attribute !== "data-library";
-        if (attribute === "data-library") {
+        if (isLibrary) {
           search.hidden = size.closest("label").hidden = empty;
+          groupLabel.hidden = empty || !groupOptions.length;
         }
         if (grouped) {
           for (const [agent, {filter, total}] of Object.entries(filters)) {
@@ -590,7 +610,8 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
         pagePicker.value = String(page);
         count.textContent = `${offset + 1}–${Math.min(offset + pageSize, matches.length)} / ${matches.length}`;
         if (grouped) layoutInstalledTable();
-        if (!matches.length) list.textContent = t(query ? "No matching skills." : activeAgent ? "No skills installed for this agent." : emptyMessage);
+        if (!matches.length && isLibrary && group && entries.length) groupEmpty(query, group);
+        else if (!matches.length) list.textContent = t(query ? "No matching skills." : activeAgent ? "No skills installed for this agent." : emptyMessage);
         if (grouped && !entries.length && !query) {
           const open = button("Open shared skill library", () => {
             showView("library");
@@ -599,6 +620,52 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
           open.className = "workspace-skill-library-shortcut";
           list.append(open);
         }
+      }
+      function groupEmpty(query, group) {
+        const message = document.createElement("p");
+        message.setAttribute("role", "status");
+        message.textContent = t(query ? "No skills match this search in the selected group."
+          : group === "ungrouped" ? "Every library skill belongs to a group." : "No library skills are in this group.");
+        const clear = button(query ? "Clear search and group filter" : "Show all groups", () => {
+          if (query) search.value = "";
+          groupFilter.value = "";
+          page = 1;
+          render();
+          (query ? search : groupFilter).focus();
+        });
+        clear.className = "workspace-skill-library-shortcut";
+        list.replaceChildren(message, clear);
+      }
+      function syncGroupFilter() {
+        if (!groupFilter) return;
+        const selected = groupFilter.value;
+        const counts = new Map();
+        let ungrouped = 0;
+        for (const entry of entries) {
+          const ids = new Set(entry.groups.filter(id => knownGroups.has(id)));
+          if (!ids.size) ungrouped++;
+          for (const id of ids) counts.set(id, (counts.get(id) || 0) + 1);
+        }
+        const option = (label, value) => {
+          const node = new Option(label, value);
+          node.dataset.i18nIgnore = "";
+          return node;
+        };
+        groupFilter.replaceChildren(
+          option(`${t("All groups")} (${entries.length})`, ""),
+          option(`${t("Ungrouped")} (${ungrouped})`, "ungrouped"),
+          ...groupOptions.map(({id, name}) => option(`${name} (${counts.get(id) || 0})`, "group:" + id)));
+        const kept = groupOptions.length && [...groupFilter.options].some(node => node.value === selected);
+        groupFilter.value = kept ? selected : "";
+        if (selected && !kept) page = 1;
+      }
+      function setGroups(options) {
+        groupOptions = options.map(({id, name}) => ({id:String(id), name:String(name)}));
+        knownGroups = new Set(groupOptions.map(({id}) => id));
+      }
+      if (groupFilter) {
+        groupFilter.addEventListener("change", () => { page = 1; render(); });
+        window.addEventListener("wincmux:languagechange", syncGroupFilter);
       }
       for (const [field, event] of [[search, "input"], [size, "change"]]) {
         field.addEventListener(event, () => { page = 1; render(); });
@@ -615,6 +682,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
         entries = rows.map(row => ({
           row,
           agent:row.dataset.skillAgent || "",
+          groups:JSON.parse(row.dataset.skillGroupIds || "[]").map(String),
           search:(row.dataset.skillSearch || [...row.firstElementChild.children].slice(0, 2)
             .map(field => field.textContent).join(" ")).normalize().toLocaleLowerCase()
         }));
@@ -627,10 +695,12 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
           search.value = "";
           page = 1;
           activeAgent = "";
+          if (groupFilter) groupFilter.value = "";
         }
+        syncGroupFilter();
         render();
       }
-      return { set };
+      return { set, setGroups, updateLayout: layoutInstalledTable };
     }
     const candidateList = pagedList("data-candidates", "Search skills from this source", "No skills found.");
     const libraryList = pagedList("data-library", "Search the skill library", "The WinCMux skill library is empty.");
@@ -696,7 +766,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
       }
       container.replaceChildren(preview);
     }
-    function updateButton(changes, check, applyUpdate, icon = false) {
+    function updateButton(changes, check, applyUpdate, skill) {
       const checkButton = button("Check for update", () => work(async () => {
         const update = await check();
         if (!update.available) { status("This skill is up to date."); return; }
@@ -705,13 +775,12 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
           const approval = await confirmSize(update.candidate ? [update.candidate] : []);
           if (approval) await applyUpdate(update, approval);
         }));
-        if (icon) rowIcon(apply, paneIcon.save, releaseText(update.release));
-        else apply.title = releaseText(update.release);
+        rowIcon(apply, paneIcon.save, {skill, detail:releaseText(update.release)});
         checkButton.replaceWith(apply);
         apply.focus();
         status(t("Update available") + " · " + releaseText(update.release));
       }));
-      return icon ? rowIcon(checkButton, paneIcon.restart) : checkButton;
+      return rowIcon(checkButton, paneIcon.sync, {skill});
     }
     function libraryReset() {
       editingRevision = undefined;
@@ -773,13 +842,14 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
       const { items } = await request({ operation:"library-list" });
       libraryRecords = new Map(items.map(item => [item.skill.name, item]));
       groupUI.setSkills(items);
+      libraryList.setGroups(groupUI.groupOptions());
       libraryList.set(items.map(({ skill, description, summary, origin, editable, upstream }) => {
         const entry = document.createElement("article");
         const heading = document.createElement("div");
         heading.className = "workspace-skill-library-title";
         heading.append(documentButton(skill.name, () => readLibraryDocument(skill.name)));
         if (origin) {
-          const source = rowIcon(button("View skill source", () => readLibraryDocument(skill.name, true)), paneIcon.link, skill.name);
+          const source = rowIcon(button("View skill source", () => readLibraryDocument(skill.name, true)), paneIcon.link, {skill:skill.name});
           source.dataset.skillSource = "";
           source.setAttribute("aria-haspopup", "dialog");
           heading.append(source);
@@ -807,6 +877,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
             new Date(stamp).toLocaleString(window.wincmuxI18n.language);
         }
         entry.append(groups, date);
+        entry.dataset.skillGroupIds = JSON.stringify(groupUI.membershipIds(skill.name));
         entry.dataset.skillSearch = [skill.name, origin, description, summary, ...memberships,
           releaseText(upstream || skill.release), skill.release.revision, stamp].filter(Boolean).join(" ");
         const actions = document.createElement("div");
@@ -815,7 +886,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
           if (busy || removal) return;
           status("");
           installedPicker.show(current?.key, {skill, items:[...libraryRecords.values()]});
-        }), paneIcon.install, skill.name);
+        }), paneIcon.install, {skill:skill.name});
         install.setAttribute("aria-haspopup", "dialog");
         install.dataset.libraryInstall = "";
         actions.append(install);
@@ -829,7 +900,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
           fields.instructions.value = record.instructions;
           openLibraryEditor("Edit library skill", fields.instructions);
           status("");
-        })), paneIcon.edit));
+        })), paneIcon.edit, {skill:skill.name}));
         const record = { name:skill.name, previous:skill.release.revision };
         const changes = document.createElement("div");
         changes.className = "workspace-skill-library-changes";
@@ -837,12 +908,12 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
           await request({ operation:"library-update", ...record, ...approval, revision:release.revision });
           await library();
           status("Library skill updated.");
-        }, true));
+        }, skill.name));
         actions.append(rowIcon(removeButton("Delete from library", "Move this skill out of the WinCMux library? Existing workspace copies will stay installed.",
           skill.name, { operation:"library-remove", ...record }, async () => {
             if (libraryForm.elements.skillName.readOnly && libraryForm.elements.skillName.value === skill.name) closeLibraryEditor();
             await library();
-          }), paneIcon.trash));
+          }), paneIcon.trash, {skill:skill.name}));
         entry.append(actions, changes);
         return entry;
       }));
@@ -984,7 +1055,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
         detailRow.hidden = !detailRow.hidden;
         expand.setAttribute("aria-expanded", String(!detailRow.hidden));
         if (!detailRow.hidden && !content.hasChildNodes()) void loadSkillDocument(content, () => installedDocument(agent, skill.name));
-      }), paneIcon.expand);
+      }), paneIcon.expand, {skill:skill.name});
       expand.setAttribute("aria-expanded", "false");
       expand.setAttribute("aria-controls", panel.id);
       return {expand, changes};
@@ -1039,12 +1110,12 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
             await request({ operation:"apply", ...target, ...approval, revision:release.revision });
             await installed();
             status("Workspace skill updated.");
-          }, true));
+          }, skill.name));
         }
         const remove = removeButton("Remove from workspace", "Move this workspace skill to the recovery folder?",
           current.title + " · " + tool + "\n" + location,
           { operation:"remove", agent, name:skill.name, previous:skill.release?.revision }, installed);
-        actions.append(rowIcon(remove, paneIcon.trash), expand);
+        actions.append(rowIcon(remove, paneIcon.trash, {skill:skill.name}), expand);
         const actionCell = row.insertCell();
         actionCell.className = "workspace-skill-row-actions";
         actionCell.append(actions);
@@ -1070,20 +1141,27 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
         bulk.append(saveGroup);
         if (items.length > 1) {
           const applyAll = button("Install all found skills", () => work(async () => {
-            const libraryOnly = destination.value === "library";
+            const target = destination.value;
+            const libraryOnly = target === "library";
             const approval = await confirmSize(items);
             if (!approval) return;
-            const result = await request({ ...approval, operation:libraryOnly ? "library-copy-all" : "apply-all", source:input, revision:release.revision, provider:provider.value, share:destination.value === "both" });
+            const result = await request({ ...approval, operation:libraryOnly ? "library-copy-all" : "apply-all", source:input, revision:release.revision, provider:provider.value, share:target === "both" });
             if (!libraryOnly) await installed();
             await library();
             const failed = result.items.filter(item => !item.result.ok);
             const count = result.items.length - failed.length;
-            const message = t(libraryOnly ? "Skills saved to the library" : "Skills registered") + " " + count + " / " + result.items.length;
-            const examples = failed.slice(0, 3).map(item => item.name + " · " + t(item.result.error ||
-              item.result.targets.find(target => !target.ok)?.error));
+            const total = result.items.length;
+            const messages = [];
+            if (!libraryOnly) messages.push(t(`Skills installed in this workspace: ${count} / ${total}`));
+            if (target !== "workspace") {
+              const shared = libraryOnly ? count : result.items.filter(item => item.result.sharing?.shared === true).length;
+              messages.push(t(`Skills saved to the shared library: ${shared} / ${total}`));
+            }
+            const failures = failed.map(item => item.name + " · " + t(item.result.error ||
+              item.result.targets?.find(target => !target.ok)?.error || "Skill could not be installed."));
             const unshared = result.items.filter(item => item.result.sharing?.shared === false);
-            if (unshared.length) examples.push(t("Installed without sharing") + " · " + unshared.map(item => item.name).join(", "));
-            status([message, ...examples].join(" / "), failed.length > 0 || unshared.length > 0);
+            if (unshared.length) failures.push(t("Installed without sharing") + " · " + unshared.map(item => item.name).join(", "));
+            status([...messages, ...failures].join(" · "), failed.length > 0 || unshared.length > 0);
           }));
           applyAll.dataset.applyAll = String(items.length);
           bulk.append(applyAll);

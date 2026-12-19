@@ -410,6 +410,10 @@ function handleStreamEvent(event) {
     return;
   }
   const params = event.params ?? {};
+  if (event.method === "input_history.jump_requested") {
+    void jumpToMcpInput(params);
+    return;
+  }
   if (event.method === "session.exit" || event.method === "session.state_changed") {
     teamStructure.invalidate(params.workspace_id);
     window.refreshLocalActivity?.();
@@ -417,8 +421,12 @@ function handleStreamEvent(event) {
   if (event.method === "workspace.list_changed") {
     teamStructure.invalidate();
     const previous = state.selectedWorkspaceId;
+    const transition = workspaceTransition.transitionSeq;
     void loadWorkspaces().then(() => {
-      if (previous && previous !== state.selectedWorkspaceId && state.selectedWorkspaceId) {
+      window.refreshLocalActivity?.();
+      // A manual switch started during this request already owns the new pane layout.
+      if (transition === workspaceTransition.transitionSeq && previous &&
+          previous !== state.selectedWorkspaceId && state.selectedWorkspaceId) {
         return switchWorkspace(state.selectedWorkspaceId);
       }
     }).catch((error) => setStatus(`Workspace refresh failed: ${String(error?.message ?? error)}`, true));
@@ -434,7 +442,11 @@ function handleStreamEvent(event) {
     console.debug("[stream]", event.method, JSON.stringify(params).slice(0, 120));
   }
   if (event.method === "session.agent_changed") {
+    const previousConversation = localHistoryIdentity(params.session_id).conversation_id;
     applyAgentState(params);
+    if (previousConversation !== localHistoryIdentity(params.session_id).conversation_id) {
+      window.dispatchEvent(new Event("wincmux:input-history-context"));
+    }
     renderAgentPaneStates();
     renderWorkspaces();
     window.wincmuxFollowups?.updateTarget();
@@ -443,6 +455,11 @@ function handleStreamEvent(event) {
   }
   if (event.method === "followup.changed") {
     window.wincmuxFollowups?.refresh();
+    window.dispatchEvent(new Event("wincmux:input-history-changed"));
+    return;
+  }
+  if (event.method === "input_history.changed") {
+    window.dispatchEvent(new Event("wincmux:input-history-changed"));
     return;
   }
   if (event.method === "session.exit") {
@@ -464,6 +481,7 @@ function handleStreamEvent(event) {
     return;
   }
   if (event.method === "notify.read_changed") {
+    window.dispatchEvent(new Event("wincmux:task-history-changed"));
     if (Array.isArray(params.ids)) { void loadUnread().catch(err=>setStatus(String(err),true)); return; }
     if (params.notification_id) void dismissNativeNotifications({ ids: [params.notification_id] });
     state.notifications = state.notifications.filter(row => {
@@ -473,6 +491,11 @@ function handleStreamEvent(event) {
       return false;
     });
     scheduleNotificationUiRefresh();
+    return;
+  }
+  if (event.method === "notify.history_changed") {
+    window.dispatchEvent(new Event("wincmux:task-history-changed"));
+    void loadUnread().catch(error => setStatus(String(error), true));
     return;
   }
   if (event.method === "session.output") {
@@ -509,6 +532,26 @@ function handleStreamEvent(event) {
       }
     }
     scheduleSessionRefresh();
+  }
+}
+
+async function jumpToMcpInput({ workspace_id, entry, request_id }) {
+  const complete = result => rpc("input_history.jump.complete", { request_id, ...result });
+  try {
+    if (workspace_id.startsWith("remote:")) {
+      await window.__TAURI__.core.invoke("desktop_action", {
+        action: "forward-input-history-jump", params: { workspace_id, entry, request_id }
+      });
+      return;
+    }
+    if (state.selectedWorkspaceId !== workspace_id) await switchWorkspace(workspace_id);
+    state.rightCollapsed = false;
+    applyPanelVisibility();
+    const result = await window.refreshLocalActivity.openInput(entry, entry, workspace_id);
+    if (result.status === "moved") await window.__TAURI__.core.invoke("focus_activity_window").catch(() => {});
+    await complete(result);
+  } catch {
+    await complete({ status: "window_unavailable" }).catch(() => {});
   }
 }
 function handleContextAction(event) {
@@ -1224,6 +1267,7 @@ async function runWorkspaceTransition(workspaceId, options = {}) {
   } finally {
     if (workspaceTransition.activeTransitionSeq === transitionSeq) {
       workspaceTransition.switchInFlight = false;
+      window.dispatchEvent(new Event("wincmux:input-history-context"));
     }
   }
 }
@@ -2146,8 +2190,74 @@ function localActivityRow(agent, item, workspace) {
 }
 
 const teamStructure = teamStructureCache(rpc);
+function localHistoryIdentity(sessionId) {
+  const agent = state.agentStates.get(sessionId);
+  return {
+    conversation_id: window.wincmuxInputConversation(agent),
+    provider: agent?.work_provider || agent?.hook?.provider
+  };
+}
+function localHistoryTerminals(workspace) {
+  return localTerminalRows(workspace, null).filter(row => row.running).map(row => ({
+    pane: row, session_id: row.version, ...localHistoryIdentity(row.version),
+    pane_name: row.name, group_name: row.group
+  }));
+}
 window.refreshLocalActivity = window.wincmuxActivity.mount({
+  inputHistory: {
+    request: rpc,
+    context() {
+      const session = state.paneSessions[state.selectedPaneId];
+      return { workspace: state.selectedWorkspaceId, session, ...localHistoryIdentity(session) };
+    },
+    terminals: () => localHistoryTerminals(state.selectedWorkspaceId),
+    async openConversation(workspace, row) {
+      if (state.selectedWorkspaceId !== workspace) return;
+      const saved = JSON.parse(localStorage.getItem("wincmux.accounts.session." + row.session_id));
+      const resume = JSON.parse(row.resume_context ?? "null");
+      const profiles = saved ?? window.wincmuxLocalAccounts.selection(workspace);
+      if (resume) profiles[row.provider] = resume.profile_id ?? null;
+      return window.wincmuxConversations.resume({ id: row.conversation_id, provider: row.provider },
+        { workspaceId: workspace, paneId: state.selectedPaneId, accountProfiles: profiles, includeChildren: true });
+    },
+    async jump(workspace, row) {
+      const source = document.activeElement;
+      const target = () => window.wincmuxInputHistoryTarget(row, localHistoryTerminals(workspace));
+      let match = target();
+      if (!match) return;
+      const sid = match.session_id;
+      let pane = match.pane;
+      if (pane.hidden) {
+        await onRestoreHiddenPane(pane.id, "horizontal");
+        match = target();
+        pane = match?.pane;
+      }
+      if (!pane || pane.hidden || match.session_id !== sid || localTerminalSession(pane.id) !== sid) return;
+      const group = groupForPane(pane.id)?.id;
+      if (!state.paneViews.has(pane.id) || (state.selectedGroupId && state.selectedGroupId !== group)) {
+        setWorkspaceSelectedGroup(group);
+        renderGroupBar();
+        paneApi.renderPaneSurface(true);
+      }
+      if (compactPanelLayout.matches && compactPanel === "right") toggleCompactPanel("right");
+      await paneApi.selectPane(pane.id, { historySession: sid, historySource: source });
+      const view = state.paneViews.get(pane.id);
+      const current = () => state.selectedWorkspaceId === workspace && state.selectedPaneId === pane.id
+        && state.paneViews.get(pane.id) === view && localTerminalSession(pane.id) === sid;
+      if (view && current()) return {
+        term: view.term, sessionId: sid, paneName: pane.name, current, ready: wincmuxTauriHistoryReady(view),
+        profileId: state.agentStates.get(sid)?.account_profiles?.[row.provider]
+      };
+    }
+  },
   teamScope: () => state.selectedWorkspaceId,
+  sendTeamMessage: (row, prompt) => rpc("followup.schedule", {
+    session_id:row.id, prompt, delivery_mode:"when_ready"
+  }),
+  async refreshTeamInventory() {
+    teamStructure.invalidate();
+    await loadAgentStates();
+  },
   teamInventory: () => Promise.all(state.workspaces.map(workspace => localTeamWorkspace(workspace, {
     structure: teamStructure,
     hints: state.workspacePaneGroupHints[workspace.id] ?? {},
@@ -2159,11 +2269,14 @@ window.refreshLocalActivity = window.wincmuxActivity.mount({
       const row = localActivityRow(agent, null, workspace);
       return { state: row.state, provider: agent.work_provider || agent.agent_process_provider || agent.hook?.provider,
         conversationId: row.conversationId, conversationProvider: row.conversationProvider,
-        message: row.message, setupProvider: row.setupProvider, source: row.source, completedAt: row.completedAt, changedAt: row.changedAt,
+        message: row.message, request: agent.work_request, reply: agent.work_reply,
+        steps: agent.source === "hook" ? agent.hook?.steps : [],
+        setupProvider: row.setupProvider, source: row.source, completedAt: row.completedAt, changedAt: row.changedAt,
         ended: agent.hook?.last_event === "SessionEnd" };
     }
   }))),
   historyLoad: params => rpc("activity.history",params),
+  historyDismiss: ids => dismissNativeNotifications({ids}),
   historyWorkspace: () => state.selectedWorkspaceId,
   hookStatus: row => rpc("workspace.hooks.status", {workspace_id: row.workspaceId, provider: row.setupProvider}).then(value => value.registered),
   notices: [document.querySelector(".notif-actions"), $("noticeViews")],
@@ -2195,7 +2308,14 @@ window.refreshLocalActivity = window.wincmuxActivity.mount({
       if (row.fromTeam && !row.id) await runWorkspaceTransition(row.workspaceId, { reason:"team", autoSession:false });
       else await switchWorkspace(row.workspaceId);
     }
-    if (row.workspaceOnly) return;
+    if (row.workspaceOnly) {
+      if (row.groupId && paneGroupById(row.groupId) && state.selectedGroupId !== row.groupId) {
+        setWorkspaceSelectedGroup(row.groupId);
+        renderGroupBar();
+        paneApi.renderPaneSurface(true);
+      }
+      return;
+    }
     if (row.openApp) {
       return window.__TAURI__.core.invoke("open_activity_conversation", {
         workspaceId: row.workspaceId, sessionId: row.id, conversationId: row.conversationId,
@@ -2224,6 +2344,7 @@ window.refreshLocalActivity = window.wincmuxActivity.mount({
 
 function toggleNotificationPanel() {
   window.refreshLocalActivity();
+  if (panelCollapsed("right") && window.wincmuxErrors.count) window.wincmuxErrors.open();
   if (toggleCompactPanel("right")) return;
   state.rightCollapsed = !state.rightCollapsed;
   localStorage.setItem(
@@ -2259,104 +2380,6 @@ const AGENT_ASSET_PROVIDER_DEFS = [
 
 const AGENT_ASSET_PROVIDER_LABELS = Object.fromEntries(AGENT_ASSET_PROVIDER_DEFS.map((provider) => [provider.id, provider.label]));
 
-function htmlEscape(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-const LONG_PASTE_BYTES = 2048;
-const LONG_PASTE_LINES = 20;
-const INPUT_ASSET_INSERT_CHUNK = 4096;
-const ASSET_MODE_KEYS = {
-  agent: "wincmux.agentAssets.mode",
-  input: "wincmux.inputAssets.mode"
-};
-let pendingInputAssetPrompt = null;
-
-function normalizeAssetMode(mode) {
-  return mode === "detail" ? "detail" : "brief";
-}
-
-function storedAssetMode(kind) {
-  return normalizeAssetMode(localStorage.getItem(ASSET_MODE_KEYS[kind]));
-}
-
-function persistAssetMode(kind, mode) {
-  const normalized = normalizeAssetMode(mode);
-  localStorage.setItem(ASSET_MODE_KEYS[kind], normalized);
-  return normalized;
-}
-
-function renderAssetModeToggle(actionName, mode) {
-  const current = normalizeAssetMode(mode);
-  return `<div class="asset-view-toggle" aria-label="Asset list density">
-    <button data-${actionName}="asset-mode" data-mode="brief" class="${current === "brief" ? "active" : ""}">Brief</button>
-    <button data-${actionName}="asset-mode" data-mode="detail" class="${current === "detail" ? "active" : ""}">Detail</button>
-  </div>`;
-}
-
-function textByteLength(text) {
-  return new Blob([String(text ?? "")]).size;
-}
-
-function isLongPasteText(text) {
-  const value = String(text ?? "");
-  return textByteLength(value) >= LONG_PASTE_BYTES || value.split(/\r?\n/).length >= LONG_PASTE_LINES;
-}
-
-function defaultInputAssetTitle(text) {
-  const first = String(text ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean);
-  if (first) return first.slice(0, 80);
-  const d = new Date();
-  const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return `Snippet ${stamp}`;
-}
-
-function inputAssetFormatSize(size) {
-  const bytes = Number(size ?? 0);
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} B`;
-}
-
-function inputAssetAbsolutePath(workspacePath, relativePath) {
-  const base = String(workspacePath ?? "").trim();
-  const rel = String(relativePath ?? "").trim();
-  if (!rel) return base;
-  if (/^[a-zA-Z]:[\\/]/.test(rel) || rel.startsWith("\\\\") || rel.startsWith("/")) {
-    return rel;
-  }
-  if (!base) return rel;
-  const sep = base.includes("\\") ? "\\" : "/";
-  return `${base.replace(/[\\/]+$/, "")}${sep}${rel.replace(/^[\\/]+/, "")}`;
-}
-
-function inputAssetReferenceText(asset, workspacePath) {
-  if (!asset) return "";
-  const assetPath = inputAssetAbsolutePath(workspacePath, asset.relative_path);
-  const label = asset.type === "image" ? "이미지 작업 문서 경로" : "작업 문서 경로";
-  const noun = asset.type === "image" ? "이미지 작업 문서" : "작업 문서";
-  return `${label}: ${assetPath}\n위의 경로에 적힌 ${noun}로 작업 진행해줘`;
-}
-
-function inputAssetInsertText(asset, content, mode = "reference", workspacePath = "") {
-  if (!asset) return "";
-  if (mode === "reference") {
-    return inputAssetReferenceText(asset, workspacePath);
-  }
-  if (mode === "path") {
-    return inputAssetAbsolutePath(workspacePath, asset.relative_path);
-  }
-  if (asset.type === "image") {
-    return inputAssetAbsolutePath(workspacePath, asset.relative_path);
-  }
-  return String(content ?? "");
-}
-
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -2375,395 +2398,11 @@ async function writeTextToPaneChunked(paneId, text) {
   }
 }
 
-function showInputAssetPrompt({ paneId, text }) {
-  const overlay = $("inputAssetPromptOverlay");
-  const title = $("inputAssetPromptTitle");
-  const meta = $("inputAssetPromptMeta");
-  const titleInput = $("inputAssetPromptTitleInput");
-  const preview = $("inputAssetPromptPreview");
-  const imagePreview = $("inputAssetImagePreview");
-  const imagePreviewImg = $("inputAssetImagePreviewImg");
-  const pasteDirectBtn = $("inputAssetPasteDirectBtn");
-  if (!overlay || !meta || !titleInput || !preview) {
-    return false;
-  }
-  pendingInputAssetPrompt = { kind: "text", paneId, text };
-  if (title) title.textContent = "Long paste detected";
-  titleInput.value = defaultInputAssetTitle(text);
-  meta.textContent = `${inputAssetFormatSize(textByteLength(text))} · ${String(text).split(/\r?\n/).length} lines`;
-  preview.value = String(text).slice(0, 4000);
-  preview.readOnly = true;
-  preview.hidden = false;
-  if (imagePreview) imagePreview.hidden = true;
-  if (imagePreviewImg) imagePreviewImg.removeAttribute("src");
-  if (pasteDirectBtn) pasteDirectBtn.hidden = false;
-  overlay.hidden = false;
-  titleInput.focus();
-  titleInput.select();
-  return true;
-}
-
-function showInputAssetImagePrompt({ paneId, image }) {
-  const overlay = $("inputAssetPromptOverlay");
-  const title = $("inputAssetPromptTitle");
-  const meta = $("inputAssetPromptMeta");
-  const titleInput = $("inputAssetPromptTitleInput");
-  const preview = $("inputAssetPromptPreview");
-  const imagePreview = $("inputAssetImagePreview");
-  const imagePreviewImg = $("inputAssetImagePreviewImg");
-  const pasteDirectBtn = $("inputAssetPasteDirectBtn");
-  if (!overlay || !meta || !titleInput || !imagePreview || !imagePreviewImg || !image?.dataUrl) {
-    return false;
-  }
-  pendingInputAssetPrompt = { kind: "image", paneId, image };
-  if (title) title.textContent = "Image paste detected";
-  const stamp = new Date().toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-  titleInput.value = `Image ${stamp}`;
-  meta.textContent = `${inputAssetFormatSize(image.size)} · ${image.width}×${image.height}`;
-  if (preview) {
-    preview.value = "";
-    preview.hidden = true;
-  }
-  imagePreviewImg.src = image.dataUrl;
-  imagePreview.hidden = false;
-  if (pasteDirectBtn) pasteDirectBtn.hidden = true;
-  overlay.hidden = false;
-  titleInput.focus();
-  titleInput.select();
-  return true;
-}
-
-function closeInputAssetPrompt() {
-  const overlay = $("inputAssetPromptOverlay");
-  if (overlay) overlay.hidden = true;
-  pendingInputAssetPrompt = null;
-}
-
-async function savePendingInputAsset(insertAfterSave = false) {
-  if (!pendingInputAssetPrompt) return;
-  const ws = selectedWorkspace();
-  const titleInput = $("inputAssetPromptTitleInput");
-  const preview = $("inputAssetPromptPreview");
-  const { paneId } = pendingInputAssetPrompt;
-  const content = preview && !preview.readOnly ? preview.value : pendingInputAssetPrompt.text;
-  if (!ws?.path) {
-    setStatus("Workspace path is required to save input assets.", true);
-    return;
-  }
-  try {
-    const source = {
-      pane_id: paneId ?? null,
-      session_id: paneId ? (state.paneSessions[paneId] ?? null) : null
-    };
-    const result = pendingInputAssetPrompt.kind === "image"
-      ? await window.wincmux.inputAssetCreateImage(ws.path, {
-        title: titleInput?.value || "Image asset",
-        dataUrl: pendingInputAssetPrompt.image?.dataUrl ?? "",
-        source
-      })
-      : await window.wincmux.inputAssetCreateText(ws.path, {
-        title: titleInput?.value || defaultInputAssetTitle(content),
-        content,
-        source
-      });
-    closeInputAssetPrompt();
-    setStatus(`Input asset saved: ${result?.asset?.title ?? "snippet"}`);
-    if (insertAfterSave && paneId && result?.asset) {
-      await writeTextToPaneChunked(paneId, inputAssetReferenceText(result.asset, ws.path));
-    }
-    const inputArea = $("wsInputAssets");
-    if (inputArea && inputArea.style.display !== "none") {
-      inputArea.style.display = "none";
-      await loadInputAssets(ws);
-    }
-  } catch (err) {
-    setStatus(String(err?.message ?? err), true);
-  }
-}
-
-async function handlePanePasteText(paneId, text, options = {}) {
-  if (!paneId || !text) return;
-  if (!options.forceDirect && isLongPasteText(text) && showInputAssetPrompt({ paneId, text })) {
-    return;
-  }
-  await writeTextToPaneChunked(paneId, text);
-}
-
-async function handlePaneClipboardPaste(paneId) {
-  if (!paneId) return;
-  const text = await window.wincmux.clipboardRead();
-  if (text) {
-    await handlePanePasteText(paneId, text);
-    return;
-  }
-  if (typeof window.wincmux.clipboardReadImage !== "function") {
-    return;
-  }
-  const image = await window.wincmux.clipboardReadImage();
-  if (!image?.hasImage) {
-    return;
-  }
-  if (image.tooLarge) {
-    setStatus(`Clipboard image is too large: ${inputAssetFormatSize(image.size)}`, true);
-    return;
-  }
-  showInputAssetImagePrompt({ paneId, image });
-}
-
-function renderInputAssetItem(asset, mode = "brief") {
-  const brief = normalizeAssetMode(mode) === "brief";
-  const icon = asset.type === "image" ? "Image" : "Text";
-  const date = asset.created_at ? new Date(asset.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-  const actions = brief
-    ? [
-      ["view", "View"],
-      ["insert", "Insert"],
-      ["insert-path", "Path"],
-      ["copy", "Copy"]
-    ]
-    : [
-      ["view", "View"],
-      ["insert", "Insert"],
-      ["insert-path", "Path"],
-      ["copy", "Copy"],
-      ["rename", "Rename"],
-      ["reveal", "Explorer"],
-      ["delete", "Delete", "danger"]
-    ];
-  return `<div class="input-asset-item ${brief ? "input-asset-item-brief" : "input-asset-item-detail"}" data-input-asset-id="${htmlEscape(asset.id)}">
-    <div class="input-asset-item-main">
-      <div class="input-asset-row">
-        <span class="input-asset-type">${icon}</span>
-        <span class="input-asset-name" title="${htmlEscape(asset.title)}">${htmlEscape(asset.title)}</span>
-        <span class="input-asset-meta input-asset-meta-inline">${htmlEscape(inputAssetFormatSize(asset.size))}</span>
-      </div>
-      <div class="input-asset-path" title="${htmlEscape(asset.relative_path)}">${htmlEscape(asset.relative_path)}</div>
-      <div class="input-asset-preview" title="${htmlEscape(asset.preview)}">${htmlEscape(asset.preview || "-")}</div>
-      <div class="input-asset-meta">${htmlEscape(inputAssetFormatSize(asset.size))}${date ? ` · ${htmlEscape(date)}` : ""}</div>
-    </div>
-    <div class="input-asset-actions">
-      ${actions.map(([action, label, cls]) => `<button data-input-action="${action}"${cls ? ` class="${cls}"` : ""}>${label}</button>`).join("")}
-    </div>
-  </div>`;
-}
-
-function renderInputAssets(result, mode = storedAssetMode("input")) {
-  const currentMode = normalizeAssetMode(mode);
-  const assets = result?.assets ?? [];
-  const textCount = assets.filter((asset) => asset.type === "text").length;
-  const imageCount = assets.filter((asset) => asset.type === "image").length;
-  const body = assets.length
-    ? assets.map((asset) => renderInputAssetItem(asset, currentMode)).join("")
-    : '<div class="input-asset-empty">No input assets yet. Long paste snippets and imported images will appear here.</div>';
-  return `<div class="input-asset-toolbar">
-    <div>
-      <div class="input-asset-title">Input Assets</div>
-      <div class="input-asset-subtitle">Saved in .wincmux/input-assets · text ${textCount} · images ${imageCount}</div>
-    </div>
-    <div class="input-asset-toolbar-actions">
-      ${renderAssetModeToggle("input-action", currentMode)}
-      <button data-input-action="new-text">New Text</button>
-      <button data-input-action="import-image">Import Image</button>
-      <button data-input-action="refresh">Refresh</button>
-    </div>
-  </div>
-  <div class="input-assets-layout input-assets-${currentMode}">
-    <div id="inputAssetBrowser" class="input-asset-browser">${body}</div>
-    <div id="inputAssetViewer" class="input-asset-viewer">
-      <div class="input-asset-viewer-empty">
-        <div class="input-asset-viewer-empty-title">Select an input asset</div>
-        <div>긴 텍스트는 전체 내용 확인 후 삽입하고, 이미지는 경로를 삽입합니다.</div>
-      </div>
-    </div>
-  </div>`;
-}
-
-function currentInputAssetList() {
-  const area = $("wsInputAssets");
-  if (!area?.dataset.assets) return [];
-  try {
-    return JSON.parse(area.dataset.assets);
-  } catch {
-    return [];
-  }
-}
-
-function findInputAsset(assetId) {
-  return currentInputAssetList().find((asset) => asset.id === assetId);
-}
-
-async function loadInputAssets(ws) {
-  const area = $("wsInputAssets");
-  if (!area || !ws?.path) return;
-  if (area.style.display !== "none" && area.dataset.wsId === ws.id) {
-    area.style.display = "none";
-    const panel = $("wsInfoPanel");
-    if (panel) panel.classList.remove("ws-info-panel-input-assets");
-    const summaryEl = $("wsSessionSummary");
-    if (summaryEl) summaryEl.style.display = "";
-    return;
-  }
-  const panel = $("wsInfoPanel");
-  if (panel) {
-    panel.classList.add("ws-info-panel-input-assets");
-    requestAnimationFrame(() => {
-      clampWsInfoPanelToViewport(panel);
-    });
-  }
-  const summaryEl = $("wsSessionSummary");
-  if (summaryEl) summaryEl.style.display = "none";
-  const scanArea = $("wsScanArea");
-  if (scanArea) scanArea.style.display = "none";
-  const gitArea = $("wsGitSummary");
-  if (gitArea) gitArea.style.display = "none";
-  const agentArea = $("wsAgentAssets");
-  if (agentArea) agentArea.style.display = "none";
-  area.dataset.wsId = ws.id;
-  area.style.display = "";
-  area.innerHTML = '<div class="input-asset-loading">Loading input assets...</div>';
-  try {
-    const result = await window.wincmux.inputAssetsList(ws.path);
-    area.dataset.assets = JSON.stringify(result?.assets ?? []);
-    area.dataset.mode = area.dataset.mode || storedAssetMode("input");
-    area.innerHTML = renderInputAssets(result, area.dataset.mode);
-    area.onclick = (ev) => handleInputAssetClick(ev, ws);
-    area.ondragover = (ev) => {
-      ev.preventDefault();
-      area.classList.add("drag-over");
-    };
-    area.ondragleave = () => area.classList.remove("drag-over");
-    area.ondrop = async (ev) => {
-      ev.preventDefault();
-      area.classList.remove("drag-over");
-      const file = ev.dataTransfer?.files?.[0];
-      const filePath = file?.path;
-      if (filePath) {
-        await importInputAssetByPath(ws, filePath);
-      } else {
-        setStatus("Use Import Image for this file source.", true);
-      }
-    };
-  } catch (err) {
-    area.innerHTML = `<div class="input-asset-loading">Input assets unavailable: ${htmlEscape(String(err?.message ?? err))}</div>`;
-  }
-}
-
-async function refreshInputAssets(ws) {
-  const area = $("wsInputAssets");
-  if (area) area.style.display = "none";
-  await loadInputAssets(ws);
-}
-
-async function importInputAssetByPath(ws, filePath) {
-  try {
-    await window.wincmux.inputAssetImportFile(ws.path, { filePath, kind: "image" });
-    setStatus("Image input asset imported");
-    await refreshInputAssets(ws);
-  } catch (err) {
-    setStatus(String(err?.message ?? err), true);
-  }
-}
-
-async function handleInputAssetClick(ev, ws) {
-  const button = ev.target.closest("[data-input-action]");
-  if (!button) return;
-  const action = button.dataset.inputAction;
-  if (action === "refresh") {
-    await refreshInputAssets(ws);
-    return;
-  }
-  if (action === "asset-mode") {
-    const area = $("wsInputAssets");
-    if (!area) return;
-    area.dataset.mode = persistAssetMode("input", button.dataset.mode);
-    area.innerHTML = renderInputAssets({ assets: currentInputAssetList() }, area.dataset.mode);
-    return;
-  }
-  if (action === "new-text") {
-    showInputAssetPrompt({ paneId: state.selectedPaneId, text: "" });
-    const preview = $("inputAssetPromptPreview");
-    if (preview) preview.readOnly = false;
-    return;
-  }
-  if (action === "import-image") {
-    try {
-      const result = await window.wincmux.inputAssetPickFile(ws.path);
-      if (result?.asset) {
-        setStatus("Image input asset imported");
-        await refreshInputAssets(ws);
-      }
-    } catch (err) {
-      setStatus(String(err?.message ?? err), true);
-    }
-    return;
-  }
-  if (action === "save-viewer-title") {
-    const viewer = $("inputAssetViewer");
-    const input = viewer?.querySelector(".input-asset-title-edit");
-    if (!viewer?.dataset.assetId || !input) return;
-    await window.wincmux.inputAssetRename(ws.path, viewer.dataset.assetId, input.value).catch((err) => setStatus(String(err?.message ?? err), true));
-    await refreshInputAssets(ws);
-    return;
-  }
-  const itemEl = ev.target.closest("[data-input-asset-id]");
-  const assetId = itemEl?.dataset.inputAssetId;
-  const asset = assetId ? findInputAsset(assetId) : null;
-  if (!asset) return;
-  if (action === "view") {
-    await openInputAssetViewer(ws, asset);
-  } else if (action === "insert" || action === "insert-path") {
-    const paneId = state.selectedPaneId;
-    if (!paneId) {
-      setStatus("Select a pane before inserting an input asset.", true);
-      return;
-    }
-    const result = await window.wincmux.inputAssetRead(ws.path, asset.id);
-    const text = inputAssetInsertText(result.asset, result.content, action === "insert-path" ? "path" : "reference", ws.path);
-    await writeTextToPaneChunked(paneId, text);
-    setStatus(action === "insert-path" ? "Input asset path inserted" : "Input asset work prompt inserted");
-  } else if (action === "copy") {
-    const result = await window.wincmux.inputAssetRead(ws.path, asset.id);
-    const text = inputAssetInsertText(result.asset, result.content, "reference", ws.path);
-    await window.wincmux.clipboardWrite(text).catch(() => {});
-    setStatus("Input asset copied");
-  } else if (action === "rename") {
-    await openInputAssetViewer(ws, asset);
-    const input = $("inputAssetViewer")?.querySelector(".input-asset-title-edit");
-    input?.focus();
-    input?.select();
-  } else if (action === "reveal") {
-    await window.wincmux.inputAssetReveal(ws.path, asset.id).catch((err) => setStatus(String(err?.message ?? err), true));
-  } else if (action === "delete") {
-    await window.wincmux.inputAssetDelete(ws.path, asset.id).catch((err) => setStatus(String(err?.message ?? err), true));
-    setStatus("Input asset deleted");
-    await refreshInputAssets(ws);
-  }
-}
-
-async function openInputAssetViewer(ws, asset) {
-  const viewer = $("inputAssetViewer");
-  if (!viewer) return;
-  viewer.dataset.assetId = asset.id;
-  viewer.innerHTML = `<div class="input-asset-loading">Loading ${htmlEscape(asset.title)}...</div>`;
-  try {
-    const result = await window.wincmux.inputAssetRead(ws.path, asset.id);
-    const row = result.asset;
-    const preview = row.type === "image"
-      ? `<div class="input-asset-image-wrap"><img src="${htmlEscape(result.data_url ?? "")}" alt="${htmlEscape(row.title)}" /></div>`
-      : `<textarea class="input-asset-editor" readonly spellcheck="false">${htmlEscape(result.content ?? "")}</textarea>`;
-    viewer.innerHTML = `<div class="input-asset-viewer-header">
-      <div class="input-asset-viewer-title-group">
-        <input class="input-asset-title-edit" value="${htmlEscape(row.title)}" />
-        <div class="input-asset-viewer-meta">${htmlEscape(row.relative_path)} · ${htmlEscape(inputAssetFormatSize(row.size))}</div>
-      </div>
-      <div class="input-asset-viewer-actions">
-        <button data-input-action="save-viewer-title">Save Title</button>
-      </div>
-    </div>${preview}`;
-  } catch (err) {
-    viewer.innerHTML = `<div class="input-asset-loading">Preview unavailable: ${htmlEscape(String(err?.message ?? err))}</div>`;
-  }
-}
+const { handlePaneClipboardPaste, handlePanePasteText, loadInputAssets, bindInputAssetPrompt, closeInputAssetPrompt } = window.createInputAssets({
+  api: window.wincmux, paneId: () => state.selectedPaneId, selectedWorkspace, setStatus,
+  writeTextToPaneChunked, imageAdapter: workspaceImages.local, capture: workspaceImages.capture,
+  sessionId: paneId => state.paneSessions[paneId], clampWsInfoPanelToViewport
+});
 
 function agentAssetDetailText(value) {
   if (value == null || value === "") return "";
@@ -3516,6 +3155,12 @@ async function handleWsScan(ws, scanBtn) {
 }
 
 function bindWsInfoPanel() {
+  $("inputAssetsBtn").onclick = event => {
+    const ws = selectedWorkspace();
+    if (!ws) return;
+    openWsInfoPanel(ws, event.currentTarget);
+    void loadInputAssets(ws);
+  };
   const closeBtn = $("wsInfoCloseBtn");
   if (closeBtn) {
     closeBtn.addEventListener("click", (ev) => {
@@ -3540,33 +3185,6 @@ function bindWsInfoPanel() {
 }
 
 globalThis.openWsInfoPanel = openWsInfoPanel;
-
-function bindInputAssetPrompt() {
-  $("inputAssetPromptCloseBtn")?.addEventListener("click", () => closeInputAssetPrompt());
-  $("inputAssetPasteDirectBtn")?.addEventListener("click", () => {
-    const pending = pendingInputAssetPrompt;
-    closeInputAssetPrompt();
-    if (pending?.paneId && pending.text) {
-      writeTextToPaneChunked(pending.paneId, pending.text).catch((err) => setStatus(String(err?.message ?? err), true));
-    }
-  });
-  $("inputAssetSaveOnlyBtn")?.addEventListener("click", () => {
-    savePendingInputAsset(false).catch((err) => setStatus(String(err?.message ?? err), true));
-  });
-  $("inputAssetSaveInsertBtn")?.addEventListener("click", () => {
-    savePendingInputAsset(true).catch((err) => setStatus(String(err?.message ?? err), true));
-  });
-  $("inputAssetPromptOverlay")?.addEventListener("click", (ev) => {
-    if (ev.target === $("inputAssetPromptOverlay")) closeInputAssetPrompt();
-  });
-  for (const id of ["inputAssetPromptTitleInput", "inputAssetPromptPreview"]) {
-    const el = $(id);
-    if (!el) continue;
-    for (const type of ["keydown", "keyup", "paste", "cut", "copy"]) {
-      el.addEventListener(type, (ev) => ev.stopPropagation());
-    }
-  }
-}
 
 // ?? Workspace Notepad ??????????????????????????????????????????
 let notepadSaveTimer = null;
@@ -3788,6 +3406,7 @@ function bindKeyboardShortcuts() {
     }
 
     const inputAssetOverlay = $("inputAssetPromptOverlay");
+    if (ev.key === "Escape" && document.querySelector(".asset-zoom[open],.image-markup[open],.image-size-dialog[open],.asset-confirm[open]")) return;
     if (ev.key === "Escape" && inputAssetOverlay && !inputAssetOverlay.hidden) {
       ev.preventDefault();
       closeInputAssetPrompt();
@@ -3882,19 +3501,7 @@ function bindKeyboardShortcuts() {
       return;
     }
 
-    // Ctrl+Shift+N — toggle Notifications panel
-    if (ctrl && shift && ev.key === "N") {
-      ev.preventDefault();
-      toggleNotificationPanel();
-      return;
-    }
-
-    // Ctrl+Shift+H — toggle Hidden Panes popover
-    if (ctrl && shift && ev.key === "H") {
-      ev.preventDefault();
-      hiddenPanesBtn?.click();
-      return;
-    }
+    if (window.wincmuxNotificationPanel.shortcut(ev)) return;
 
     // Ctrl+Shift+E — equalize panes
     if (ctrl && shift && ev.key === "E") {
@@ -4033,7 +3640,7 @@ async function bootstrap() {
 window.addEventListener("beforeunload", () => {
   clearInterval(state.agentRefreshTimer);
   state.refreshUnreadHook = null;
-  void updateUnreadBadge(0);
+  void updateUnreadBadge(0, false);
   clearPromptDetectorAll();
   if (state.streamUnbind) {
     state.streamUnbind();

@@ -37,7 +37,6 @@ const PANE_MIN_FIT_HEIGHT = 24;
 const PANE_FIT_STABILIZE_DELAYS_MS = [60, 180, 420];
 const STREAM_TAIL_OVERLAP_LIMIT = 16_384;
 const PANE_PORTAL_MARGIN = 10;
-const PANE_TERMINAL_FONT_FAMILY = '"D2Coding", "Sarasa Mono K", "Cascadia Mono", "Consolas", "GulimChe", "굴림체", "Noto Sans Mono CJK KR", "Malgun Gothic", monospace';
 let fitAllPanesRaf = null;
 let outputFlushRaf = null;
 let outputFastFlushQueued = false;
@@ -1340,11 +1339,12 @@ function flushPaneOutput(paneId) {
   view.renderedSessionId = view.sessionId;
   view.outputWriteInFlight = true;
   try {
-    view.term.write(chunk, () => {
+    window.wincmuxHistoryOutput.write(view.term, chunk, receipt?.start, receipt?.anchors, () => {
       view.outputWriteInFlight = false;
       if (view.disposed) return;
       if (view.resetTerminalAfterWrite) {
         view.resetTerminalAfterWrite = false;
+        window.wincmuxHistoryOutput.clear(view.term);
         view.term.reset();
       }
       wincmuxTauriFinishOutput(view, receipt, true);
@@ -1570,14 +1570,16 @@ function paneBindingState(paneId, sessionId, runningMap, dormant, fontSize, unre
 }
 
 async function selectPane(paneId, options = {}) {
-  const { persist = true, focusTerm = true } = options;
+  const { persist = true, focusTerm = true, historySession, historySource } = options;
   if (!paneId || !leafPanes().some((p) => p.pane_id === paneId)) {
     return;
   }
 
+  window.wincmuxPaneOverview.selection(state.paneCards.get(paneId));
   const wasSelected = state.selectedPaneId === paneId;
   state.selectedPaneId = paneId;
   applyPaneSelectionStyles();
+  if (!wasSelected) window.dispatchEvent(new Event("wincmux:input-history-context"));
 
   if (persist && !wasSelected) {
     const ws = selectedWorkspace();
@@ -1585,14 +1587,26 @@ async function selectPane(paneId, options = {}) {
       await rpc("layout.focus", { workspace_id: ws.id, pane_id: paneId });
     }
   }
-  if (focusTerm) await acknowledgePaneAgent(paneId).catch(() => {});
-  await paneHandlers.markPaneNotificationsRead(paneId).catch(() => {});
+  if (!historySession) {
+    if (focusTerm) await acknowledgePaneAgent(paneId).catch(() => {});
+    await paneHandlers.markPaneNotificationsRead(paneId).catch(() => {});
+  }
 
   if (focusTerm) {
     window.requestAnimationFrame(() => {
+      if (historySession && (localTerminalSession(paneId) !== historySession
+        || (document.activeElement !== historySource && document.activeElement !== document.body))) return;
       focusPaneView(state.paneViews.get(paneId));
     });
   }
+}
+
+function localInputHistory(view, prompt, provider) {
+  const pane = localTerminalRows(state.selectedWorkspaceId, null).find(item => item.version === view.sessionId);
+  return {
+    event_id: crypto.randomUUID(), prompt, provider: provider || "terminal",
+    pane_name: pane?.name, group_name: pane?.group
+  };
 }
 
 function orderedLeafPaneIds() {
@@ -2141,8 +2155,7 @@ function updatePaneActionLayout(paneId) {
   if (meta.autoResizeBtn) {
     const autoLabel = autoEnabled ? "Compact On" : "Compact Off";
     const shortcut = meta.autoResizeBtn.dataset.shortcut ?? "";
-    meta.autoResizeBtn.innerHTML = `<span class="pane-btn-icon-svg" aria-hidden="true">${paneIcon.auto}</span><span class="pane-btn-label">${autoLabel}</span>${shortcut ? `<span class="pane-btn-shortcut">${shortcut}</span>` : ""}`;
-    meta.autoResizeBtn.dataset.hasIcon = "1";
+    terminalManager.setActionContent(meta.autoResizeBtn, autoLabel, paneIcon.auto, shortcut);
     meta.autoResizeBtn.classList.toggle("active", autoEnabled);
     meta.autoResizeBtn.title = autoEnabled
       ? "Automatic compact layout is enabled"
@@ -2164,25 +2177,15 @@ function updatePaneActionLayout(paneId) {
   if (meta.startBtn) {
     const isRestart = /^restart$/i.test(startFullLabel.trim());
     const isRestore = /^restore$/i.test(startFullLabel.trim());
-    if (level > 1) {
-      const iconSvg = isRestart ? paneIcon.restart : (isRestore ? paneIcon.restore : paneIcon.start);
-      meta.startBtn.innerHTML = `<span class="pane-btn-icon-svg" aria-hidden="true">${iconSvg}</span>`;
-      meta.startBtn.classList.add("pane-btn-icon");
-      meta.startBtn.title = startFullLabel;
-      meta.startBtn.dataset.hasIcon = "1";
-    } else {
-      const iconSvg = isRestart ? paneIcon.restart : (isRestore ? paneIcon.restore : paneIcon.start);
-      const shortcut = meta.startBtn.dataset.shortcut ?? "";
-      meta.startBtn.innerHTML = `<span class="pane-btn-icon-svg" aria-hidden="true">${iconSvg}</span><span class="pane-btn-label">${startFullLabel}</span>${shortcut ? `<span class="pane-btn-shortcut">${shortcut}</span>` : ""}`;
-      meta.startBtn.dataset.hasIcon = "1";
-      meta.startBtn.classList.remove("pane-btn-icon");
-      meta.startBtn.title = startFullLabel;
-    }
+    const iconSvg = isRestart ? paneIcon.restart : (isRestore ? paneIcon.restore : paneIcon.start);
+    terminalManager.setActionContent(meta.startBtn, startFullLabel, iconSvg, meta.startBtn.dataset.shortcut);
+    meta.startBtn.title = startFullLabel;
   }
 }
 
 function setPaneAutoResizeEnabled(enabled) {
   state.paneAutoResize = Boolean(enabled);
+  window.wincmuxPaneOverview.refresh();
   localStorage.setItem(STORAGE_KEYS.paneAutoResize, state.paneAutoResize ? "1" : "0");
   for (const paneId of state.paneCards.keys()) {
     updatePaneActionLayout(paneId);
@@ -2477,7 +2480,8 @@ async function flushPaneInput(view) {
       const started = performance.now();
 
       try {
-        await rpc("session.write", { session_id: sessionId, data: payload });
+        const result = await rpc("session.write", { session_id: sessionId, data: payload, history: promptWrite?.history });
+        if (result.history_saved === false) window.wincmuxToast.show(window.wincmuxI18n.t("Input sent. History could not be saved."), "warning");
         promptWrite?.resolve();
         const latency = performance.now() - started;
         state.metrics.input_latency_ms.push(latency);
@@ -2571,14 +2575,14 @@ function paneCommandProvider(view) {
 
 async function writeQuickCommandToPane(view, text, run) {
   const sessionId = view.sessionId;
-  const write = (data) => {
+  const write = (data, history) => {
     if (view.sessionId !== sessionId || view.detached || !isPaneViewAttached(view)
       || state.paneViews.get(view.paneId) !== view) {
       throw new Error("The terminal session changed. Open Quick command again.");
     }
     if (view.pendingPromptWrite) throw new Error("Terminal input is in progress. Try again.");
     return new Promise((resolve, reject) => {
-      view.pendingPromptWrite = { resolve, reject };
+      view.pendingPromptWrite = { resolve, reject, history };
       queuePaneInput(view, data);
     });
   };
@@ -2586,10 +2590,11 @@ async function writeQuickCommandToPane(view, text, run) {
   if (!isLocalShellView(view)) throw new Error("Select a shell terminal to run this command.");
   const multiline = /[\r\n\t]/.test(text);
   const payload = terminalPromptPayload(text, multiline, view.term.modes.bracketedPasteMode);
-  if (!multiline) return write(`${payload}\r`);
+  const history = text.trim() ? localInputHistory(view, text, "shell") : undefined;
+  if (!multiline) return write(`${payload}\r`, history);
   await write(payload);
   await new Promise(resolve => setTimeout(resolve, 150));
-  await write("\r");
+  await write("\r", history);
 }
 
 function syncLocalShellComposers() {
@@ -2669,6 +2674,10 @@ function bindTerminalPrompt() {
     error.textContent = message;
     error.hidden = !message;
   };
+  const attachments = workspaceImages.bindComposer({
+    editor, getTarget: () => target, commandMode: () => commandInput.mode() === "command",
+    showError, changed: () => updateInsertActions(), adapter: workspaceImages.local
+  });
   const waiting = $("terminalFollowupQueue");
   const updateSendLabel = () => {
     const agent = state.agentStates.get(target?.sessionId);
@@ -2676,7 +2685,7 @@ function bindTerminalPrompt() {
     let label = "전송 / 대기열";
     if (queued || agent?.state === "working") label = "대기열에 추가";
     else if (agent?.terminal_ready === true) label = agent.terminal_prompt_empty ? "전송" : "대기열에 추가";
-    sendLabel.textContent = commandInput.mode() === "command" ? "CLI 명령 실행" : editor.value.trim() ? label : "터미널 제출";
+    sendLabel.textContent = commandInput.mode() === "command" ? "CLI 명령 실행" : (editor.value.trim() || attachments.hasImages()) ? label : "터미널 제출";
   };
   waiting.addEventListener("queuechange", updateSendLabel);
   const updateInsertActions = () => {
@@ -2732,7 +2741,7 @@ function bindTerminalPrompt() {
     renderTarget(view, ready);
     if (form.parentElement !== composer) composer.appendChild(form);
     window.wincmuxFollowups?.bindComposer(view?.paneId, view?.sessionId);
-    if (changed || moved) updateInsertActions();
+    if (changed || moved) { attachments.render(); updateInsertActions(); }
     window.wincmuxFollowups?.reposition();
   };
   const open = () => {
@@ -2745,6 +2754,7 @@ function bindTerminalPrompt() {
     target = { view, sessionId: view.sessionId };
     editor.value = view.promptDraft ?? "";
     syncAgentControls(view);
+    attachments.render();
     updateInsertActions();
     composing = false;
     showError("");
@@ -2779,7 +2789,7 @@ function bindTerminalPrompt() {
     updateInsertActions();
   });
   commandInput.panel.addEventListener("change", updateInsertActions);
-  commandInput.panel.addEventListener("agentmodechange", () => { showError(""); updateInsertActions(); });
+  commandInput.panel.addEventListener("agentmodechange", () => { showError(""); attachments.render(); updateInsertActions(); });
   editor.addEventListener("keydown", (ev) => {
     if (ev.ctrlKey && !ev.altKey && !ev.shiftKey && ev.key === "Enter"
       && !ev.isComposing && ev.keyCode !== 229 && !composing) {
@@ -2800,7 +2810,7 @@ function bindTerminalPrompt() {
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const shouldSubmit = !ev.submitter || ev.submitter === send;
-    if (!target || writing || composing || (!editor.value && !shouldSubmit)) return;
+    if (!target || writing || composing || (!editor.value && !attachments.hasImages() && !shouldSubmit)) return;
     options.hidePopover();
     const { view, sessionId } = target;
     let pasted = false;
@@ -2811,24 +2821,28 @@ function bindTerminalPrompt() {
         throw new Error("대상 세션이 변경되었습니다. 입력창을 다시 열어 주세요.");
       }
     };
-    const write = (data) => new Promise((resolve, reject) => {
-      view.pendingPromptWrite = { resolve, reject };
+    const write = (data, history) => new Promise((resolve, reject) => {
+      view.pendingPromptWrite = { resolve, reject, history };
       queuePaneInput(view, data);
     });
     try {
       validateTarget();
       const commandMode = commandInput.mode() === "command";
-      const prepared = commandInput.prepare(editor.value);
+      const prepared = commandInput.prepare(attachments.prepare(editor.value));
+      let provider;
       const preserveLineBreaks = ev.submitter !== insertSingleLine && /[\n\t]/.test(prepared);
-      const data = terminalPromptPayload(prepared, preserveLineBreaks, view.term.modes.bracketedPasteMode);
+      const bracketed = view.term.modes.bracketedPasteMode;
+      const data = terminalPromptPayload(prepared, preserveLineBreaks || (attachments.hasImages() && bracketed && ev.submitter !== insertSingleLine), bracketed);
       writing = true;
       editor.readOnly = close.disabled = insert.disabled = insertSingleLine.disabled = expand.disabled = send.disabled = followup.disabled = optionsButton.disabled = true;
-      if (shouldSubmit && editor.value.trim()) {
+      attachments.render();
+      if (shouldSubmit && prepared.trim()) {
         const [agents, followups] = await Promise.all([
           rpc("agent.list", { include_process_presence: true }), rpc("followup.list", { session_id: sessionId, queue_only: true })
         ]);
         validateTarget();
         const agent = agents.items?.find((item) => item.session_id === sessionId);
+        provider = agent?.work_provider || agent?.agent_process_provider;
         const queued = followups.items?.some((item) => ["pending", "paused", "claimed"].includes(item.status)
           && item.delivery_mode === "when_ready");
         const recognized = agent && (agent.agent_process_attached || agent.source !== "none" || agent.hook?.active
@@ -2841,6 +2855,7 @@ function bindTerminalPrompt() {
         }
         if (!commandMode && (queued || (recognized && (agent.terminal_ready !== true || agent.terminal_prompt_empty !== true)))) {
           await rpc("followup.schedule", { session_id: sessionId, prompt: prepared, delivery_mode: "when_ready" });
+          attachments.clear();
           view.promptDraft = "";
           editor.value = "";
           updateInsertActions();
@@ -2857,6 +2872,7 @@ function bindTerminalPrompt() {
         await write(data);
         pasted = true;
         if (!shouldSubmit) {
+          attachments.clear();
           view.promptDraft = "";
           editor.value = "";
           updateInsertActions();
@@ -2864,11 +2880,16 @@ function bindTerminalPrompt() {
       }
       if (shouldSubmit) {
         // Let the CLI finish processing paste before delivering a separate Enter.
-        if (pasted) await new Promise((resolve) => setTimeout(resolve, 150));
+        if (pasted) {
+          // Codex on ConPTY can treat Enter as a pasted newline while painting long image paths.
+          const delayMs = attachments.hasImages() && provider === "codex" ? 800 : 150;
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
         validateTarget();
-        await write("\r");
+        await write("\r", prepared.trim() ? localInputHistory(view, prepared, provider) : undefined);
       }
       if (shouldSubmit) {
+        attachments.clear();
         view.promptDraft = "";
         editor.value = "";
         updateInsertActions();
@@ -2885,6 +2906,7 @@ function bindTerminalPrompt() {
     } finally {
       writing = false;
       editor.readOnly = close.disabled = insert.disabled = insertSingleLine.disabled = expand.disabled = send.disabled = followup.disabled = optionsButton.disabled = false;
+      attachments.render();
       syncTerminalPrompt();
     }
   });
@@ -2950,6 +2972,7 @@ function bindViewToSession(view, sessionId) {
     if (view.outputWriteInFlight) {
       view.resetTerminalAfterWrite = true;
     } else {
+      window.wincmuxHistoryOutput.clear(view.term);
       view.term.reset();
     }
     view.renderedSessionId = nextSession;
@@ -3123,10 +3146,10 @@ function createPaneLeaf(node, hosts) {
   idEl.title = idEl.textContent;
   idEl.tabIndex = 0;
   terminalManager.bindMenu(header, idEl, () => [
-    { label: terminalMetadata.get(localTerminalSession(paneId) ?? paneId).favorite ? "Remove favorite" : "Add favorite",
+    { icon: "star", label: terminalMetadata.get(localTerminalSession(paneId) ?? paneId).favorite ? "Remove favorite" : "Add favorite",
       run: () => toggleLocalFavorite(paneId) },
-    { label: "Manage group terminals", run: () => openLocalTerminalManager(groupForPane(paneId)?.id) },
-    { label: "Close this terminal…", danger: true, run: () => openLocalTerminalManager(groupForPane(paneId)?.id, paneId) }
+    { icon: "group", label: "Manage group terminals", run: () => openLocalTerminalManager(groupForPane(paneId)?.id) },
+    { icon: "closePane", label: "Close this terminal…", danger: true, run: () => openLocalTerminalManager(groupForPane(paneId)?.id, paneId) }
   ]);
   const unreadBadgeEl = document.createElement("span");
   unreadBadgeEl.className = "pane-unread-badge";
@@ -3178,38 +3201,38 @@ function createPaneLeaf(node, hosts) {
     const btn = document.createElement("button");
     btn.className = cls;
     if (iconHtml) {
-      btn.innerHTML = `<span class="pane-btn-icon-svg" aria-hidden="true">${iconHtml}</span><span class="pane-btn-label">${text}</span>${shortcut ? `<span class="pane-btn-shortcut">${shortcut}</span>` : ""}`;
-      btn.dataset.hasIcon = "1";
+      terminalManager.setActionContent(btn, text, iconHtml, shortcut);
     } else {
       btn.textContent = text;
-    }
-    if (shortcut) {
-      btn.dataset.shortcut = shortcut;
     }
     btn.title = title || text;
     btn.addEventListener("click", onClick);
     return btn;
   };
-  const fontDownBtn = makeBtn("Font -", "Decrease font size", (ev) => {
+  const sharedButton = (id, title, run, cls) => {
+    const { label, icon, shortcut } = window.wincmuxPaneHeader.actions[id];
+    return makeBtn(label, title, run, cls, paneIcon[icon], shortcut);
+  };
+  const fontDownBtn = sharedButton("fontDown", "Decrease font size", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     paneHandlers.adjustPaneFont(paneId, -PANE_FONT_LIMITS.step).catch((err) => setStatus(String(err), true));
-  }, "pane-btn", paneIcon.fontDown, "Ctrl+-");
-  const fontUpBtn = makeBtn("Font +", "Increase font size", (ev) => {
+  });
+  const fontUpBtn = sharedButton("fontUp", "Increase font size", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     paneHandlers.adjustPaneFont(paneId, PANE_FONT_LIMITS.step).catch((err) => setStatus(String(err), true));
-  }, "pane-btn", paneIcon.fontUp, "Ctrl+=");
-  const splitHBtn = makeBtn("Split Right", "Split horizontally (add column)", (ev) => {
+  });
+  const splitHBtn = sharedButton("splitRight", "Split horizontally (add column)", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     paneHandlers.splitPane(paneId, "horizontal").catch((err) => setStatus(String(err), true));
-  }, "pane-btn", paneIcon.splitRight, "Ctrl+Alt+\\");
-  const splitVBtn = makeBtn("Split Down", "Split vertically (add row)", (ev) => {
+  });
+  const splitVBtn = sharedButton("splitDown", "Split vertically (add row)", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     paneHandlers.splitPane(paneId, "vertical").catch((err) => setStatus(String(err), true));
-  }, "pane-btn", paneIcon.splitDown, "Ctrl+Alt+-");
+  });
   const startBtn = makeBtn("Start", "Start session", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
@@ -3227,33 +3250,30 @@ function createPaneLeaf(node, hosts) {
     ev.stopPropagation();
     paneHandlers.closeSessionForPane(paneId).catch((err) => setStatus(String(err), true));
   }, "pane-btn", paneIcon.closeSession, "Ctrl+Alt+R");
-  const movePaneBtn = makeBtn("Move Pane", "Move this pane to another position", (ev) => {
+  const movePaneBtn = sharedButton("movePane", "Move this pane to another position", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     closePaneOverflowMenus(null);
     paneHandlers.startPaneMove(paneId).catch((err) => setStatus(String(err), true));
-  }, "pane-btn", paneIcon.movePane, "Ctrl+Alt+P");
-  const closePaneBtn = makeBtn("Close Pane", "Close pane and end its running session", (ev) => {
+  });
+  const closePaneBtn = sharedButton("closePane", "Close pane and end its running session", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     paneHandlers.closePane(paneId).catch((err) => setStatus(String(err), true));
-  }, "pane-btn pane-btn-danger", paneIcon.closePane, "Ctrl+Alt+Q");
-  const hidePaneBtn = makeBtn("Hide Pane", "Hide this pane without ending session", (ev) => {
+  }, "pane-btn pane-btn-danger");
+  const hidePaneBtn = sharedButton("hidePane", "Hide this pane without ending session", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     paneHandlers.hidePane(paneId).catch((err) => setStatus(String(err), true));
-  }, "pane-btn", paneIcon.hidePane, "Ctrl+Alt+W");
-  const searchBtn = makeBtn("Find", "Search terminal output", (ev) => {
+  });
+  const searchBtn = sharedButton("find", "Search terminal output", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     closePaneOverflowMenus(null);
     state.paneViews.get(paneId)?.search?.open();
-  }, "pane-btn", paneIcon.search, "Ctrl+F");
-  const quickBtn = makeBtn("", "Quick command", () => {});
-  quickBtn.classList.add("quickcmd-toggle");
+  });
+  const quickBtn = makeBtn("Quick command", "Quick command", () => {}, "pane-btn quickcmd-toggle", paneIcon.quick);
   quickBtn.setAttribute("aria-label", "Quick command");
-  quickBtn.innerHTML = `<span class="pane-btn-icon-svg" aria-hidden="true">${paneIcon.quick}</span>`;
-  quickBtn.dataset.hasIcon = "1";
   const autoResizeBtn = makeBtn("", "Toggle automatic compact layout", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
@@ -3268,7 +3288,7 @@ function createPaneLeaf(node, hosts) {
       ["fontDown", fontDownBtn], ["fontUp", fontUpBtn], ["splitRight", splitHBtn], ["splitDown", splitVBtn],
       ["start", startBtn], ["sessions", sessionPickerBtn], ["closeSession", closeBtn], ["movePane", movePaneBtn],
       ["hidePane", hidePaneBtn], ["find", searchBtn], ["quick", quickBtn], ["closePane", closePaneBtn]
-    ].map(([id, node]) => ({ id, label: window.wincmuxI18n?.t(node.title) || node.title, node }));
+    ].map(([id, node]) => ({ id, label: window.wincmuxI18n.t(window.wincmuxPaneHeader.actions[id]?.label ?? node.title), node }));
     closePaneOverflowMenus(null);
     window.wincmuxPaneHeader?.openSettings(meta?.actionsOverflowBtn ?? actionsOverflowBtn, entries);
   }, "pane-btn pane-pin-settings-btn", paneIcon.more);
@@ -3346,7 +3366,7 @@ function createPaneLeaf(node, hosts) {
       return Promise.reject(Error("실행 중인 셸 터미널을 선택하세요."));
     }
     return new Promise((resolve, reject) => {
-      view.pendingPromptWrite = { resolve, reject };
+      view.pendingPromptWrite = { resolve, reject, history: localInputHistory(view, text.slice(0, -1), "shell") };
       queuePaneInput(view, text);
     });
   }, (label, action) => {
@@ -3360,6 +3380,11 @@ function createPaneLeaf(node, hosts) {
   window.wincmuxComposerTarget(shellComposer.panel, idEl);
   shellComposer.panel.hidden = true;
   card.append(header, terminalHost, shellComposer.panel);
+  window.wincmuxPaneOverview.attach(card, () => ({
+    agent: state.agentStates.get(state.paneSessions[paneId]),
+    name: idEl.textContent, automatic: state.paneAutoResize !== false,
+    open: () => selectPane(paneId).catch(err => setStatus(String(err), true))
+  }));
   card.addEventListener("pointermove", (ev) => {
     const sourcePaneId = state.paneMove?.sourcePaneId ?? null;
     if (!sourcePaneId || sourcePaneId === paneId) {
@@ -3517,36 +3542,13 @@ function createPaneView(paneId, host) {
     linkHandler: links.handler,
     allowProposedApi: true,
     windowsPty: { backend: "conpty" },
-    convertEol: false,
-    cursorBlink: false,
-    fontFamily: PANE_TERMINAL_FONT_FAMILY,
-    fontSize,
-    letterSpacing: 0,
-    lineHeight: 1.28,
-    scrollback: 5000,
-    scrollOnUserInput: true,
-    scrollSensitivity: 1,
-    theme: {
-      background: getComputedStyle(document.documentElement).getPropertyValue("--surface-terminal").trim(),
-      foreground: getComputedStyle(document.documentElement).getPropertyValue("--text-primary").trim(),
-      selectionBackground: getComputedStyle(document.documentElement).getPropertyValue("--surface-selected").trim()
-    }
+    ...terminalDefaults(fontSize)
   });
 
   const fitAddon = new window.FitAddon.FitAddon();
   term.loadAddon(fitAddon);
   links.attach(term);
-  if (state.terminal.unicode_width === "unicode11" && window.Unicode11Addon?.Unicode11Addon) {
-    try {
-      const unicode11Addon = new window.Unicode11Addon.Unicode11Addon();
-      term.loadAddon(unicode11Addon);
-      if (term.unicode?.activeVersion !== undefined) {
-        term.unicode.activeVersion = "11";
-      }
-    } catch (err) {
-      console.error("Terminal Unicode width initialization failed", err);
-    }
-  }
+  applyTerminalUnicodeWidth(term, state.terminal.unicode_width);
   term.open(host);
   window.wincmuxTerminalCopy.bindDragCopy(term, text => window.wincmux.clipboardWrite(text), terminalSelectionText);
   const search = window.wincmuxTerminalSearch(term, host);
@@ -3705,7 +3707,7 @@ function createPaneView(paneId, host) {
     if (ev.ctrlKey && !ev.altKey && (ev.code === "KeyV" || key === "v")) {
       ev.preventDefault();
       if (typeof globalThis.handlePaneClipboardPaste === "function") {
-        void globalThis.handlePaneClipboardPaste(paneId).catch((err) => setStatus(String(err?.message ?? err), true));
+        void globalThis.handlePaneClipboardPaste(paneId, ev.shiftKey).catch((err) => setStatus(String(err?.message ?? err), true));
         return false;
       }
       void window.wincmux.clipboardRead().then((text) => {

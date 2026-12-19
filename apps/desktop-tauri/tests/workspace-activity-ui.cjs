@@ -39,7 +39,7 @@ async function run() {
     await until(() => page.eval("!!document.activeElement.closest('.pane')"), "activity selects terminal");
     await page.eval("window.activityTestPane=document.activeElement.closest('.pane'); activityTestPane.querySelector('[data-action=hidePane]').click(); document.querySelector('#paneGroupTabs > button:last-child').click(); document.querySelector('#newTerminal').click()");
     await until(() => page.eval("!!document.activeElement.closest('.pane') && document.activeElement.closest('.pane')!==activityTestPane"), "other group shell");
-    await page.eval("document.querySelector('#workspaceAlerts').click()");
+    await page.eval("if (!document.querySelector('#workspaceAlertDialog').open) document.querySelector('#workspaceAlerts').click()");
     await page.eval(row + ".click()");
     await until(() => page.eval("document.activeElement.closest('.pane')===activityTestPane && !activityTestPane.closest('[hidden]')"), "hidden session restored across groups");
     const location = await page.eval("document.querySelector('#workspaceContext').textContent");
@@ -54,7 +54,7 @@ async function run() {
       await page.request("Input.insertText", { text: cmd });
       await page.request("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
       await page.request("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-      await page.eval("document.querySelector('#workspaceAlerts').click()");
+      await page.eval("if (!document.querySelector('#workspaceAlertDialog').open) document.querySelector('#workspaceAlerts').click()");
       await until(() => page.eval(row + "?.textContent.includes(" + JSON.stringify(message) + ")"), "keyboard report reaches restored session");
     }
     await sendReport(marker);
@@ -140,7 +140,7 @@ async function run() {
         await remote.eval("document.querySelector('#remoteHookCancel').click()");
       }
       await remote.eval("document.querySelector('.pane .xterm-helper-textarea').focus()");
-      await remote.eval("document.querySelector('#workspaceAlerts').click(); document.querySelector('#activityPicker button').click()");
+      await remote.eval("if (!document.querySelector('#workspaceAlertDialog').open) document.querySelector('#workspaceAlerts').click(); document.querySelector('#activityPicker button').click()");
       await until(() => remote.eval("!!document.querySelector('#activityList button')"), "Docker activity entry");
       const rowKey = await remote.eval("document.querySelector('#activityList button').dataset.activityId");
       const terminalId = JSON.parse(rowKey)[2];
@@ -156,7 +156,7 @@ async function run() {
       await main.eval("if(state.rightCollapsed) toggleNotificationPanel(); document.querySelector('#activityPicker button').click()");
       await until(() => main.eval("!document.querySelector('#activityList').previousElementSibling.lastElementChild.hidden"), "return target saved");
       await main.eval("document.querySelector('#activityList').previousElementSibling.lastElementChild.click()");
-      await until(() => remote.eval("!!document.activeElement.closest('.pane') && !document.querySelector('#workspaceAlertDialog').open"), "return to Docker pane");
+      await until(() => remote.eval("!!document.activeElement.closest('.pane') && !document.querySelector('#workspaceAlertDialog').matches(':modal')"), "return to Docker pane");
     }
     if (process.env.WINCMUX_ACTIVITY_SSH_PORT) {
       await main.eval("window.__TAURI__.core.invoke('open_ssh_workspace')");
@@ -187,7 +187,7 @@ async function run() {
       await until(() => remote.eval("!!document.querySelector('.pane .xterm-helper-textarea')"), "SSH shell").catch(async error => {
         throw Error(error.message + " / " + await remote.eval("['connectFeedback','authMessage','notice','sshStatus'].map(id=>document.getElementById(id)?.textContent).join(' / ')"));
       });
-      await remote.eval("document.querySelector('#workspaceAlerts').click(); document.querySelector('#activityPicker button').click()");
+      await remote.eval("if (!document.querySelector('#workspaceAlertDialog').open) document.querySelector('#workspaceAlerts').click(); document.querySelector('#activityPicker button').click()");
       await until(() => remote.eval("!!document.querySelector('#activityList button[data-activity-id]')"), "SSH activity row");
       const key = await remote.eval("document.querySelector('#activityList button').dataset.activityId");
       const sid = JSON.parse(key)[2];
@@ -206,7 +206,7 @@ async function run() {
         const beforeAttach = await remote.eval("document.querySelectorAll('.pane .xterm-helper-textarea').length");
         await remote.eval("document.querySelector('#dockerDialog').close(); document.querySelector('#container').value=" + container + "; document.querySelector('#container').dispatchEvent(new Event('change',{bubbles:true})); document.querySelector('#directory').value='/tmp'; document.querySelector('#targetForm').requestSubmit()");
         await until(() => remote.eval("document.querySelectorAll('.pane .xterm-helper-textarea').length > " + beforeAttach), "SSH Docker shell");
-        await remote.eval("document.querySelector('#workspaceAlerts').click()");
+        await remote.eval("if (!document.querySelector('#workspaceAlertDialog').open) document.querySelector('#workspaceAlerts').click()");
         await until(() => remote.eval("!!document.querySelector('#activityList button[data-activity-id]')"), "remote Docker activity row");
         const nested = await remote.eval("JSON.parse(document.querySelector('#activityList button').dataset.activityId)[2]");
         assert.notEqual(nested, sid);
@@ -239,7 +239,7 @@ async function run() {
         for (let trip = 0; trip < 5; trip++) {
           await main.eval(target + ".click()");
           await until(() => remote.eval("document.hasFocus() && document.activeElement.closest('.pane')===activityTestPane"), "minimized SSH Docker window returns to target pane");
-          await remote.eval("document.querySelector('#workspaceAlerts').click()");
+          await remote.eval("if (!document.querySelector('#workspaceAlertDialog').open) document.querySelector('#workspaceAlerts').click()");
           await until(() => remote.eval("!document.querySelector('#activityList').previousElementSibling.lastElementChild.hidden"), "source saved for return");
           await remote.eval("document.querySelector('#activityList').previousElementSibling.lastElementChild.click()");
           await until(() => main.eval("document.hasFocus() && state.paneViews.get(state.selectedPaneId)?.host.contains(document.activeElement) && state.paneSessions[state.selectedPaneId]===" + JSON.stringify(id)), "back to original Windows session");
@@ -249,11 +249,11 @@ async function run() {
           await main.eval("if(state.rightCollapsed) toggleNotificationPanel(); document.querySelector('#activityPicker button').click()");
         }
         await main.eval(target + ".click()");
-        await until(() => remote.eval("document.hasFocus() && !document.querySelector('#workspaceAlertDialog').open"), "return test at remote target");
+        await until(() => remote.eval("document.hasFocus() && !document.querySelector('#workspaceAlertDialog').matches(':modal')"), "return test at remote target");
         await main.eval("rpc('session.close',{session_id:" + JSON.stringify(id) + "})");
         localSession = null;
         await until(() => main.eval("!state.agentStates.has(" + JSON.stringify(id) + ")"), "origin terminal closed");
-        await remote.eval("document.querySelector('#workspaceAlerts').click(); document.querySelector('#activityList').previousElementSibling.lastElementChild.click()");
+        await remote.eval("if (!document.querySelector('#workspaceAlertDialog').open) document.querySelector('#workspaceAlerts').click(); document.querySelector('#activityList').previousElementSibling.lastElementChild.click()");
         await until(() => remote.eval("document.querySelector('#notice').textContent.includes(wincmuxI18n.t('Terminal is no longer available.'))"), "closed origin cannot redirect to a sibling").catch(async error => {
           throw Error(error.message + " / " + await remote.eval("JSON.stringify({notice:document.querySelector('#notice').textContent, dialog:document.querySelector('#workspaceAlertDialog').open, focused:document.hasFocus()})"));
         });
@@ -295,7 +295,7 @@ async function run() {
         await until(() => remote.eval("!document.querySelector('#setup').hidden && !document.querySelector('#connect').disabled"), "connection form restored");
         await remote.eval("document.querySelector('#newSshMode').click(); for(const [key,value] of Object.entries(" + JSON.stringify(profile) + ")) document.getElementById(key).value=value; document.querySelector('#connectionForm').requestSubmit()");
         await until(() => remote.eval("!!document.querySelector('.pane .xterm-helper-textarea')"), "new SSH session after reconnect");
-        await remote.eval("document.querySelector('#workspaceAlerts').click(); document.querySelector('#activityPicker button').click()");
+        await remote.eval("if (!document.querySelector('#workspaceAlertDialog').open) document.querySelector('#workspaceAlerts').click(); document.querySelector('#activityPicker button').click()");
         await until(() => remote.eval("!!document.querySelector('#activityList [data-activity-id]')"), "new SSH activity row");
         assert.ok(await remote.eval("[...document.querySelectorAll('#activityList [data-activity-id]')].every(b=>JSON.parse(b.dataset.activityId)[2]!==" + JSON.stringify(sid) + ")"));
         assert.equal(await remote.eval("document.querySelector('#activityList').textContent.includes('SSH active')"), false);

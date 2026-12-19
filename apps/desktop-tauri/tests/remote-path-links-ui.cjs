@@ -6,7 +6,7 @@ const { execFileSync, spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { until, portNumber, connect } = require('./benchmark.cjs');
 
-const project = '/tmp/wincmux-path-fixture';
+const project = process.argv.includes('--images') ? '/tmp/WinCMux 이미지 테스트' : '/tmp/wincmux-path-fixture';
 const directory = 'z-folder-with-a-long-name/nested/reports';
 const file = directory + '/z-report.html';
 const quoted = directory + '/한 글.md';
@@ -17,6 +17,7 @@ const setup = [
   'i=0; while [ "$i" -lt 151 ]; do touch "$1/a-$i" "$1/$2/a-$i.html"; i=$((i+1)); done',
   'printf "<h1>Report fixture</h1>" > "$1/$3"',
   'printf "# Unicode fixture" > "$1/$4"',
+  'printf "<h1>Expanded preview</h1>" > "$1/$2/zz-large.html"; head -c 8388608 /dev/zero | tr "\\000" " " >> "$1/$2/zz-large.html"',
   'ln -s "$3" "$1/inside-link.html"',
   'ln -s z-folder-with-a-long-name "$1/inside-dir"',
   'ln -s /etc "$1/outside"',
@@ -71,6 +72,15 @@ while True:
                     os.write(1, b'\x1b[1;1HUnexpected extra Enter')
                 else:
                     count += 1
+                    if draft.endswith('이미지 비교 테스트'):
+                        import re
+                        paths = re.findall(r'"([^"]+\.(?:png|webp))"', draft)
+                        assert len(paths)==2 and len(set(paths))==2
+                        for item in paths:
+                            assert os.path.dirname(item)==os.path.join(os.getcwd(),'.wincmux/input-assets/images')
+                            header = open(item,'rb').read(12)
+                            assert header[:8]==b'\x89PNG\r\n\x1a\n' if item.endswith('.png') else header[8:]==b'WEBP'
+                        open('.image-receipt','w').write(draft)
                     screen([''], 'Accepted ' + str(count) + ': ' + draft.replace('\n', ' | '))
                     draft = None
             buffer = buffer[1:]
@@ -127,7 +137,12 @@ async function clickOutput(page, line, ctrl = true) {
 async function verifyPaths(page, mode) {
   const selected = value => 'Boolean([...document.querySelectorAll("#entries button.active")].find(row => row.dataset.relative === '
     + JSON.stringify(value) + '))';
-  const notice = expression => 'document.querySelector("#notice").textContent.match(' + expression + ') !== null';
+  const notice = expression => `document.querySelector("#notice").hidden &&
+    ${expression}.test(document.querySelector(".ui-toast:popover-open")?.textContent || "")`;
+  const dismiss = async () => {
+    await page.eval('document.querySelector(".ui-toast:popover-open button").click()');
+    assert.equal(await page.eval('document.querySelector("#notice").hidden && !document.querySelector(".ui-toast:popover-open")'), true);
+  };
   await clickOutput(page, project + '/' + file, false);
   assert.equal(await page.eval('document.querySelector("#remoteViewer").hidden'), true);
   await clickOutput(page, 'https://example.com/report.html?file=/tmp/foo', false);
@@ -137,6 +152,7 @@ async function verifyPaths(page, mode) {
   assert.deepEqual(await page.eval('window.openedWebLinks'), ['https://example.com/report.html?file=/tmp/foo', 'https://example.com/docs']);
   await clickOutput(page, '\x1b]8;;ftp://example.com/file.txt\x1b\\' + project + '/' + file + '\x1b]8;;\x1b\\');
   await until(() => page.eval(notice('/HTTP 또는 HTTPS/')), 'unsupported explicit link beats the path-like label');
+  await dismiss();
   assert.equal(await page.eval('document.querySelector("#remoteViewer").hidden'), true);
 
   await clickOutput(page, project + '/' + file);
@@ -167,6 +183,10 @@ async function verifyPaths(page, mode) {
   ]) {
     await clickOutput(page, project + suffix);
     await until(() => page.eval(notice(message)), 'notice for ' + suffix);
+    if (suffix === '/missing.md') {
+      await until(() => page.eval('!document.querySelector(".ui-toast:popover-open")'), 'missing path alert expires', 18000);
+      assert.equal(await page.eval('document.querySelector("#notice").hidden'), true, 'expired path error leaves no fixed banner');
+    } else await dismiss();
     assert.equal(await page.eval(selected(file)), true, 'invalid link keeps selected file');
   }
   const toggleFilter = () => page.eval(`
@@ -206,11 +226,21 @@ async function verifyPaths(page, mode) {
     fs.mkdirSync(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, { recursive: true });
     fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, mode + '-file-filter-warning.png'), Buffer.from(screenshot.data, 'base64'));
   }
+  await dismiss();
   await toggleFilter();
   await until(() => toast('info', '/모든 파일 유형|all file types/'), 'clearing the filter shows an info toast');
   await clickOutput(page, '"' + project + '/' + quoted + '"');
   await until(() => page.eval(selected(quoted)), 'quoted path with Unicode and a space selected');
   await until(() => page.eval('document.querySelector("#preview").textContent.includes("Unicode fixture")'), 'selected file preview loaded');
+  await page.eval('if (document.getElementById("viewerFindBar").hidden) document.getElementById("markdownToggle").click()');
+  await until(() => page.eval('!document.getElementById("viewerFindBar").hidden'), 'file search ready');
+  assert.equal(await page.eval(`(() => {
+    const input=document.getElementById("viewerFindInput");
+    input.value="unicode fixture";
+    input.dispatchEvent(new Event("input"));
+    document.getElementById("viewerFindNext").click();
+    return document.querySelector("#preview mark")?.textContent;
+  })()`),"Unicode fixture");
   const uri = 'file://' + (project + '/' + quoted).split('/').map(encodeURIComponent).join('/') + '#L1';
   await clickOutput(page, '\x1b]8;;' + uri + '\x1b\\Open source\x1b]8;;\x1b\\');
   await until(() => page.eval('Boolean(document.querySelector("#preview .selected-line"))'), 'file URI hyperlinks open the line in the original SSH or Docker workspace');
@@ -249,6 +279,11 @@ async function verifyPaths(page, mode) {
   }
   await clickOutput(page, project + '/' + directory);
   await until(() => page.eval('document.activeElement?.dataset.scope === ' + JSON.stringify(directory)), 'folder selected');
+  await page.eval('document.getElementById("previewLimit").value="8"');
+  await clickOutput(page, project + '/' + directory + '/zz-large.html');
+  await until(() => page.eval('document.getElementById("preview").textContent.includes("8MB") && document.getElementById("previewSizeMenu").matches(":popover-open")'), 'remote large HTML explanation and size menu', 30000);
+  await page.eval('document.getElementById("previewLimit").value="16";document.getElementById("previewLimit").dispatchEvent(new Event("change"))');
+  await until(() => page.eval('document.querySelector("#preview iframe")?.srcdoc.includes("Expanded preview")'), 'remote expanded HTML preview', 30000);
   console.log(mode + ' passed path links, pagination, filtering, and the narrow file toolbar in WebView2.');
 }
 
@@ -312,7 +347,7 @@ async function verifyRemoteNotification(main, page, mode, container) {
     title:'Remote notification fixture ' + mode, resume_context:{provider:'claude',id,profile_id:null}
   };
   const notice = (await main.eval('rpc("notify.push",' + JSON.stringify(parameters) + ')')).notification;
-  const openHistory = () => page.eval('document.getElementById("workspaceAlerts").click();document.getElementById("noticeTimeline").click()');
+  const openHistory = () => page.eval('if (!document.getElementById("workspaceAlertDialog").open) document.getElementById("workspaceAlerts").click();document.getElementById("noticeTimeline").click()');
   const wrongWorkspace = 'remote:' + mode + ':' + Buffer.from(JSON.stringify(['unused-fixture-authority',null,recovery])).toString('base64url');
   const remoteRegistration = { id:wrongWorkspace,backend:mode,name:'Different environment',path:recovery };
   await main.eval('rpc("remote_project.register",' + JSON.stringify(remoteRegistration) + ')');
@@ -323,6 +358,15 @@ async function verifyRemoteNotification(main, page, mode, container) {
   await page.eval(`document.querySelector(${JSON.stringify(wrongSelector)}).click()`);
   await until(() => page.eval('/먼저 연결|original notification environment/.test(document.querySelector(".ui-toast[data-severity=warning]:popover-open")?.textContent)'), 'remote alerts require the original connection');
   assert.equal((await main.eval('rpc("notify.get",{notification_id:' + JSON.stringify(wrong.id) + '})')).notification.read_at, null);
+  await page.eval('document.getElementById("noticeGrouped").click()');
+  const group = 'document.querySelector(' + JSON.stringify('#workspaceAlertList [data-workspace-id="' + wrongWorkspace + '"]') + ')';
+  await until(() => page.eval('Boolean('+group+')'), 'grouped remote notifications');
+  await page.eval(group+'.querySelector(".notification-group-toggle").click()');
+  await page.eval(group+'.querySelector("summary").click()');
+  assert.equal(await page.eval(group+'.querySelector("details[open] .notif-open").getClientRects().length'),1);
+  await page.eval(group+'.querySelector(".notif-group-mark").click()');
+  await until(() => main.eval('rpc("notify.get",{notification_id:' + JSON.stringify(wrong.id) + '}).then(r=>Boolean(r.notification.read_at))'), 'mark only one workspace read');
+  assert.equal((await main.eval('rpc("notify.get",{notification_id:' + JSON.stringify(notice.id) + '})')).notification.read_at, null);
   await openHistory();
   const selector = `#noticeTimelineList [data-notice-id="${notice.id}"] .notif-open`;
   await until(() => page.eval(`/대화 재개|Resume conversation/.test(document.querySelector(${JSON.stringify(selector)})?.textContent)`), 'remote history exposes resume');
@@ -339,7 +383,7 @@ async function verifyRemoteNotification(main, page, mode, container) {
   await openHistory();
   await until(() => page.eval(`/터미널로 이동|Go to terminal/.test(document.querySelector(${JSON.stringify(selector)})?.textContent)`), 'resumed conversation has a terminal link');
   await page.eval(`document.querySelector(${JSON.stringify(selector)}).click()`);
-  await until(() => page.eval('!document.querySelector("#workspaceAlertDialog").open'), 'existing terminal is focused');
+  await until(() => page.eval('document.querySelector("#workspaceAlertDialog[open]:not(:modal)") !== null && !!document.activeElement.closest(".pane")'), 'existing terminal is focused');
   assert.equal(await page.eval('document.querySelectorAll(".pane[data-agent=claude]").length'),count);
   console.log(mode + ' rejected a different environment and reopened and reused the recorded remote conversation.');
 }
@@ -473,7 +517,18 @@ async function run() {
       }
       await openProject(page, mode, container, { host: '127.0.0.1', user: 'root', port: sshPort, identity }, fingerprints);
       assert.equal(await page.eval('document.querySelector(".workspace-start").getClientRects().length'),0);
-      if (process.argv.includes('--group-navigation') || process.argv.includes('--library-batch')) {
+      if (process.argv.includes('--images')) {
+        await require('./remote-images-ui.cjs')(page, mode, project, args => docker(['exec',container,...args]),container,pipe);
+      } else if (process.argv.includes('--task-review')) {
+        const current = await page.eval('window.__TAURI__.core.invoke("ssh_workspace",'+JSON.stringify({
+          action:'set-target',params:{path:project,container:mode==='docker'?container:null}
+        })+')');
+        await require('./task-review-ui.cjs')(main,page,mode,current.notification_workspace,project+'/other');
+      } else if (process.argv.includes('--panel-parity')) {
+        await require('./panel-parity-ui.cjs')(page, mode);
+      } else if (process.argv.includes('--pane-menu')) {
+        await require('./pane-menu-ui.cjs')(page, mode);
+      } else if (process.argv.includes('--group-navigation') || process.argv.includes('--library-batch')) {
         await until(() => page.eval('document.querySelector("#workspaceProgress").hidden'), 'workspace ready to browse');
         const startBrowse = () => page.eval(`(() => {
           document.querySelector("#browse").click();
@@ -638,6 +693,8 @@ async function run() {
         await verifyPaths(page, mode);
         await verifyMultilineComposer(page, mode);
       }
+      await page.request('Emulation.clearDeviceMetricsOverride');
+      await verifyHiddenWindow(page, mode);
       page.close();
       page = null;
     }

@@ -69,6 +69,27 @@ pub struct ProcessIdentity {
     pub parent: u32,
     pub started: u64,
     pub image: String,
+    pub cursor_runtime: bool,
+}
+
+impl ProcessIdentity {
+    pub fn prompt_agent(&self) -> crate::screen::PromptAgent {
+        if self.cursor_runtime {
+            crate::screen::PromptAgent::Cursor
+        } else {
+            crate::screen::PromptAgent::from_program(&self.image)
+        }
+    }
+}
+
+fn cursor_runtime_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let Some((_, versioned)) = lower.rsplit_once(r"\cursor-agent\versions\") else {
+        return false;
+    };
+    versioned
+        .split_once('\\')
+        .is_some_and(|(version, file)| !version.is_empty() && file == "node.exe")
 }
 
 pub fn process_identity(pid: u32) -> Option<ProcessIdentity> {
@@ -113,8 +134,24 @@ pub fn process_identity(pid: u32) -> Option<ProcessIdentity> {
         );
         let ok =
             GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user).is_ok();
+        let cursor_runtime = image.eq_ignore_ascii_case("node.exe") && {
+            use windows::Win32::System::Threading::{
+                QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+            };
+            let mut buffer = [0u16; 1024];
+            let mut size = buffer.len() as u32;
+            QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                windows::core::PWSTR(buffer.as_mut_ptr()),
+                &mut size,
+            )
+            .is_ok()
+                && cursor_runtime_path(&String::from_utf16_lossy(&buffer[..size as usize]))
+        };
         let _ = CloseHandle(process);
         ok.then_some(ProcessIdentity {
+            cursor_runtime,
             parent,
             started: ((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64,
             image,
@@ -240,6 +277,17 @@ pub fn terminal_agent_anchor(root: u32) -> Option<(u32, u64)> {
 #[cfg(test)]
 mod agent_process_tests {
     use super::*;
+
+    #[test]
+    fn cursor_uses_its_bundled_node_only() {
+        assert!(cursor_runtime_path(
+            r"C:\Apps\Cursor-Agent\versions\2026.12.15-99da7c2\node.exe"
+        ));
+        assert!(!cursor_runtime_path(r"C:\Program Files\nodejs\node.exe"));
+        assert!(!cursor_runtime_path(
+            r"C:\cursor-agent\versions\v1\other\node.exe"
+        ));
+    }
 
     #[test]
     fn nested_codex_helpers_keep_the_nearest_agent_anchor() {
@@ -863,6 +911,47 @@ fn escape(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
+
+fn toast_text(notification: &Value) -> String {
+    let title = escape(notification["title"].as_str().unwrap_or("WinCMux"));
+    let body = notification["body"].as_str().unwrap_or("");
+    if matches!(
+        notification["kind"].as_str(),
+        Some("task_done" | "agent_error")
+    ) && notification["task_report"].is_string()
+    {
+        let lines = body
+            .lines()
+            .filter(|line| !line.is_empty())
+            .take(2)
+            .map(|line| format!("<text hint-maxLines=\"1\">{}</text>", escape(line)))
+            .collect::<String>();
+        format!("<text hint-maxLines=\"1\">{title}</text>{lines}")
+    } else {
+        format!("<text>{title}</text><text>{}</text>", escape(body))
+    }
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::*;
+
+    #[test]
+    fn task_toast_keeps_the_question_in_its_own_single_line() {
+        let visual = toast_text(&json!({
+            "kind":"task_done","task_report":"{}","title":"Claude Code · Completed · A & B",
+            "body":"Question · Fix <file>…\nResponse · Done"
+        }));
+        assert_eq!(
+            visual,
+            concat!(
+                "<text hint-maxLines=\"1\">Claude Code · Completed · A &amp; B</text>",
+                "<text hint-maxLines=\"1\">Question · Fix &lt;file&gt;…</text>",
+                "<text hint-maxLines=\"1\">Response · Done</text>"
+            )
+        );
+    }
+}
 pub fn stop() {
     let value = TRAY_WINDOW.load(std::sync::atomic::Ordering::Acquire);
     if value != 0 {
@@ -902,7 +991,7 @@ fn notify_inner(core: &Arc<Core>, n: Value) -> Result<()> {
         String::new()
     };
     let xml = XmlDocument::new()?;
-    xml.LoadXml(&HSTRING::from(format!("<toast{activation}><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual><audio silent=\"true\"/></toast>",escape(n["title"].as_str().unwrap_or("WinCMux")),escape(n["body"].as_str().unwrap_or("")))))?;
+    xml.LoadXml(&HSTRING::from(format!("<toast{activation}><visual><binding template=\"ToastGeneric\">{}</binding></visual><audio silent=\"true\"/></toast>",toast_text(&n))))?;
     let toast = ToastNotification::CreateToastNotification(&xml)?;
     toast.SetTag(&tag(n["id"].as_str().unwrap_or("")))?;
     toast.SetGroup(&HSTRING::from("WinCMux"))?;

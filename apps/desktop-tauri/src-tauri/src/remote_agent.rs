@@ -10,6 +10,7 @@ use tauri::ipc::Channel;
 use tokio::sync::mpsc;
 use wincmux_runtime::{
     detector::{Conversation, Notice},
+    input_history::SubmissionAcks,
     reminders::{LimitDetector, QuotaNotice},
     screen::{PromptAgent, Screen},
     terminal::Utf8Decoder,
@@ -45,6 +46,7 @@ impl ShellHandoff {
     ) {
         let Some(live) = agent.as_mut() else { return };
         live.output(bytes);
+        live.drain_anchors(stream);
         if self.observe(bytes) {
             live.detector.hook_process_gone();
             let report = live.detector.snapshot();
@@ -324,7 +326,7 @@ pub enum Composer {
     Insert(String),
     SendNow(u64),
     Cancel(u64),
-    Toggle(u64),
+    Toggle { id: u64, paused: Option<bool> },
 }
 
 impl Composer {
@@ -333,7 +335,10 @@ impl Composer {
             let id = params["item"].as_u64().ok_or("대기 항목을 선택하세요.")?;
             return Ok(match action {
                 "agent-cancel" => Self::Cancel(id),
-                "agent-toggle" => Self::Toggle(id),
+                "agent-toggle" => Self::Toggle {
+                    id,
+                    paused: params["paused"].as_bool(),
+                },
                 _ => Self::SendNow(id),
             });
         }
@@ -360,18 +365,29 @@ impl Composer {
     }
 }
 
+pub(super) fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
 struct Queued {
     id: u64,
     text: String,
     due_at: Option<u64>,
+    queued_at: i64,
     paused: bool,
     pasted: bool,
+    edited: bool,
 }
 
 enum DraftSubmit {
     AwaitingEcho(Instant),
     ManualEnter(Instant),
 }
+
+type HistorySink = Box<dyn Fn(Value) -> bool + Send + Sync>;
 
 pub struct AgentSession {
     detector: Conversation,
@@ -380,12 +396,19 @@ pub struct AgentSession {
     alerts: Option<mpsc::Sender<AgentAlert>>,
     screen: Screen,
     prompt_agent: PromptAgent,
+    provider: &'static str,
     decoder: Utf8Decoder,
     last: Value,
     queue: VecDeque<Queued>,
     next_id: u64,
+    written_next: Option<(Queued, bool)>,
+    history_acks: SubmissionAcks,
+    history_sink: Option<HistorySink>,
     draft_submit: Option<DraftSubmit>,
     error: Option<&'static str>,
+    /// Exact raw bytes received from the remote stream, as seen by the frontend.
+    raw_bytes: u64,
+    anchors: Vec<u64>,
 }
 
 enum AgentAlert {
@@ -410,12 +433,18 @@ impl AgentSession {
             alerts: None,
             screen,
             prompt_agent: PromptAgent::from_program(launch.program()?),
+            provider: launch.program()?,
             decoder: Utf8Decoder::default(),
             last: Value::Null,
             queue: VecDeque::new(),
             next_id: 0,
+            written_next: None,
+            history_acks: SubmissionAcks::default(),
+            history_sink: None,
             draft_submit: None,
             error: None,
+            raw_bytes: 0,
+            anchors: Vec::new(),
         })
     }
 
@@ -426,6 +455,26 @@ impl AgentSession {
         sid: String,
         profiles: Value,
     ) {
+        let history_remote = Arc::clone(&remote);
+        let workspace = project["id"].clone();
+        let history_sid = sid.clone();
+        let history_profiles = profiles.clone();
+        self.history_sink = Some(Box::new(move |mut input| {
+            // Launch metadata is authoritative; omit it when this launch did not report one.
+            if let Some(profile) = wincmux_runtime::input_history::profile_binding(
+                &history_profiles,
+                input["provider"].as_str().unwrap_or_default(),
+            ) {
+                input["profile_id"] = profile;
+            }
+            input["workspace_id"] = workspace.clone();
+            input["session_id"] = json!(history_sid);
+            input["event_id"] = json!(format!(
+                "{history_sid}:{}",
+                input["event_id"].as_str().unwrap_or_default()
+            ));
+            history_remote.queue_input_history(&input).is_ok()
+        }));
         let (sender, mut receiver) = mpsc::channel(32);
         self.alerts = Some(sender);
         tokio::spawn(async move {
@@ -475,7 +524,8 @@ impl AgentSession {
     }
 
     fn announce(&self, notice: Option<Notice>) {
-        if let (Some(report), Some(notice)) = (&self.alerts, notice) {
+        if let (Some(report), Some(mut notice)) = (&self.alerts, notice) {
+            notice.identify_agent(self.provider);
             let _ = report.try_send(AgentAlert::Notice(notice, Some(self.detector.snapshot())));
         }
     }
@@ -483,7 +533,7 @@ impl AgentSession {
     pub fn output(&mut self, data: &[u8]) {
         if let Some(hooks) = &mut self.hooks {
             let provider = hooks.provider().to_owned();
-            for (event, excerpt, id) in hooks.feed(data) {
+            for (event, excerpt, id, prompt_truncated) in hooks.feed(data) {
                 if let Ok(notice) = self.detector.reporting_hook(
                     &provider,
                     &event,
@@ -506,8 +556,15 @@ impl AgentSession {
                     }
                     if event == "UserPromptSubmit" {
                         self.confirm_manual_submit();
+                    } else if matches!(event.as_str(), "SessionStart" | "SessionEnd") {
+                        self.history_acks.clear();
                     }
                     self.announce(notice);
+                }
+                if event == "UserPromptSubmit" {
+                    if let (Some(prompt), Some(truncated)) = (excerpt, prompt_truncated) {
+                        self.record_hook_prompt(prompt, truncated, id.as_deref());
+                    }
                 }
             }
         }
@@ -522,6 +579,14 @@ impl AgentSession {
             }
             let screen_notice = self.detector.observe_screen(prompt);
             self.announce(screen_notice.or(notice));
+        }
+        self.raw_bytes += data.len() as u64;
+    }
+
+    /// Emit saved-input anchors before any later output frame.
+    pub fn drain_anchors(&mut self, stream: &Channel<Value>) {
+        for offset in self.anchors.drain(..) {
+            let _ = stream.send(json!({"input_history_anchor":offset}));
         }
     }
 
@@ -550,6 +615,11 @@ impl AgentSession {
                 "터미널의 초안을 확인하세요. 중복 제출을 방지하기 위해 자동 Enter를 보류했습니다.",
             );
         }
+        if !matches!(text, b"\r" | b"\n" | b"\r\n") {
+            if let Some(item) = self.queue.front_mut().filter(|item| item.pasted) {
+                item.edited = true;
+            }
+        }
         let text = String::from_utf8_lossy(text);
         self.quota.input(&text);
         self.detector.input(&text);
@@ -557,10 +627,76 @@ impl AgentSession {
 
     fn confirm_manual_submit(&mut self) {
         if matches!(self.draft_submit, Some(DraftSubmit::ManualEnter(_))) {
-            self.queue.pop_front();
+            if let Some(item) = self.queue.pop_front() {
+                self.record_queued(item, true);
+            }
             self.draft_submit = None;
             self.error = None;
         }
+    }
+
+    pub fn confirm_write(&mut self) {
+        if let Some((item, ready)) = self.written_next.take() {
+            self.record_queued(item, ready);
+        }
+    }
+
+    fn record_queued(&mut self, item: Queued, track_request: bool) {
+        if !item.edited {
+            if track_request {
+                self.detector.note_managed_request(&item.text);
+            }
+            let key = item.id.to_string();
+            self.record_managed_input(item.text, key, Some(item.queued_at));
+        }
+    }
+
+    pub fn record_command(&mut self, text: String) {
+        self.detector.note_managed_request(&text);
+        self.record_managed_input(text, uuid::Uuid::new_v4().to_string(), None);
+    }
+
+    fn record_managed_input(&mut self, text: String, key: String, queued_at: Option<i64>) {
+        if self.record_input(&text, key, queued_at, false, None) && self.hooks.is_some() {
+            self.history_acks.expect(&text);
+        }
+    }
+
+    fn record_hook_prompt(&mut self, text: String, truncated: bool, id: Option<&str>) {
+        let binding = self
+            .detector
+            .hook_binding()
+            .map(|(_, conversation)| conversation);
+        let matches_conversation = id.is_none() || binding.is_none() || binding == id;
+        if !matches_conversation || !self.history_acks.consume(&text, truncated) {
+            self.record_input(&text, uuid::Uuid::new_v4().to_string(), None, truncated, id);
+        }
+    }
+
+    fn record_input(
+        &mut self,
+        text: &str,
+        key: String,
+        queued_at: Option<i64>,
+        truncated: bool,
+        id: Option<&str>,
+    ) -> bool {
+        let Some(sink) = &self.history_sink else {
+            return false;
+        };
+        let (provider, conversation) = self.detector.hook_binding().unwrap_or((self.provider, ""));
+        let offset = self.raw_bytes;
+        let saved = sink(json!({
+            "prompt":text,"event_id":key,"queued_at":queued_at,"sent_at":now_ms(),
+            "provider":provider,"conversation_id":id.unwrap_or(conversation),"truncated":truncated,
+            "output_offset":offset
+        }));
+        if saved {
+            self.anchors.push(offset);
+        } else {
+            self.error = Some("입력은 전송했지만 이력을 저장하지 못했습니다.");
+        }
+        saved
     }
 
     pub fn command(&mut self, text: &str) -> Result<Vec<u8>, String> {
@@ -581,6 +717,93 @@ impl AgentSession {
         Ok(data)
     }
 
+    /// Cancels one waiting input and reports what the caller may safely restore.
+    /// `Ok(Some(text))`: the item was never pasted, so its exact text can be restored.
+    /// `Ok(None)`: the item was already pasted; submission is stopped but the draft
+    /// stays in the terminal prompt, so nothing may be restored (it would duplicate).
+    /// `Err`: the item is gone (already sent, sent now, or cancelled).
+    pub fn cancel(&mut self, id: u64) -> Result<Option<String>, String> {
+        self.error = None;
+        let Some(index) = self.queue.iter().position(|item| item.id == id) else {
+            return Err("이미 전송되었거나 취소된 대기 입력입니다.".into());
+        };
+        let item = self.queue.remove(index).unwrap();
+        if item.pasted {
+            if index == 0 {
+                self.draft_submit = None;
+            }
+            self.error = Some(
+                "취소했지만 이미 붙여넣은 초안이 터미널 입력창에 남아 있습니다. 직접 지우거나 제출하세요.",
+            );
+            return Ok(None);
+        }
+        Ok(Some(item.text))
+    }
+
+    fn toggle_queued(&mut self, id: u64, paused: Option<bool>) -> Result<bool, &'static str> {
+        let item = self
+            .queue
+            .iter_mut()
+            .find(|item| item.id == id && !item.pasted)
+            .ok_or("대기 입력을 찾을 수 없습니다.")?;
+        item.paused = paused.unwrap_or(!item.paused);
+        Ok(item.paused)
+    }
+
+    fn prepare_send_now(&mut self, id: u64) -> Result<Vec<u8>, &'static str> {
+        if self.queue.front().is_some_and(|item| item.pasted) {
+            return Err("붙여넣은 초안을 먼저 확인한 뒤 다시 보내세요.");
+        }
+        let index = self
+            .queue
+            .iter()
+            .position(|item| item.id == id && !item.pasted)
+            .ok_or("대기 입력을 찾을 수 없습니다.")?;
+        let text = self.queue[index].text.clone();
+        let mut data = self
+            .paste(&text)
+            .ok_or("여러 줄 입력을 즉시 보내려면 에이전트의 붙여넣기 모드가 필요합니다.")?;
+        data.push(b'\r');
+        let prompt = self.screen.agent_prompt_state(self.prompt_agent);
+        let ready = self.detector.remote_ready() && prompt.empty;
+        self.written_next = self.queue.remove(index).map(|item| (item, ready));
+        self.quota.input(&format!("{text}\n"));
+        self.detector.scheduled_remote_input();
+        Ok(data)
+    }
+
+    pub fn queue_action(
+        &mut self,
+        operation: Composer,
+    ) -> Result<(Value, Option<Vec<u8>>), String> {
+        self.error = None;
+        match operation {
+            Composer::Add { .. } => {
+                self.apply(operation);
+                if let Some(error) = self.error.take() {
+                    return Err(error.to_owned());
+                }
+                Ok((json!({"status":"pending","id":self.next_id}), None))
+            }
+            Composer::Cancel(id) => {
+                let restore = self.cancel(id)?;
+                Ok((
+                    json!({"ok":true,"restore_text":restore,"draft_left":restore.is_none()}),
+                    None,
+                ))
+            }
+            Composer::Toggle { id, paused } => Ok((
+                json!({"ok":true,"paused":self.toggle_queued(id, paused)?}),
+                None,
+            )),
+            Composer::SendNow(id) => Ok((
+                json!({"ok":true,"status":"submitted"}),
+                Some(self.prepare_send_now(id)?),
+            )),
+            _ => Err("대기 항목 작업을 확인하세요.".into()),
+        }
+    }
+
     pub fn apply(&mut self, operation: Composer) -> Option<Vec<u8>> {
         self.error = None;
         match operation {
@@ -590,55 +813,23 @@ impl AgentSession {
                     id: self.next_id,
                     text,
                     due_at,
+                    queued_at: now_ms(),
                     paused: false,
                     pasted: false,
+                    edited: false,
                 });
             }
             Composer::Add { .. } => self.error = Some("터미널당 대기 입력은 32개까지 가능합니다."),
             Composer::Cancel(id) => {
-                if self
-                    .queue
-                    .front()
-                    .is_some_and(|item| item.id == id && item.pasted)
-                {
-                    self.draft_submit = None;
-                }
-                self.queue.retain(|item| item.id != id);
+                let _ = self.cancel(id);
             }
-            Composer::Toggle(id) => {
-                if let Some(item) = self
-                    .queue
-                    .iter_mut()
-                    .find(|item| item.id == id && !item.pasted)
-                {
-                    item.paused = !item.paused;
-                }
+            Composer::Toggle { id, paused } => {
+                self.error = self.toggle_queued(id, paused).err();
             }
-            Composer::SendNow(id) => {
-                if self.queue.front().is_some_and(|item| item.pasted) {
-                    self.error = Some("붙여넣은 초안을 먼저 확인한 뒤 다시 보내세요.");
-                    return None;
-                }
-                let Some(index) = self
-                    .queue
-                    .iter()
-                    .position(|item| item.id == id && !item.pasted)
-                else {
-                    self.error = Some("대기 입력을 찾을 수 없습니다.");
-                    return None;
-                };
-                let text = self.queue[index].text.clone();
-                let Some(mut data) = self.paste(&text) else {
-                    self.error =
-                        Some("여러 줄 입력을 즉시 보내려면 에이전트의 붙여넣기 모드가 필요합니다.");
-                    return None;
-                };
-                data.push(b'\r');
-                self.queue.remove(index);
-                self.quota.input(&format!("{text}\n"));
-                self.detector.scheduled_remote_input();
-                return Some(data);
-            }
+            Composer::SendNow(id) => match self.prepare_send_now(id) {
+                Ok(data) => return Some(data),
+                Err(error) => self.error = Some(error),
+            },
             Composer::Insert(text) => {
                 if let Some(bytes) = self.paste(&text) {
                     self.manual(&bytes);
@@ -675,16 +866,14 @@ impl AgentSession {
                 self.draft_submit = None;
                 if let Some(item) = self.queue.pop_front() {
                     self.quota.input(&format!("{}\n", item.text));
+                    self.written_next = Some((item, true));
                 }
                 self.detector.scheduled_remote_input();
                 return Some(vec![b'\r']);
             }
             return None;
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
+        let now = now_ms() as u64;
         if item.pasted
             || item.paused
             || item.due_at.is_some_and(|at| at > now)
@@ -711,6 +900,7 @@ impl AgentSession {
     }
 
     pub fn notify(&mut self, stream: &Channel<Value>) {
+        self.drain_anchors(stream);
         let mut state = self.detector.snapshot();
         state["terminal_ready"] = json!(self.detector.remote_ready());
         state["followup_ready"] = state["terminal_ready"].clone();
@@ -897,6 +1087,56 @@ mod tests {
         assert_eq!(data, Some(b"\x1b[200~second\x1b[201~\r".to_vec()));
         assert_eq!(agent.queue.len(), 1);
         assert_eq!(agent.queue[0].text, "first");
+    }
+
+    #[test]
+    fn queue_action_retries_the_desired_pause_state_without_toggling_again() {
+        let mut agent = AgentSession::new(Launch::Codex, 100, 24).unwrap();
+        agent.apply(Composer::Add {
+            text: "queued".into(),
+            due_at: None,
+        });
+        let id = agent.queue[0].id;
+        for paused in [true, true, false] {
+            let (receipt, output) = agent
+                .queue_action(Composer::Toggle {
+                    id,
+                    paused: Some(paused),
+                })
+                .unwrap();
+            assert_eq!(receipt["paused"], paused);
+            assert_eq!(agent.queue[0].paused, paused);
+            assert!(output.is_none());
+        }
+        assert!(agent
+            .queue_action(Composer::Toggle {
+                id: id + 1,
+                paused: Some(true)
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn cancel_returns_exact_text_only_for_unpasted_items() {
+        let mut agent = AgentSession::new(Launch::Codex, 100, 24).unwrap();
+        let long = "x".repeat(300);
+        for text in [long.as_str(), "second"] {
+            agent.apply(Composer::Add {
+                text: text.into(),
+                due_at: None,
+            });
+        }
+        let (first, second) = (agent.queue[0].id, agent.queue[1].id);
+        assert_eq!(agent.cancel(second).unwrap().as_deref(), Some("second"));
+        // A missing item (already sent or cancelled) is an error, never a restorable success.
+        assert!(agent.cancel(second).is_err());
+        assert!(agent.cancel(999).is_err());
+        agent.queue[0].pasted = true;
+        agent.draft_submit = Some(DraftSubmit::AwaitingEcho(Instant::now()));
+        assert_eq!(agent.cancel(first).unwrap(), None);
+        assert!(agent.draft_submit.is_none());
+        assert!(agent.error.unwrap().contains("남아 있습니다"));
+        assert!(agent.queue.is_empty());
     }
 
     #[test]
@@ -1137,5 +1377,74 @@ mod tests {
         agent.output(b"\x1b]7502;session123;claude;Stop\x07");
         assert_eq!(agent.detector.snapshot()["state"], "done");
         assert_eq!(agent.detector.snapshot()["hook"]["received"], true);
+    }
+
+    #[test]
+    fn saved_inputs_carry_exact_raw_stream_offsets_and_anchor_once() {
+        let mut agent = AgentSession::new(Launch::Claude, 100, 24).unwrap();
+        agent.bind_hook("token".into(), "claude".into());
+        let (sender, mut events) = mpsc::channel(16);
+        agent.history_sink = Some(Box::new(move |input| sender.try_send(input).is_ok()));
+        let prefix = "한글\x1b[2J".as_bytes();
+        agent.output(prefix);
+        assert_eq!(agent.raw_bytes, prefix.len() as u64);
+        let hex = "hi".bytes().map(|b| format!("{b:02x}")).collect::<String>();
+        let frame = format!("\x1b]7502;token;claude;UserPromptSubmit;{hex};5aa68522-d211-4803-b291-357338a846ad;full\x07");
+        agent.output(frame.as_bytes());
+        let row = events.try_recv().unwrap();
+        // The anchor is the stream position before the chunk that displays the prompt.
+        assert_eq!(row["output_offset"], prefix.len());
+        assert_eq!(agent.anchors, [prefix.len() as u64]);
+        assert_eq!(agent.raw_bytes, (prefix.len() + frame.len()) as u64);
+    }
+
+    #[test]
+    fn direct_prompts_are_recorded_and_queue_hook_acknowledgement_is_not_a_second_entry() {
+        let mut agent = AgentSession::new(Launch::Claude, 100, 24).unwrap();
+        agent.bind_hook("token".into(), "claude".into());
+        let (sender, mut events) = mpsc::channel(16);
+        agent.history_sink = Some(Box::new(move |input| sender.try_send(input).is_ok()));
+        let id = "5aa68522-d211-4803-b291-357338a846ad";
+        let frame = |prompt: &str| {
+            let hex = prompt
+                .bytes()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            format!("\x1b]7502;token;claude;UserPromptSubmit;{hex};{id};full\x07")
+        };
+        let prompt = "안녕2";
+        agent.manual(prompt.as_bytes());
+        agent.manual(b"\r");
+        assert!(events.try_recv().is_err(), "no record from raw input");
+        agent.output(frame(prompt).as_bytes());
+        let row = events.try_recv().unwrap();
+        assert_eq!(row["prompt"], prompt);
+        assert_eq!(row["conversation_id"], id);
+        assert!(row["queued_at"].is_null());
+
+        agent.history_acks.expect("/help");
+        agent.apply(Composer::Add {
+            text: prompt.into(),
+            due_at: None,
+        });
+        assert!(agent.apply(Composer::SendNow(1)).is_some());
+        assert!(events.try_recv().is_err(), "write has not yet succeeded");
+        agent.confirm_write();
+        agent.manual(b"\r"); // An unrelated Enter must not discard the queue receipt.
+        agent.output(frame(prompt).as_bytes());
+        let row = events.try_recv().unwrap();
+        assert!(row["queued_at"].is_number());
+        assert!(
+            events.try_recv().is_err(),
+            "matching hook did not duplicate the queue entry"
+        );
+
+        agent.manual(prompt.as_bytes());
+        agent.manual(b"\r");
+        agent.output(frame(prompt).as_bytes());
+        assert!(
+            events.try_recv().is_ok(),
+            "repeating the same prompt is a new entry"
+        );
     }
 }

@@ -590,3 +590,27 @@
   line-height: 16px;
 }
 .account-renewal-badge[hidden] { display: none; }
+
+/* Give each provider one boundary, with lighter separators between accounts. */
+.account-dialog.account-manager .account-overview .quota-provider {
+  flex: none;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-container);
+  background: var(--surface-input);
+}
+.account-dialog.account-manager .account-overview .account-usage-heading {
+  margin-inline: -10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-container) var(--radius-container) 0 0;
+  background: var(--surface-panel);
+}
+.account-dialog.account-manager .account-overview .account-usage-heading strong {
+  margin-inline-end: auto;
+}
+.account-dialog.account-manager .account-overview .account-usage-heading strong svg {
+  color: var(--meter);
+}
+.account-dialog.account-manager .account-overview .quota-provider > .account-manager-hint {
+  margin-block: 10px;
+}

@@ -1,6 +1,6 @@
 [package]
 name = "wincmux-tauri"
-version = "0.2.248"
+version = "0.2.294"
 edition = "2021"
 description = "WinCMux Windows terminal workspace"
 
@@ -12,6 +12,7 @@ members = ["runtime"]
 exclude = ["vendor/vt100-0.18.1"]
 
 [dependencies]
+chrono = "0.4.45"
 tempfile = "3"
 wincmux-runtime = { path = "runtime" }
 tauri = { version = "2", features = ["image-png"] }

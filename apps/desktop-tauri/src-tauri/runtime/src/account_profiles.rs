@@ -15,6 +15,8 @@ pub(crate) struct AccountCatalog {
     entries: HashMap<String, Vec<AccountProfile>>,
     defaults: Vec<(String, String, Option<Uuid>)>,
     fallback: HashMap<String, Option<Uuid>>,
+    #[serde(default)]
+    environment: HashMap<String, String>,
 }
 
 impl AccountCatalog {
@@ -27,7 +29,9 @@ impl AccountCatalog {
             Some((_, _, id)) => *id,
             None => self.fallback.get(provider).copied().flatten(),
         };
-        json!({"profiles_loaded": true, "default_id": default_id, "profiles": self.entries.get(provider).map(Vec::as_slice).unwrap_or_default()})
+        json!({"profiles_loaded": true, "default_id": default_id,
+            "environment_profile": self.environment.get(provider),
+            "profiles": self.entries.get(provider).map(Vec::as_slice).unwrap_or_default()})
     }
 }
 

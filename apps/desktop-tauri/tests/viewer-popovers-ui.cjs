@@ -1,0 +1,117 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+const { until, portNumber, connect } = require('./benchmark.cjs');
+
+async function run() {
+  const root = path.resolve(__dirname, '../../..');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wincmux-viewer-'));
+  const port = await portNumber();
+  const executable = process.env.WINCMUX_VIEWER_TEST_EXE || path.join(root, 'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe');
+  const child = spawn(executable, ['--benchmark-hidden'], {
+    windowsHide: true, stdio: 'ignore', env: {
+      ...process.env,
+      WINCMUX_TAURI_DATA_DIR: path.join(temp, 'data'),
+      WINCMUX_TAURI_PIPE: '\\\\.\\pipe\\wincmux-viewer-' + randomUUID(),
+      WEBVIEW2_USER_DATA_FOLDER: path.join(temp, 'webview'),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1 --disable-renderer-backgrounding --disable-background-timer-throttling`
+    }
+  });
+  let cdp;
+  try {
+    cdp = await connect(port, child);
+    await until(() => cdp.eval('typeof window.wincmuxTerminalLinks === "object" && state.bootstrapReady').catch(() => false), 'main page loaded', 30000);
+    const output = process.env.WINCMUX_VIEWER_SCREENSHOT_DIR;
+    if (output) fs.mkdirSync(output, {recursive:true});
+    const origin = await cdp.eval('location.href');
+    const checkWindow = () => require("./check-hidden-window.cjs")(cdp,child);
+    for (const mode of ['local','ssh','docker']) {
+      const remote = mode !== 'local';
+      if (remote) {
+        const url = new URL('./ssh-workspace.html?mode='+mode, origin).href;
+        await cdp.request('Page.navigate',{url});
+        await until(()=>cdp.eval('location.href==='+JSON.stringify(url)+' && document.readyState==="complete" && !!window.wincmuxBindViewerFilters').catch(()=>false),mode+' load');
+      }
+      await checkWindow();
+      const setup = (remote,width,language) => {
+        const id = name => document.getElementById(name);
+        window.wincmuxI18n.setLanguage(language);
+        const v = id(remote?'remoteViewer':'workspaceViewer');
+        for(let node=v;node;node=node.parentElement) node.hidden=false;
+        if(remote) id('setup').hidden=true;
+        v.style.cssText='position:fixed;z-index:10;top:12px;right:12px;bottom:12px;width:'+width+'px';
+        const show = ids => ids.forEach(key=>{id(key).hidden=false;id(key).disabled=false;});
+        if(remote) {
+          show(['previewHeader','remoteCopyOptions','downloadRemoteFile','searchForm']);
+          id('previewTitle').textContent='.gitignore';
+          id('language').textContent='bash';
+        } else {
+          show(['viewerLanguageSelect','viewerLanguageSearchBtn','viewerFindBar','viewerFolderBar','viewerSearchForm','viewerCopyOptions']);
+          id('viewerLanguageSelect').options[0].textContent=language==='ko'?'언어 자동 · bash':'Automatic · bash';
+          id('viewerPreviewTitle').textContent='.gitignore';
+        }
+        v.querySelector('.viewer-copy-path').textContent='folder/'.repeat(35)+'name.md';
+        v.querySelector('#previewSizeMenu select').value='64';
+        return v.offsetWidth;
+      };
+      const inspect=()=>{
+        const menu=document.querySelector(':popover-open');
+        if(!menu) return {error:'closed'};
+        const b=menu.getBoundingClientRect();
+        const clipped=[...menu.querySelectorAll('input,select,button,label,summary')].filter(el=>{
+          const r=el.getBoundingClientRect();
+          return r.width && (r.left<b.left-1 || r.right>b.right+1);
+        }).map(el=>el.id||el.tagName);
+        const v=menu.closest('section').getBoundingClientRect();
+        const find=document.querySelector('#viewerFindBar');
+        const splitArrows=find && Math.abs(find.querySelector('button').getBoundingClientRect().y-find.querySelector('button:last-child').getBoundingClientRect().y)>1;
+        return {id:menu.id,x:b.x,y:b.y,w:b.width,h:b.height,clipped,overflow:menu.scrollWidth-menu.clientWidth,splitArrows,
+          fitsViewer:b.left>=v.left-1 && b.right<=v.right+1,
+          inside:b.left>=0 && b.top>=0 && b.right<=innerWidth+1 && b.bottom<=innerHeight+1 && b.width>0 && b.height>0};
+      };
+      for(const lang of ['ko','en']) for(const width of [320,524,760]) {
+        await cdp.eval('('+setup+')('+[remote,width,JSON.stringify(lang)].join(',')+')');
+        for(const selector of ['.preview-settings',remote?'#searchOptionsToggle':'#viewerSearchOptionsToggle',remote?'#remoteCopyOptions':'#viewerCopyOptions']){
+          await cdp.eval('document.querySelector('+JSON.stringify(selector)+').click()');
+          await new Promise(resolve=>setTimeout(resolve,100));
+          const info=await cdp.eval('('+inspect+')()');
+          const label=mode+' '+lang+' '+width+' '+selector;
+          if(output && width!==760 && selector==='.preview-settings'){
+            const clip=await cdp.eval('(()=>{const b=document.querySelector(".preview-settings").closest("section").getBoundingClientRect();return {x:b.x,y:b.y,width:b.width,height:Math.min(320,b.height),scale:1}})()');
+            const shot=await cdp.request('Page.captureScreenshot',{format:'png',fromSurface:true,clip});
+            fs.writeFileSync(path.join(output,mode+'-'+lang+'-'+width+'.png'),Buffer.from(shot.data,'base64'));
+          }
+          assert(info.inside && info.overflow<=1 && !info.clipped.length && !info.splitArrows,label+JSON.stringify(info));
+          if(selector==='.preview-settings') assert(info.fitsViewer,label+JSON.stringify(info));
+          await cdp.eval('document.querySelector(":popover-open").hidePopover()');
+        }
+      }
+      await cdp.eval('document.querySelector(".preview-settings").click()');
+      await new Promise(resolve=>setTimeout(resolve,100));
+      await cdp.eval(`(()=>{
+        const v=document.querySelector(".preview-settings").closest("section");
+        v.style.width="320px";
+        v.style.top="calc(100vh - 155px)";
+        v.style.bottom="auto";
+        v.style.height="420px";
+      })()`);
+      await new Promise(resolve=>setTimeout(resolve,180));
+      const flipped=await cdp.eval('('+inspect+')()');
+      const anchor=await cdp.eval('document.querySelector(".preview-settings").getBoundingClientRect().top');
+      assert(flipped.inside && flipped.fitsViewer && flipped.y+flipped.h<=anchor,mode+JSON.stringify({flipped,anchor}));
+      await cdp.request('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+      await cdp.request('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+      await until(()=>cdp.eval('!document.querySelector(":popover-open")'),mode+' Escape closes menu');
+      await checkWindow();
+      console.log(mode+' passed 18 popup checks, live resize, upward placement and Escape');
+    }
+  } finally {
+    cdp?.close();
+    child.kill();
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode=1; });

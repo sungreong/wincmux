@@ -80,7 +80,7 @@
   gap: 5px;
 }
 .composer-entry textarea { min-width: 0; }
-.agent-composer-form .composer-icon-button {
+:is(.agent-composer-form,.composer-queue-row) .composer-icon-button {
   display: inline-grid;
   box-sizing: border-box;
   place-items: center;
@@ -95,7 +95,7 @@
   background: var(--surface-hover);
   border-color: var(--border-default);
 }
-.agent-composer-form :is(.composer-icon-button,.composer-submit,.composer-options button) svg {
+:is(.agent-composer-form,.composer-queue-row) :is(.composer-icon-button,.composer-submit,.composer-options button) svg {
   flex: none;
   width: 16px;
   height: 16px;
@@ -242,6 +242,7 @@
 :where(.account-dialog,dialog form,.workspace-form,.team-controls,.conversation-controls) input:is(:not([type]),[type=text],[type=search],[type=url],[type=password],[type=email]) {
   box-sizing:border-box;min-height:var(--form-control-height);border-radius:var(--form-control-radius);
 }
+.conversation-resume[aria-disabled="true"] { color: var(--text-secondary); cursor: default; }
 .team-controls button,.team-controls input[type=search],
 .workspace-form input,.workspace-form .workspace-icon-btn,
 #targetForm :is(input,button),#workspaceCloneForm button {
@@ -411,4 +412,78 @@ button.mode-segment .mode-label { overflow: hidden; text-overflow: ellipsis; }
 @media (forced-colors: active) {
   button.mode-segment:is(#terminalMode, #teamMode) { border-color: ButtonText; color: ButtonText; background: ButtonFace; }
   button.mode-segment:is(#terminalMode, #teamMode)[aria-pressed="true"] { border-color: Highlight; color: HighlightText; background: Highlight; forced-color-adjust: none; }
+}
+
+.composer-queue-row {display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;font-size:var(--type-label);}
+.composer-queue-row > span {flex:1 1 0;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+@container (max-width: 240px) {
+  .composer-queue-row > span {flex-basis:100%;}
+}
+@container followup-queue (max-width:420px) {
+  .composer-queue-row > span {flex-basis:100%;}
+}
+
+.attachmentPreview {
+  margin: auto;
+  padding: 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-dialog);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+}
+.attachmentPreview::backdrop { background: var(--backdrop); }
+:is(#terminalImages,.terminalImages):not([hidden]) {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px;
+}
+:is(#attachmentPreview,.attachmentPreview)[open] {
+  width: fit-content;
+  min-width: min(420px,96vw);
+  max-width: 96vw;
+  max-height: 96vh;
+  padding: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: var(--shadow-menu);
+}
+:is(#attachmentPreview,.attachmentPreview) img {
+  display: block;
+  width: 100%;
+  max-width: 90vw;
+  height: auto;
+  max-height: min(76vh,calc(96vh - 126px));
+  object-fit: contain;
+  margin: auto;
+  background: var(--surface-terminal);
+}
+:is(#terminalImages,.terminalImages) .attachment-tile {
+  position: relative;
+  padding: 4px 5px 0 0;
+  flex: none;
+}
+:is(#terminalImages,.terminalImages) .attachment-preview {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  overflow: hidden;
+  border-radius: var(--radius-control);
+}
+:is(#terminalImages,.terminalImages) img { display: block; width: 72px; height: 52px; object-fit: contain; }
+:is(#terminalImages,.terminalImages) .attachment-remove {
+  position: absolute;
+  right: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
 }

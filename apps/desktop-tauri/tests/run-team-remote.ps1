@@ -1,4 +1,4 @@
-param([switch]$CursorChat)
+param([switch]$CursorChat, [switch]$LiveScope)
 $ErrorActionPreference = "Stop"
 $fixture = "wincmux-team-" + [guid]::NewGuid().ToString("N")
 $keyPath = Join-Path ([IO.Path]::GetTempPath()) ($fixture + ".key")
@@ -27,6 +27,8 @@ cp /tmp/fixture-key.pub /root/.ssh/authorized_keys
   $env:WINCMUX_TEAM_HOOK_TEST = "1"
   if ($CursorChat) {
     node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs"
+  } elseif ($LiveScope) {
+    node --experimental-websocket "$PSScriptRoot/team-view-ui.cjs" --remote-live-scope
   } else {
     npm run test:team
   }

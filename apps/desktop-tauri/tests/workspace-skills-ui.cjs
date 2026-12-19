@@ -136,7 +136,7 @@ async function run() {
     assert.equal(await page.eval(`(() => {
       const panes=[...document.querySelectorAll('.pane-group-root:not([hidden]) .pane')];
       panes[0].querySelector('.remote-pane-actions [data-action=more]').click();
-      [...document.querySelectorAll('button')].find(button=>button.checkVisibility() && /^(터미널 이동|Move terminal)$/.test(button.textContent.trim())).click();
+      document.querySelector('.terminal-context-menu:popover-open [data-action=movePane][data-shortcut]').click();
       if (!panes[0].classList.contains('pane-move-source')) return false;
       const rect=panes[1].getBoundingClientRect();
       panes[1].dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:rect.left+rect.width/2,clientY:rect.top+3}));
@@ -147,7 +147,7 @@ async function run() {
     assert.equal(await page.eval(`(() => {
       const source=document.querySelector('.pane-group-root:not([hidden]) .pane');
       source.querySelector('.remote-pane-actions [data-action=more]').click();
-      [...document.querySelectorAll('button')].find(button=>button.checkVisibility() && /^(터미널 이동|Move terminal)$/.test(button.textContent.trim())).click();
+      document.querySelector('.terminal-context-menu:popover-open [data-action=movePane][data-shortcut]').click();
       document.querySelector('#paneGroupTabs > button:last-child').click();
       return document.querySelectorAll('#paneGroupTabs .pane-group-tab').length===2
         && document.querySelector('.pane-group-root:not([hidden])').contains(source)

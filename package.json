@@ -1,6 +1,6 @@
 {
   "name": "wincmux",
-  "version": "0.2.248",
+  "version": "0.2.294",
   "private": true,
   "description": "WinCMux Windows terminal workspace powered by Tauri and Rust",
   "scripts": {
@@ -10,6 +10,7 @@
     "pretest": "node apps/desktop-tauri/scripts/build-runtime.mjs",
     "test": "node --test apps/desktop-tauri/tests/adapter.test.cjs apps/desktop-tauri/tests/output-resize.test.cjs apps/desktop-tauri/tests/launch-profiles.test.cjs apps/desktop-tauri/tests/conversations.test.cjs apps/desktop-tauri/tests/workspace-folder-groups.test.cjs apps/desktop-tauri/tests/terminal-links.test.cjs apps/desktop-tauri/tests/terminal-renderer.test.cjs apps/desktop-tauri/tests/terminal-scroll-jump.test.cjs apps/desktop-tauri/tests/remote-agent-composer.test.cjs apps/desktop-tauri/tests/remote-shell-composer.test.cjs apps/desktop-tauri/tests/remote-terminal-clipboard.test.cjs apps/desktop-tauri/tests/ui-toast.test.cjs && cargo test --locked --offline --release --workspace --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml",
     "lint": "node apps/desktop-tauri/scripts/check-renderer-syntax.mjs && cargo fmt --all --check --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml",
+    "test:screens": "node apps/desktop-tauri/tests/screen-audit.cjs",
     "test:ui": "node --experimental-websocket apps/desktop-tauri/tests/benchmark.cjs",
     "test:rendering": "node --experimental-websocket apps/desktop-tauri/tests/rendering.cjs",
     "test:accounts": "node --experimental-websocket apps/desktop-tauri/tests/account-profiles-ui.cjs",
@@ -22,9 +23,11 @@
     "test:reminders": "node --experimental-websocket apps/desktop-tauri/tests/reminders.cjs",
     "test:conversations": "node --experimental-websocket apps/desktop-tauri/tests/conversations.cjs",
     "test:sidebar": "node --experimental-websocket apps/desktop-tauri/tests/workspace-sidebar.cjs",
-    "test:team": "node --test apps/desktop-tauri/tests/team-inventory.test.cjs && node --experimental-websocket apps/desktop-tauri/tests/team-view-ui.cjs",
+    "test:team:return": "node --experimental-websocket apps/desktop-tauri/tests/team-view-ui.cjs --empty-return && node --experimental-websocket apps/desktop-tauri/tests/team-view-ui.cjs --empty-return --dormant",
+    "test:team": "node --test apps/desktop-tauri/tests/team-inventory.test.cjs && npm run test:team:return && node --experimental-websocket apps/desktop-tauri/tests/team-view-ui.cjs",
     "test:reminder-runtime": "node --test apps/desktop-tauri/tests/reminder-runtime.test.cjs",
     "package:win": "cd apps/desktop-tauri && tauri build --bundles nsis",
+    "postpackage:win": "node apps/desktop-tauri/scripts/store-installer.mjs",
     "test:runtime": "node --test apps/desktop-tauri/tests/runtime.test.cjs apps/desktop-tauri/tests/agent-hooks.test.cjs bridge/mcp/live.test.cjs",
     "mcp:server": "node bridge/mcp/server.cjs",
     "test:mcp": "node --test bridge/mcp/server.test.cjs",

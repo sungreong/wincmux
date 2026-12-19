@@ -102,7 +102,7 @@
     const showFailure = (error) => {
       const reason = String(error?.message ?? error);
       errorText.textContent = reason;
-      prompt.value = `WinCMux에서 ${name} 훅을 등록하려고 했지만 실패했습니다.\n워크스페이스: ${workspace.path}\n설정 파일: ${relative}\n오류: ${reason}\n기존 설정과 다른 훅을 보존하면서 등록 실패 원인을 확인하고, 이 워크스페이스에 WinCMux 상태 감지 훅을 추가해 주세요. 수정 후 설정 파일과 등록된 이벤트를 확인해 주세요.`;
+      prompt.value = window.wincmuxI18n.language === 'en' ? `WinCMux could not register ${name} hooks.\nWorkspace: ${workspace.path}\nSettings: ${relative}\nError: ${reason}\nDiagnose the failure and register WinCMux status hooks for this workspace while preserving existing settings and hooks. Verify the configuration and registered events.` : `WinCMux에서 ${name} 훅을 등록하려고 했지만 실패했습니다.\n워크스페이스: ${workspace.path}\n설정 파일: ${relative}\n오류: ${reason}\n기존 설정과 다른 훅을 보존하면서 등록 실패 원인을 확인하고, 이 워크스페이스에 WinCMux 상태 감지 훅을 추가해 주세요. 수정 후 설정 파일과 등록된 이벤트를 확인해 주세요.`;
       errorBox.hidden = false;
       statusLine.textContent = `${name} 작업 요약 비활성 · 훅 등록을 다시 시도하거나 아래 문제 해결 프롬프트를 복사할 수 있습니다.`;
       setStatus(`${name} Hook 등록 실패: ${reason}`, true);

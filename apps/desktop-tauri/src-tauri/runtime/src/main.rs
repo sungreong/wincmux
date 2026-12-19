@@ -80,6 +80,11 @@ async fn run() -> Result<()> {
                     .await
                     {
                         let field = wincmux_runtime::providers::excerpt_field(event);
+                        let prompt = (signal == "UserPromptSubmit")
+                            .then(|| field.and_then(|name| payload[name].as_str()))
+                            .flatten()
+                            .filter(|prompt| !prompt.trim().is_empty())
+                            .map(wincmux_runtime::input_history::bounded_prompt);
                         let excerpt = args
                             .iter()
                             .any(|a| a == "--work-report")
@@ -99,6 +104,9 @@ async fn run() -> Result<()> {
                         let _ = tokio::time::timeout(Duration::from_secs(2), connection.request("agent.hook", json!({
                             "session_id":sid,"token":token,"provider":provider,"event":signal,
                             "agent_id":agent_id,"turn_id":turn_id,"excerpt":excerpt,
+                            "submitted_prompt":prompt.map(|(text, _)| text),
+                            "prompt_truncated":prompt.is_some_and(|(_, truncated)| truncated),
+                            "input_event_id":prompt.map(|_| wincmux_runtime::store::id()),
                             "hook_pid":std::process::id(),"hook_started":hook_process.map(|p| p.started)
                         }))).await;
                     }

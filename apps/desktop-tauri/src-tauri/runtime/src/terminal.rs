@@ -101,6 +101,11 @@ impl History {
         self.end
     }
 
+    pub fn mark_input(&mut self) -> usize {
+        self.screen.mark_input(self.end);
+        self.end
+    }
+
     pub fn read(&mut self, limit: usize) -> (String, usize) {
         let from = self.read_at.max(self.start);
         let result = self.slice(from, from.saturating_add(limit));

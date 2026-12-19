@@ -69,7 +69,7 @@ async function run() {
     assert.equal(await cdp.eval('document.getElementById("reminderEditor").elements.due.value'),'');
     assert.ok(Number.isSafeInteger(unknown.observed_at));
     assert.ok((await cdp.eval('document.getElementById("reminderSource").textContent')).includes('감지 '));
-    const artifacts=path.join(root,'artifacts','reminders');fs.mkdirSync(artifacts,{recursive:true});
+    const artifacts=process.env.WINCMUX_VIEWER_SCREENSHOT_DIR || path.join(root,'artifacts','reminders');fs.mkdirSync(artifacts,{recursive:true});
     const capture=async name=>{const p=await cdp.request('Page.captureScreenshot',{format:'png',fromSurface:true});fs.writeFileSync(path.join(artifacts,name),Buffer.from(p.data,'base64'));};
     await capture('reminder-settings.png');
     await cdp.eval('document.querySelector(\'#reminderDialog [data-minutes="30"]\').click()');await submit();

@@ -9,20 +9,38 @@
   padding: 4px;
   overflow: auto;
   color: var(--text-primary);
-  background: var(--surface-panel);
+  background: var(--surface-input);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   box-shadow: 0 8px 24px #0008;
 }
 .terminal-context-menu button {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
   width: 100%;
-  min-height: 30px;
+  min-height: 32px;
   padding: 4px 9px;
   text-align: start;
   white-space: normal;
   border: 1px solid transparent;
   background: transparent;
+}
+.terminal-context-menu .pane-btn-icon-svg { display: flex; flex: none; opacity: .9; }
+.terminal-context-menu .pane-btn-icon-svg svg { width: 18px; height: 18px; stroke-width: 1.8; }
+.terminal-context-menu .pane-btn-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.terminal-context-menu .pane-btn-shortcut {
+  display: inline-flex;
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+  font: var(--type-caption)/1 "Cascadia Mono", Consolas, monospace;
+  white-space: nowrap;
+}
+@media (max-width: 300px) {
+  .terminal-context-menu button[data-shortcut] { flex-wrap: wrap; }
+  .terminal-context-menu button[data-shortcut] .pane-btn-label { flex-basis: 65%; }
 }
 .terminal-context-menu button:focus-visible,
 .terminal-context-menu button:hover { background: var(--surface-hover); }

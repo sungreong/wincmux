@@ -9,6 +9,10 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
+    pub(super) fn fingerprints(&self) -> &BTreeMap<String, String> {
+        &self.hashes
+    }
+
     fn new() -> Self {
         Self {
             size: 0,

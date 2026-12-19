@@ -6,7 +6,12 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use wincmux_runtime::pipe::open_user_pipe;
 
 pub fn serve(app: AppHandle, core_pipe: &str) -> io::Result<()> {
-    let name = format!("{core_pipe}-skills");
+    listen(app.clone(), format!("{core_pipe}-skills"), false)?;
+    listen(app, format!("{core_pipe}-images"), true)
+}
+
+fn listen(app: AppHandle, name: String, images: bool) -> io::Result<()> {
+    let limit = if images { 28 * 1024 * 1024 } else { 16384 };
     let mut server = open_user_pipe(&name, true)?;
     tauri::async_runtime::spawn(async move {
         while server.connect().await.is_ok() {
@@ -19,20 +24,24 @@ pub fn serve(app: AppHandle, core_pipe: &str) -> io::Result<()> {
                 let mut line = Vec::new();
                 let mut reader = BufReader::new(stream);
                 let read = tokio::time::timeout(
-                    Duration::from_secs(5),
-                    (&mut reader).take(16385).read_until(b'\n', &mut line),
+                    Duration::from_secs(if images { 30 } else { 5 }),
+                    (&mut reader).take(limit + 1).read_until(b'\n', &mut line),
                 )
                 .await;
-                if !matches!(read, Ok(Ok(1..=16384))) || line.last() != Some(&b'\n') {
+                if !matches!(read, Ok(Ok(n)) if n as u64 <= limit) || line.last() != Some(&b'\n') {
                     return;
                 }
                 let request = serde_json::from_slice::<Value>(&line);
                 let response = match request {
-                    Ok(request) => match dispatch(&app, request).await {
+                    Ok(request) => match if images {
+                        crate::mcp_images::dispatch(&app, request).await
+                    } else {
+                        dispatch(&app, request).await
+                    } {
                         Ok(result) => json!({"id":1,"result":result}),
                         Err(error) => json!({"id":1,"error":{"message":error}}),
                     },
-                    Err(_) => json!({"id":1,"error":{"message":"Invalid skill request."}}),
+                    Err(_) => json!({"id":1,"error":{"message":"Invalid MCP request."}}),
                 };
                 let encoded = response.to_string() + "\n";
                 let _ = tokio::time::timeout(
@@ -56,6 +65,8 @@ async fn dispatch(app: &AppHandle, request: Value) -> Result<Value, String> {
         args["operation"].as_str(),
         Some(
             "list"
+                | "read-installed"
+                | "library-document"
                 | "group-list"
                 | "group-apply"
                 | "library-list"
@@ -77,7 +88,13 @@ async fn dispatch(app: &AppHandle, request: Value) -> Result<Value, String> {
         .as_str()
         .ok_or("Choose a workspace.")?;
     let library = app.state::<Arc<Desktop>>().skill_library_root();
-    let mut result = if id.starts_with("remote:") {
+    let mut result = if id == "library"
+        && matches!(
+            args["operation"].as_str(),
+            Some("library-list" | "library-document")
+        ) {
+        workspace_skills::local_action(library.clone(), library, args).await?
+    } else if id.starts_with("remote:") {
         let (host, project) = app.state::<WorkspaceWindows>().skill_target(id).await?;
         workspace_skills::remote_action(host, project, library, args).await?
     } else {

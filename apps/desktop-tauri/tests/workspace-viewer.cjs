@@ -814,7 +814,10 @@ async function run() {
     await until(() => cdp.eval('document.querySelector("#viewerPreview iframe")?.srcdoc.includes("HTML preview")'), 'HTML preview');
     await capture('html-viewer.png');
     await cdp.eval(`document.querySelector('#viewerTree button[title="large-page.html"]').click()`);
-    await until(() => cdp.eval('document.getElementById("viewerPreview").textContent.includes("8MB")'), 'large HTML limit');
+    await until(() => cdp.eval('document.getElementById("viewerPreview").textContent.includes("8MB")'), 'large HTML limit').catch(async error => {
+      throw new Error(error.message + ' ' + JSON.stringify(await cdp.eval('({limit:document.querySelector("#viewerPreviewLimit").value,title:document.querySelector("#viewerPreviewTitle").textContent,body:document.querySelector("#viewerPreview").textContent.slice(0,200),message:document.querySelector("#viewerMessage").textContent})')));
+    });
+    assert.equal(await cdp.eval('document.getElementById("previewSizeMenu").matches(":popover-open")'), true);
     await cdp.eval('document.getElementById("viewerPreviewLimit").value="16";document.getElementById("viewerPreviewLimit").dispatchEvent(new Event("change"))');
     await until(() => cdp.eval('document.querySelector("#viewerPreview iframe")?.srcdoc.includes("Large HTML preview")'), 'expanded HTML preview');
     await capture('large-html-viewer.png');
@@ -904,7 +907,12 @@ async function run() {
     await cdp.eval('document.getElementById("viewerAgentHookRegister").click()');
     await until(() => fs.existsSync(path.join(project, '.codex', 'hooks.json')), 'Codex hook registration');
     await until(() => cdp.eval(`document.getElementById('viewerAgentHookStatus').textContent.includes('등록됨') && !!document.querySelector('#viewerAgentList button[title=".codex/hooks.json"]')`), 'Codex hook status and file');
-    await cdp.eval(`document.querySelector('#viewerAgentList button[title=".codex/hooks.json"]').click()`);
+    await until(() => cdp.eval(`(() => {
+      const row = document.querySelector('#viewerAgentList button[title=".codex/hooks.json"]');
+      if (!row) return false;
+      row.click();
+      return true;
+    })()`), 'select refreshed .codex/hooks.json');
     await until(() => cdp.eval('document.getElementById("viewerPreview").textContent.includes("UserPromptSubmit")'), 'Codex hook preview');
     await cdp.eval('document.getElementById("viewerClaudeTab").click()');
     await until(() => cdp.eval(`document.getElementById('viewerAgentHookStatus').textContent.includes('Claude 훅') && !!document.querySelector('#viewerAgentList button[title=".claude/settings.json"]')`), 'Claude settings tab');
@@ -915,7 +923,12 @@ async function run() {
     await cdp.eval('document.getElementById("viewerAgentHookRegister").click()');
     await until(() => fs.existsSync(path.join(project, '.claude', 'settings.local.json')), 'Claude hook registration');
     await until(() => cdp.eval(`document.getElementById('viewerAgentHookStatus').textContent.includes('등록됨') && !!document.querySelector('#viewerAgentList button[title=".claude/settings.local.json"]')`), 'Claude hook status and file');
-    await cdp.eval(`document.querySelector('#viewerAgentList button[title=".claude/settings.local.json"]').click()`);
+    await until(() => cdp.eval(`(() => {
+      const row = document.querySelector('#viewerAgentList button[title=".claude/settings.local.json"]');
+      if (!row) return false;
+      row.click();
+      return true;
+    })()`), 'select refreshed .claude/settings.local.json');
     await until(() => cdp.eval('document.getElementById("viewerPreview").textContent.includes("PermissionRequest")'), 'Claude hook preview');
     await cdp.eval('openWsInfoPanel(selectedWorkspace(), document.getElementById("workspaceViewerBtn"))');
     await clickQuick('Input Assets');

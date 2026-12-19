@@ -25,7 +25,32 @@ async function run() {
     await until(() => cdp.eval('typeof state!=="undefined" && state.bootstrapReady===true'), 'app bootstrap');
     const ws = await cdp.eval(`rpc('workspace.create',${JSON.stringify({ name: 'Korean shell test', path: temp, backend: 'custom' })})`);
     await cdp.eval(`loadWorkspaces().then(()=>switchWorkspace(${JSON.stringify(ws.workspace.id)}))`);
-    const pane = await cdp.eval('state.selectedPaneId');
+    const pane = await cdp.eval(`(async()=>{
+      const previous=state.workspaces.find(item=>item.id!==state.selectedWorkspaceId);
+      if (!previous) throw Error("Need a second workspace to verify overlapping transitions");
+      await switchWorkspace(previous.id);
+      const original=rpc;
+      let release, received;
+      const gate=new Promise(resolve=>{release=resolve});
+      const listReady=new Promise(resolve=>{received=resolve});
+      rpc=async(method,params)=>{
+        const response=await original(method,params);
+        if(method==="workspace.list"){received();await gate;}
+        return response;
+      };
+      try {
+        handleStreamEvent({method:"workspace.list_changed"});
+        await listReady;
+        const switching=switchWorkspace(${JSON.stringify(ws.workspace.id)});
+        const expected=workspaceTransition.transitionSeq;
+        release();
+        await switching;
+        await new Promise(resolve=>requestAnimationFrame(()=>resolve()));
+        if(workspaceTransition.transitionSeq!==expected)throw Error("Duplicate workspace switch after list refresh");
+        if(!leafPanes().some(p=>p.pane_id===state.selectedPaneId))throw Error("Selection is outside current workspace");
+        return state.selectedPaneId;
+      }finally{release();rpc=original;}
+    })()`);
     const sid = await cdp.eval(`startSessionForPane(${JSON.stringify(pane)},${JSON.stringify({ cmd: 'powershell.exe', args: ['-NoLogo', '-NoProfile'], cwd: temp, focusTerm: false })})`);
     const selector = `.pane-shell-composer input`;
     await until(() => cdp.eval(`Boolean(document.querySelector(${JSON.stringify(selector)})?.offsetParent)`), 'local shell input');

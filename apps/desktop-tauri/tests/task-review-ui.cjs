@@ -1,0 +1,101 @@
+const assert = require("node:assert/strict");
+const {randomUUID} = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const {until} = require("./benchmark.cjs");
+
+module.exports = async function checkTasks(main,page,mode,workspace,otherPath) {
+  const local = mode === "local";
+  const rpc = (method,args) => main.eval("rpc("+JSON.stringify(method)+","+JSON.stringify(args)+")");
+  const register = async () => {
+    const name = "WinTodoList";
+    if (local) return (await rpc("workspace.create",{name,path:otherPath,backend:"custom"})).workspace.id;
+    const id = "remote:"+mode+":"+randomUUID();
+    await rpc("remote_project.register",{id,backend:mode,path:otherPath,name});
+    return id;
+  };
+  const other = await register();
+  const push = async (ws,i,kind="task_done") => (await rpc("notify.push",{
+    workspace_id:ws,kind,title:"Result "+i,dedup_key:randomUUID(),
+    task_report:{agent:i%2?"codex":"claude",request:"파일과 작업 목록을 확인해 주세요.",
+      result:"확인한 항목 "+i+" · 변경 내용을 저장하고 검사 결과를 정리했습니다. 긴 문장과 폴더 경로가 있을 때도 확인 버튼을 사용할 수 있습니다."}
+  })).notification.id;
+  const isRead = async id => Boolean((await rpc("notify.get",{notification_id:id})).notification.read_at);
+  const sel = ".task-history:not([hidden]) ";
+  const click = async selector => {
+    const node="document.querySelector("+JSON.stringify(sel+selector)+")";
+    await until(()=>page.eval("!!"+node+" && !"+node+".disabled"),selector);
+    await page.eval(node+".click()");
+  };
+  const count = selector=>page.eval("document.querySelectorAll("+JSON.stringify(sel+selector)+").length");
+  const waitCount = (selector,n)=>until(async()=>await count(selector)===n,mode+" "+selector+" "+n);
+  const capture=async name=>{
+    const dir=process.env.WINCMUX_VIEWER_SCREENSHOT_DIR;
+    if (!dir) return;
+    fs.mkdirSync(dir,{recursive:true});
+    const clip=await page.eval('(()=>{const b=document.querySelector("#notificationPanel,#workspaceAlertDialog").getBoundingClientRect();return {x:b.x,y:b.y,width:b.width,height:Math.min(760,b.height),scale:1}})()');
+    const shot=await page.request("Page.captureScreenshot",{format:"png",clip});
+    fs.writeFileSync(path.join(dir,mode+"-"+name+".png"),Buffer.from(shot.data,"base64"));
+  };
+  const first = await push(workspace,0);
+  const second = await push(workspace,1);
+  const pending = await push(workspace,2,"assistant_prompt");
+  const oldest = await push(other,3);
+  for(let i=4;i<55;i++) await push(other,i);
+  await page.eval('window.wincmuxI18n.setLanguage("ko",false);if(document.getElementById("workspaceAlertDialog") && !document.getElementById("workspaceAlertDialog").open) document.getElementById("workspaceAlerts").click();document.querySelector("#activityPicker button:nth-child(2)").click()');
+  await waitCount("article",2);
+  await click(".task-actions .task-read");
+  await waitCount("article[data-unread=true]",1);
+  assert.notEqual(await isRead(first),await isRead(second));
+  await click(".task-scope [data-value=all]");
+  await waitCount("article",50);
+  await capture("days");
+  await click(".task-more:not([hidden])");
+  await waitCount("article",54);
+  await click(".task-grouping [data-value=workspace]");
+  await waitCount(".task-group",2);
+  await waitCount("article",50);
+  await click(".task-toggle[aria-expanded=true]");
+  await capture("workspaces");
+  await click(".task-group:first-child .task-heading .task-read");
+  await until(()=>isRead(oldest),"group read includes the second page");
+  assert.notEqual(await isRead(first),await isRead(second));
+  const undo = ".history-hide-feedback:not([hidden]) button";
+  await click(".task-group:first-child .task-heading .history-hide");
+  await waitCount(".task-group",1);
+  await until(()=>page.eval('document.querySelector(".task-total").textContent==="2건"'),"other workspace retained");
+  await click(undo);
+  await waitCount(".task-group",2);
+  await click(".task-grouping [data-value=all]");
+  await waitCount("article",50);
+  await capture("delete");
+  await click(".task-clear-read");
+  await waitCount("article",1);
+  assert.equal(await count("article[data-unread=true]"),1);
+  assert.equal(await isRead(pending),false);
+  await click(undo);
+  await waitCount("article",50);
+  await click(".task-filter input");
+  await waitCount("article",1);
+  await click(".task-read-all");
+  await until(async()=>await isRead(first)&&await isRead(second),"all completed tasks read");
+  await waitCount("article",0);
+  assert.equal(await isRead(pending),false);
+  await click(".task-filter input");
+  await waitCount("article",50);
+  await click(".task-more:not([hidden])");
+  await waitCount("article",54);
+  assert.equal(await count("article[data-unread=true]"),0);
+  await capture("all");
+  await click(".task-clear-read");
+  await waitCount(".task-group",0);
+  await until(()=>page.eval('!!document.querySelector(".task-status").textContent && !document.querySelector(".task-status").textContent.includes("…")'),"empty after deletion");
+  await click(undo);
+  await waitCount("article",50);
+  assert.equal(await isRead(pending),false);
+  await page.eval('window.wincmuxI18n.setLanguage("en",false);document.getElementById("rightResizeHandle").dispatchEvent(new KeyboardEvent("keydown",{key:"Home"}))');
+  await waitCount("article",50);
+  assert.equal(await page.eval('(()=>{const v=document.querySelector(".task-history");return v.scrollWidth<=v.clientWidth+1 && v.querySelector(".task-controls").scrollWidth<=v.clientWidth+1})()'),true);
+  await capture("narrow");
+  console.log(mode,"54 tasks, individual, group and scope read, pagination, filter, delete, undo and pending prompt passed");
+};

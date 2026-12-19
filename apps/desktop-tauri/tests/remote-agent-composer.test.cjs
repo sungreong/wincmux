@@ -14,7 +14,7 @@ class Element {
     this.classList = { add() {} };
   }
   append(...children) { this.children.push(...children); }
-  focus() {}
+  focus() { this.focused = true; }
   hidePopover() {}
   remove() { this.removed = true; }
   setAttribute(name, value) { this[name] = value; }
@@ -24,16 +24,16 @@ class Element {
   dispatchEvent(event) { this.listeners[event.type]?.(event); }
 }
 
-function composer(seed, provider = 'codex') {
+function composer(seed, provider = 'codex', respond = () => undefined) {
   const window = { addEventListener() {} };
   const document = { createElement: tag => new Element(tag), createTextNode: textContent => ({ textContent }),
     querySelectorAll: () => [], documentElement: { lang:'ko' } };
   const entries = new Map();
   if (seed) entries.set('wincmux.agent-command-input.v1', JSON.stringify(seed));
   const localStorage = { getItem:key => entries.get(key) ?? null, setItem:(key,value) => entries.set(key,value) };
-  const context = { window, document, localStorage, Event: class { constructor(type) { this.type = type; } } };
+  const context = { window, document, localStorage, queueMicrotask, Event: class { constructor(type) { this.type = type; } } };
   window.wincmuxProviders = require('../src-tauri/runtime/src/providers/catalog.json');
-  for (const file of ['pane-icons.js', 'agent-command-input.js', 'remote-agent-composer.js']) {
+  for (const file of ['pane-icons.js', 'composer-queue.js', 'agent-command-input.js', 'remote-agent-composer.js']) {
     vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../renderer', file), 'utf8'), context);
   }
   const calls = [];
@@ -45,7 +45,7 @@ function composer(seed, provider = 'codex') {
     buttons.push(element);
     return element;
   };
-  return { view:window.wincmuxRemoteComposer((action, payload) => { calls.push([action,payload]); return Promise.resolve(); }, button, provider), calls, buttons, entries, commandsApi:window.wincmuxAgentCommandInput };
+  return { view:window.wincmuxRemoteComposer((action, payload) => { calls.push([action,payload]); try { return Promise.resolve(respond(action, payload)); } catch (error) { return Promise.reject(error); } }, button, provider), calls, buttons, entries, commandsApi:window.wincmuxAgentCommandInput };
 }
 
 function childOf(node, className) {
@@ -197,6 +197,32 @@ test('queued remote message has a send now action while the agent is working', (
   assert.equal(sendNow.disabled, true);
 });
 
+test('remote queue reports pause and send only after a terminal receipt', async () => {
+  const replies = [];
+  const {view, buttons} = composer(undefined, 'codex', () => new Promise(resolve => replies.push(resolve)));
+  const queue = childOf(view.panel, 'remote-composer-queue');
+  const message = childOf(view.panel, 'remote-composer-message');
+  const item = {id:7, preview:'scheduled prompt', paused:false, pasted:false};
+  view.update({state:'working', queue:[item]});
+  const pause = buttons.find(control => control.label === '일시 정지');
+  const paused = pause.click();
+  pause.click();
+  assert.equal(replies.length, 1);
+  assert.equal(message.textContent, '');
+  replies.shift()({ok:true, paused:true});
+  await paused;
+  assert.match(message.textContent, /일시 정지했습니다/);
+  assert.match(queue.children[0].children[0].textContent, /일시 정지/);
+  const send = buttons.filter(control => control.label === '↑ 지금 보내기').at(-1);
+  const sent = send.click();
+  assert.equal(queue.children.length, 1);
+  replies.shift()({ok:true, status:'submitted'});
+  await sent;
+  view.update({state:'working', queue:[]});
+  assert.equal(queue.children.length, 0);
+  assert.match(message.textContent, /에이전트 수신은 확인되지 않았습니다/);
+});
+
 test('send label follows prompt readiness and waiting messages', () => {
   const { view, buttons } = composer();
   const submit = buttons.find(item => item.label === '전송 / 대기열');
@@ -216,4 +242,69 @@ test('a draft asks for review only when submission is no longer pending', () => 
   assert.match(queue.children[0].children[0].textContent, /^초안 확인/);
   view.update({ queue: [] });
   assert.equal(childOf(view.panel, 'composer-queue').hidden, true);
+});
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const cancelledRows = queue => queue.children.filter(item => item.className?.includes('composer-cancelled-row'));
+const find = (queue, name) => queue.children.find(item => item.className?.includes(name));
+
+test('a confirmed cancel restores the exact text without overwriting a draft', async () => {
+  const full = `long ${'x'.repeat(200)} tail`;
+  const { view, buttons } = composer(undefined, 'codex', action => action === 'agent-cancel' ? { ok:true, restore_text:full, draft_left:false } : undefined);
+  const queue = childOf(view.panel, 'remote-composer-queue');
+  view.update({ state:'working', queue:[{ id:3, preview:full.slice(0, 100), paused:false, pasted:false }] });
+  const cancel = buttons.find(item => item.label === '취소');
+  assert.match(cancel['aria-label'], /^취소: long x+…$/);
+  cancel.click();
+  await tick();
+  view.update({ state:'working', queue:[] });
+  assert.equal(childOf(view.panel, 'composer-queue').hidden, false);
+  const [row] = cancelledRows(queue);
+  const [, restore] = row.children;
+  const textarea = childOf(view.panel, 'composer-entry').children[0];
+  textarea.value = 'existing draft';
+  restore.click();
+  assert.equal(textarea.value, 'existing draft');
+  assert.match(find(queue, 'composer-cancelled-note').textContent, /덮어쓰지 않았습니다/);
+  textarea.value = '';
+  restore.click();
+  assert.equal(textarea.value, full, 'full text, not the 100 char preview');
+  assert.equal(cancelledRows(queue).length, 0);
+});
+
+test('cancel without backend confirmation or original text never creates a restore entry', async () => {
+  for (const [respond, expectMessage] of [
+    [() => { throw Error('이미 전송되었거나 취소된 대기 입력입니다.'); }, /이미 전송/],
+    [() => ({ ok:true, restore_text:null, draft_left:true }), /붙여넣은 초안/],
+    [() => ({ ok:true }), null]
+  ]) {
+    const { view, buttons } = composer(undefined, 'codex', respond);
+    const queue = childOf(view.panel, 'remote-composer-queue');
+    view.update({ state:'working', queue:[{ id:4, preview:'preview only', pasted:false }] });
+    buttons.find(item => item.label === '취소').click();
+    await tick();
+    const message = childOf(view.panel, 'remote-composer-message');
+    if (expectMessage) assert.match(message.textContent, expectMessage);
+    view.update({ state:'working', queue:[] });
+    assert.equal(cancelledRows(queue).length, 0);
+  }
+});
+
+test('cancelled history keeps all drafts and moves focus after deleting', async () => {
+  let n = 0;
+  const { view, buttons } = composer(undefined, 'codex', action => action === 'agent-cancel' ? { ok:true, restore_text:`text ${++n}` } : undefined);
+  const queue = childOf(view.panel, 'remote-composer-queue');
+  for (let i = 1; i <= 6; i++) {
+    view.update({ state:'working', queue:[{ id:i, preview:`p${i}`, pasted:false }] });
+    buttons.filter(item => item.label === '취소').at(-1).click();
+    await tick();
+  }
+  view.update({ state:'working', queue:[] });
+  assert.equal(cancelledRows(queue).length, 6);
+  assert.match(cancelledRows(queue).at(-1).children[0].textContent, /text 1$/);
+  cancelledRows(queue)[1].children[2].click();
+  await tick();
+  const after = cancelledRows(queue);
+  assert.equal(after.length, 5);
+  assert.equal(after[1].children[1].focused, true, 'focus moves to the next restore button');
 });

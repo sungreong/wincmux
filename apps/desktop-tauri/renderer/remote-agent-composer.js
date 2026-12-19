@@ -1,6 +1,6 @@
 "use strict";
 let remoteComposerCount = 0;
-window.wincmuxRemoteComposer = (request, button, provider = "codex") => {
+window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapter) => {
   const panel = document.createElement("form");
   panel.className = "remote-composer agent-composer-form";
   const icon = (control, name, label) => {
@@ -58,12 +58,16 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex") => {
     message.textContent = error;
     message.hidden = !error;
   };
+  let terminalMessage = "";
   let pending = false;
   let handedOff = false;
   let items = [];
   let ready;
+  let attachments;
+  const queueBusy = new Set();
+  const cancelled = window.wincmuxCancelledInputs({ getEditor: () => input, report, onChange: () => renderQueue() });
   async function send(action) {
-    if (handedOff || pending || !input.value.trim()) return;
+    if (handedOff || pending || (!input.value.trim() && !attachments?.hasImages())) return;
     const commandMode = commands.mode() === "command";
     if (commandMode && action !== "agent-submit") return;
     if (!commandMode && action === "agent-submit" && items.length >= 32) return report("대기 입력은 최대 32개입니다.");
@@ -72,9 +76,14 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex") => {
     options.hidePopover();
     const draft = input.value;
     try {
-      const text = commands.prepare(draft);
+      const text = commands.prepare(attachments ? attachments.prepare(draft) : draft);
       pending = true;
+      if (attachments) {
+        input.readOnly = true;
+        attachments.render();
+      }
       await request(commandMode ? "agent-command" : action, { text, due_at });
+      attachments?.clear();
       if (input.value === draft) input.value = "";
       due.value = "";
       due.hidden = true;
@@ -82,8 +91,69 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex") => {
       report(String(error));
     } finally {
       pending = false;
+      if (attachments && !handedOff) {
+        input.readOnly = false;
+        attachments.render();
+      }
       syncMode();
     }
+  }
+  function renderQueue() {
+    const active = document.activeElement;
+    const focus = queue.contains?.(active) ? active.dataset : null;
+    let nextFocus;
+    queue.replaceChildren();
+    queueDetails.hidden = !items.length && !cancelled.count;
+    if (queueDetails.hidden) queueDetails.open = false;
+    queueSummary.textContent = cancelled.count
+      ? `Waiting input (${items.length}) · Cancelled (${cancelled.count})`
+      : `Waiting input (${items.length})`;
+    for (const item of items) {
+      const when = item.due_at ? ` · ${new Date(item.due_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}` : "";
+      const delivery = item.submitting ? "전송 중" : item.pasted ? "초안 확인" : item.paused ? "일시 정지" : "대기";
+      const action = (label, method, applyReceipt, params = {}) => {
+        const control = button(label, async () => {
+          if (queueBusy.has(item.id)) return;
+          queueBusy.add(item.id);
+          control.disabled = true;
+          report("");
+          try {
+            applyReceipt(await request(method, { item:item.id, ...params }));
+          } catch (error) {
+            report(String(error?.message ?? error));
+          } finally {
+            queueBusy.delete(item.id);
+            renderQueue();
+          }
+        });
+        control.disabled = queueBusy.has(item.id);
+        control.dataset.queueItem = String(item.id);
+        control.dataset.queueAction = method;
+        if (focus?.queueItem === control.dataset.queueItem && focus.queueAction === method && !control.disabled) nextFocus = control;
+        return control;
+      };
+      const send = !item.pasted && action("↑ 지금 보내기", "agent-send-now", receipt => {
+        if (receipt?.status !== "submitted") throw Error("대기열 작업 결과를 확인하지 못했습니다. 터미널과 대기열을 확인하세요.");
+        items = items.filter(entry => entry.id !== item.id);
+        report("대기 입력을 터미널에 제출했습니다. 에이전트 수신은 확인되지 않았습니다.");
+      });
+      const toggle = !item.pasted && action(item.paused ? "재개" : "일시 정지", "agent-toggle", receipt => {
+        if (typeof receipt?.paused !== "boolean") throw Error("대기열 작업 결과를 확인하지 못했습니다. 터미널과 대기열을 확인하세요.");
+        items = items.map(entry => entry.id === item.id ? {...entry, paused:receipt.paused} : entry);
+        report(receipt.paused ? "대기 입력을 일시 정지했습니다." : "대기 입력을 재개했습니다.");
+      }, {paused:!item.paused});
+      const cancel = action("취소", "agent-cancel", receipt => {
+        if (receipt?.ok === true) items = items.filter(entry => entry.id !== item.id);
+        if (typeof receipt?.restore_text === "string") cancelled.add(receipt.restore_text);
+        else if (receipt?.draft_left) report("취소했지만 이미 붙여넣은 초안이 터미널 입력창에 남아 있습니다. 직접 지우거나 제출하세요.");
+      });
+      queue.append(window.wincmuxQueueRow({
+        className: "remote-composer-item", preview: `${delivery}${when} · ${item.preview}`, name: item.preview, send, paused: item.paused,
+        toggle, cancel
+      }));
+    }
+    queue.append(...cancelled.rows(button));
+    if (focus?.queueAction) (nextFocus ?? (queueDetails.hidden ? input : queueSummary)).focus();
   }
   const toggle = icon(button("후속 예약", () => {
     options.hidePopover();
@@ -126,7 +196,7 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex") => {
     toggle.setAttribute("aria-expanded", String(!due.hidden));
   };
   commands.panel.addEventListener("change", syncMode);
-  commands.panel.addEventListener("agentmodechange", () => { report(""); syncMode(); });
+  commands.panel.addEventListener("agentmodechange", () => { report(""); syncMode(); attachments?.render(); });
   due.addEventListener("input", syncMode);
   syncMode();
   toolbarActions.append(expand, optionsButton);
@@ -135,6 +205,19 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex") => {
   actions.append(submit);
   entry.append(input, actions);
   panel.append(queueDetails, toolbar, commands.panel, due, entry, options, message);
+  if (imageAdapter) {
+    const nodes = document.getElementById("remoteImageControls").content.cloneNode(true);
+    toolbarActions.prepend(nodes.querySelector(".terminalImageFiles"), nodes.querySelector(".terminalImageAdd"));
+    entry.before(nodes.querySelector(".terminalImages"));
+    panel.append(nodes.querySelector(".attachmentPreview"));
+    const target = { view: panel, sessionId: options.id };
+    attachments = window.workspaceImages.bindComposer({
+      editor: input, adapter: imageAdapter, lookup: name => panel.querySelector("." + name),
+      getTarget: () => handedOff ? null : target, commandMode: () => commands.mode() === "command",
+      showError: report, changed: syncMode
+    });
+    attachments.render();
+  }
   panel.addEventListener("submit", event => event.preventDefault());
   input.addEventListener("keydown", event => {
     if (!event.isComposing && event.keyCode !== 229 && event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
@@ -171,32 +254,11 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex") => {
       items = value.queue ?? [];
       ready = value.terminal_ready === true && value.terminal_prompt_empty === true;
       syncMode();
-      queue.replaceChildren();
-      queueDetails.hidden = !items.length;
-      if (!items.length) queueDetails.open = false;
-      queueSummary.textContent = `Waiting input (${items.length})`;
-      for (const item of items) {
-        const row = document.createElement("div");
-        row.className = "remote-composer-item";
-        const label = document.createElement("span");
-        const when = item.due_at ? ` · ${new Date(item.due_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}` : "";
-        const delivery = item.submitting ? "전송 중" : item.pasted ? "초안 확인" : item.paused ? "일시 정지" : "대기";
-        label.textContent = `${delivery}${when} · ${item.preview}`;
-        row.append(label);
-        if (!item.pasted) {
-          const sendNow = icon(button("↑ 지금 보내기", () => {
-            sendNow.disabled = true;
-            request("agent-send-now", { item:item.id }).catch(error => { report(String(error)); sendNow.disabled = false; });
-          }), "send", "지금 보내기");
-          sendNow.title = "대기 순서를 건너뛰고 터미널에 즉시 입력합니다. 에이전트 수신은 확인되지 않을 수 있습니다.";
-          const action = item.paused ? "재개" : "일시 정지";
-          row.append(sendNow, icon(button(action, () => request("agent-toggle", { item:item.id }).catch(error => report(String(error)))),
-            item.paused ? "start" : "pause", action));
-        }
-        row.append(icon(button("취소", () => request("agent-cancel", { item:item.id }).catch(error => report(String(error)))), "close", "취소"));
-        queue.append(row);
-      }
-      report(value.message ?? "");
+      renderQueue();
+      const nextMessage = value.message ?? "";
+      if (nextMessage && terminalMessage !== nextMessage) report(nextMessage);
+      else if (!nextMessage && terminalMessage && message.textContent === terminalMessage) report("");
+      terminalMessage = nextMessage;
     },
     close() {
       for (const node of panel.querySelectorAll("input, textarea, button, select")) node.disabled = true;

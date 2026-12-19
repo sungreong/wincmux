@@ -32,17 +32,27 @@
     toolbarState.textContent = switchText.textContent = enabled.checked ? 'ON' : 'OFF';
     button.dataset.enabled = String(enabled.checked);
     button.title = `MCP ${enabled.checked ? '켜짐' : '꺼짐'} · 설정과 도구 목록`;
+    renderInstructions(settings);
+    renderTools(settings);
+  }
+  window.addEventListener('wincmux:languagechange', () => {
+    if (lastSettings) renderInstructions(lastSettings);
+  });
+  function renderInstructions(settings) {
     const path = settings.server_path;
-    command.textContent = path ? `codex mcp add wincmux -- node "${path}"` : '설치된 WinCMux의 MCP 서버 경로를 확인할 수 없습니다.';
+    const t = window.wincmuxI18n.t;
+    command.textContent = path ? `codex mcp add wincmux -- node "${path}"` : t('설치된 WinCMux의 MCP 서버 경로를 확인할 수 없습니다.');
     infoText = path ? JSON.stringify({ name: 'wincmux', transport: 'stdio', command: 'node', args: [path], tools: (settings.tools ?? []).map(tool => tool.name) }, null, 2) : '';
     prompt.textContent = path ? [
       'WinCMux 로컬 MCP 서버를 현재 사용하는 에이전트의 MCP 설정에 등록해 줘.',
       '기존 MCP 서버 설정은 유지하고, 등록 후 wincmux_status로 연결을 확인해 줘.',
       '이 서버는 stdio로 실행되므로 고정 포트나 자동 배정 포트가 필요 없다.',
       '',
-      'MCP 서버 정보:', infoText
-    ].join('\n') : '설치된 MCP 서버 경로를 찾은 뒤 등록 프롬프트를 복사할 수 있습니다.';
+      'MCP 서버 정보:'
+    ].map(line => t(line)).concat(infoText).join('\n') : t('설치된 MCP 서버 경로를 찾은 뒤 등록 프롬프트를 복사할 수 있습니다.');
     copy.disabled = infoCopy.disabled = promptCopy.disabled = !path;
+  }
+  function renderTools(settings) {
     list.replaceChildren();
     for (const tool of settings.tools ?? []) {
       const item = document.createElement('li');

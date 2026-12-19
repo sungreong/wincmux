@@ -83,15 +83,19 @@ module.exports = async function checkDockerProfiles(main, port, app, artifacts) 
     await addProfile();
     await until(()=>ev('document.querySelectorAll(".pane").length===3 && !document.querySelector("#newTerminal").disabled'),"second login terminal");
     await settled();
-    await ev('document.querySelector(".environment-tab [data-action=more]").click(); [...document.querySelectorAll(".terminal-context-menu:popover-open button")].find(b=>window.wincmuxI18n.t(b.textContent,"en")==="Default profiles").click()');
-    await until(()=>ev('document.querySelectorAll(".account-dialog[open] select").length===2'),"workspace defaults");
+    await ev('document.querySelector("#accountManager").click()');
+    await selectProvider("Codex");
+    await until(()=>ev('document.querySelector(".codex .profile-default")?.closest("article").textContent.includes("work@example.org")'),"first registered Codex profile selected");
     const profileId=await ev(`(() => {
-      const option = [...document.querySelectorAll(".account-dialog select option")].find(item => item.text === "work@example.org");
-      option.selected = true;
-      document.querySelector(".account-dialog section button").click();
-      return option.value;
+      const rows = [...document.querySelectorAll(".account-dialog[open] .codex [data-account-id]")];
+      const work = rows.find(row => row.textContent.includes("work@example.org"));
+      rows.find(row => row.textContent.includes("personal@example.org")).querySelector("[data-action=set-default]").click();
+      return work.dataset.accountId;
     })()`);
     assert.match(profileId,/^[a-f0-9-]{36}$/);
+    await until(()=>ev('document.querySelector(".codex .profile-default")?.closest("article").textContent.includes("personal@example.org")'),"personal profile became the Docker workspace default");
+    await ev(`document.querySelector('[data-account-id="${profileId}"] [data-action=set-default]').click();
+      document.querySelector(".account-dialog[open]").close()`);
     await ev('document.querySelector("#newTerminal").click()');
     await until(()=>ev('document.querySelectorAll(".pane").length===4 && !document.querySelector("#newTerminal").disabled'),"profiled shell");
     await ev('(()=>{const s=[...document.querySelectorAll(".remote-shell-composer")].at(-1);s.querySelector("input").value="codex";s.querySelector("button").click()})()');

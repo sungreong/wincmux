@@ -82,6 +82,7 @@ async function verifyLocal(cdp, directory) {
   const { workspace } = await cdp.eval(`rpc('workspace.create', {name:'Terminal cleanup', path:${JSON.stringify(directory)}, backend:'custom'})`);
   await cdp.eval(`loadWorkspaces().then(() => switchWorkspace(${JSON.stringify(workspace.id)}))`);
   await cdp.eval("window.wincmuxI18n.setLanguage('en',false)");
+  await require("./pane-menu-ui.cjs")(cdp, "local");
   const setup = await cdp.eval(`(async () => {
     const paint = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve,0)));
     const a = await splitPaneInternal(leafPanes()[0].pane_id, 'horizontal', {autoStartIfMissing:false});
@@ -100,6 +101,17 @@ async function verifyLocal(cdp, directory) {
     return {ids, sessions};
   })()`);
   await cdp.eval(`globalThis.cleanupIds = ${JSON.stringify(setup.ids)}; globalThis.cleanupSessions = ${JSON.stringify(setup.sessions)}`);
+  assert.equal(await cdp.eval(`(() => {
+    const pane = [...document.querySelectorAll(".pane-leaf")].find(node => node.clientWidth && node.clientWidth < 760);
+    if (!pane) return false;
+    pane.querySelector(".pane-overflow-btn").click();
+    const menu = document.querySelector(".pane-overflow-menu.open");
+    const start = menu.querySelector('[data-shortcut="Ctrl+Alt+T"]');
+    const result = !!start?.querySelector(".pane-btn-label")?.clientWidth &&
+      !!start.querySelector(".pane-btn-shortcut")?.clientWidth && !!menu.querySelector(".quickcmd-toggle .pane-btn-label")?.clientWidth;
+    closePaneOverflowMenus(null);
+    return result;
+  })()`),true,"narrow pane preserves start and quick command labels");
   const stale = await cdp.eval(`rpc('layout.close_many', {workspace_id:state.selectedWorkspaceId, targets:[
     {id:cleanupIds[0],session_id:cleanupSessions[0],hidden:false},
     {id:cleanupIds[1],session_id:'different-session',hidden:false}

@@ -2,8 +2,11 @@
 // 평행선 중심 간격은 3.5 이상으로 유지해 16~18px에서도 선이 뭉치지 않게 한다.
 // 기본 선 두께(1.7)는 속성이라 CSS(.pane-btn-icon-svg, .icon-control, .viewer-icon-button 등)가 있으면 CSS가 우선한다.
 const paneSvgAttrs = `viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"`;
-const paneSvg = body => `<svg ${paneSvgAttrs}>${body}</svg>`;
+const paneSvg = body => `<svg ${paneSvgAttrs} width="16" height="16">${body}</svg>`;
 const paneFill = `fill="currentColor" stroke="none"`;
+
+// 새로고침·업데이트 확인용 두 화살표(순환) 아이콘. 세션 재시작(restart)과 구분하며 18px로 표시한다.
+const paneSyncSvg = `<svg ${paneSvgAttrs} class="pane-icon-sync" width="18" height="18"><path d="M4.3 9.2A6 6 0 0 1 15.2 6.4M15.6 3v3.6h-3.6M15.7 10.8A6 6 0 0 1 4.8 13.6M4.4 17v-3.6h3.6"/></svg>`;
 
 const paneDetachSvg = paneSvg(`<path d="M8 6.5H6a3.5 3.5 0 0 0 0 7h2M12 6.5h2a3.5 3.5 0 0 1 0 7h-2"/>`);
 
@@ -80,10 +83,13 @@ const paneIcon = Object.freeze({
   addCircle: paneSvg(`<circle cx="10" cy="10" r="7"/><path d="M10 6.8v6.4M6.8 10h6.4"/>`),
   subtract: paneSvg(`<path d="M4 10h12"/>`),
   back: paneSvg(`<path d="M15 10H5m4-4-4 4 4 4"/>`),
+  pagePrevious: paneSvg(`<path d="m12 5-5 5 5 5"/>`),
+  pageNext: paneSvg(`<path d="m8 5 5 5-5 5"/>`),
   readAll: paneSvg(`<path d="m2.5 10.5 3.5 3.5 7-8"/><path d="m9.5 14.3 1 1.2 6.5-8"/>`),
   modeTerminal: paneSvg(`<rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="m6 8 2.5 2L6 12m4.5.5H14"/>`),
   modeTeam: paneSvg(`<circle cx="7" cy="7" r="2.8"/><path d="M2.5 16.5c0-3 2-4.8 4.5-4.8s4.5 1.8 4.5 4.8M12.6 4.4a2.8 2.8 0 0 1 0 5.2M14 12c1.9.4 3.5 1.9 3.5 4.5"/>`),
-  refresh: paneSvg(`<path d="M15.5 9.5a5.5 5.5 0 1 1-1.7-4"/><path d="M14 2.5v3.5h3.5"/>`),
+  refresh: paneSyncSvg,
+  sync: paneSyncSvg,
   // 기본 지정·로그인(프로필 관리)
   star: paneSvg(`<path d="M10 3.2 11.9 8h5.1l-4.1 3.1 1.5 4.9L10 13.2 5.6 16l1.5-4.9L3 8h5.1z"/>`),
   login: paneSvg(`<circle cx="8" cy="7" r="2.6"/><path d="M3.5 15.5c0-2.6 2-4.2 4.5-4.2"/><path d="M12.2 9.2h5.3m-2.1-2.1 2.1 2.1-2.1 2.1"/>`),

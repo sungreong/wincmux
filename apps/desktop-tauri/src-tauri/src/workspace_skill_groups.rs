@@ -11,6 +11,8 @@ pub(super) struct Group {
     pub created: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl Group {
@@ -53,7 +55,7 @@ pub(super) fn list(root: &Path) -> Result<Value> {
         .map(|group| {
             Ok(json!({
                 "id":group.id,"name":group.name,"description":group.description,"skills":group.skills,"revision":group.revision()?,
-                "created":group.created,"updated":group.updated
+                "created":group.created,"updated":group.updated,"source":group.source
             }))
         })
         .collect();
@@ -66,6 +68,14 @@ pub(super) async fn inventory(
     windows: &crate::ssh_window::WorkspaceWindows,
 ) -> Result<Value> {
     let groups = load(root)?;
+    let mut expected = BTreeMap::new();
+    for name in groups.iter().flat_map(|group| &group.skills) {
+        expected
+            .entry(name.clone())
+            .or_insert_with(|| library::fingerprints(root, name).ok());
+    }
+    let expected = std::sync::Arc::new(expected);
+    let local_expected = expected.clone();
     let remote = windows.skill_workspaces().await;
     let mut scanned = tokio::task::spawn_blocking(move || {
         local
@@ -75,7 +85,18 @@ pub(super) async fn inventory(
                     .as_str()
                     .map(Path::new)
                     .filter(|path| path.is_dir())
-                    .and_then(|path| local_list(path).ok());
+                    .and_then(|path| {
+                        let mut listed = local_list(path).ok()?;
+                        for item in listed["items"].as_array_mut()? {
+                            let Some((agent, name, hashes)) = comparison(item, &local_expected)
+                            else {
+                                continue;
+                            };
+                            item["matches_library"] =
+                                json!(matches_local(path, agent, name, hashes));
+                        }
+                        Some(listed)
+                    });
                 (entry, listed)
             })
             .collect::<Vec<_>>()
@@ -86,7 +107,23 @@ pub(super) async fn inventory(
             .skill_target(entry["id"].as_str().unwrap_or(""))
             .await
         {
-            Ok((host, project)) => RemoteTarget { host, project }.list().await.ok(),
+            Ok((host, project)) => {
+                let target = RemoteTarget { host, project };
+                let mut listed = target.list().await.ok();
+                if let Some(items) = listed
+                    .as_mut()
+                    .and_then(|value| value["items"].as_array_mut())
+                {
+                    for item in items {
+                        let Some((agent, name, hashes)) = comparison(item, &expected) else {
+                            continue;
+                        };
+                        item["matches_library"] =
+                            json!(target.matches_skill(agent, name, hashes).await);
+                    }
+                }
+                listed
+            }
             Err(_) => None,
         };
         scanned.push((entry, listed));
@@ -101,32 +138,44 @@ pub(super) async fn inventory(
         };
         workspaces
             .push(json!({"id":workspace["id"],"name":workspace["name"],"path":workspace["path"]}));
-        let by_agent = |provider: &str| -> std::collections::HashSet<&str> {
+        let by_agent = |provider: &str| -> std::collections::HashMap<&str, bool> {
             items
                 .iter()
                 .filter(|item| item["provider"] == provider)
-                .filter_map(|item| item["skill"]["name"].as_str())
+                .filter_map(|item| {
+                    Some((
+                        item["skill"]["name"].as_str()?,
+                        item["matches_library"] == true,
+                    ))
+                })
                 .collect()
         };
         let claude = by_agent("claude");
         let codex = by_agent("codex");
         let cursor = by_agent("cursor");
         for group in &groups {
-            let count = |names: &std::collections::HashSet<&str>| {
+            let count = |names: &std::collections::HashMap<&str, bool>| {
                 group
                     .skills
                     .iter()
-                    .filter(|name| names.contains(name.as_str()))
-                    .count()
+                    .filter_map(|name| names.get(name.as_str()))
+                    .fold((0, 0), |(matching, different), same| {
+                        (
+                            matching + usize::from(*same),
+                            different + usize::from(!same),
+                        )
+                    })
             };
-            let claude = count(&claude);
-            let codex = count(&codex);
-            let cursor = count(&cursor);
-            if claude > 0 || codex > 0 || cursor > 0 {
+            let (claude, claude_different) = count(&claude);
+            let (codex, codex_different) = count(&codex);
+            let (cursor, cursor_different) = count(&cursor);
+            if claude + claude_different + codex + codex_different + cursor + cursor_different > 0 {
                 let all = group.skills.len();
                 placements.entry(group.id.clone()).or_default().push(json!({
                     "id":workspace["id"],"name":workspace["name"],"path":workspace["path"],
-                    "claude":claude,"codex":codex,"cursor":cursor,"complete":claude == all || codex == all || cursor == all
+                    "claude":claude,"codex":codex,"cursor":cursor,
+                    "claude_different":claude_different,"codex_different":codex_different,"cursor_different":cursor_different,
+                    "complete":claude == all || codex == all || cursor == all
                 }));
             }
         }
@@ -134,6 +183,103 @@ pub(super) async fn inventory(
     Ok(
         json!({"placements":placements,"workspaces":workspaces,"checked":workspaces.len(),"unavailable":unavailable}),
     )
+}
+
+type LibraryFingerprints = BTreeMap<String, Option<BTreeMap<String, String>>>;
+
+fn comparison<'a, 'b>(
+    item: &'a Value,
+    expected: &'b LibraryFingerprints,
+) -> Option<(&'a str, &'a str, &'b BTreeMap<String, String>)> {
+    let agent = item["agent"].as_str().filter(|agent| known_agent(agent))?;
+    let name = item["skill"]["name"].as_str()?;
+    let hashes = expected.get(name)?.as_ref()?;
+    Some((agent, name, hashes))
+}
+
+fn matches_local(
+    root: &Path,
+    agent: &str,
+    name: &str,
+    expected: &BTreeMap<String, String>,
+) -> bool {
+    let Ok(skills) = directory(root, agent, false) else {
+        return false;
+    };
+    let target = skills.join(name);
+    plain(&target).unwrap_or(false)
+        && snapshot::Snapshot::local(&target)
+            .is_ok_and(|snapshot| snapshot.fingerprints() == expected)
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use super::*;
+
+    #[test]
+    fn group_source_is_optional_editable_and_preserved_when_omitted() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let receipt = save(root.path(), &json!({"name":"Manual"}), vec![])?;
+        let record = || -> Result<Value> { Ok(list(root.path())?["items"][0].clone()) };
+        let initial = record()?;
+        assert!(initial["source"].is_null());
+
+        let original =
+            "npx skills add https://github.com/example/project/tree/main/skills --skill review";
+        let edit = |name: &str, current: &Value| {
+            json!({
+                "group_id":receipt["id"],"group_revision":current["revision"],"name":name
+            })
+        };
+        let mut update = edit("Manual", &initial);
+        update["source"] = json!(original);
+        save(root.path(), &update, vec![])?;
+        let linked = record()?;
+        assert_eq!(linked["source"], original);
+        assert_ne!(linked["revision"], initial["revision"]);
+
+        save(root.path(), &edit("Renamed", &linked), vec![])?;
+        let renamed = record()?;
+        assert_eq!(renamed["source"], original);
+        let mut invalid = edit("Renamed", &renamed);
+        invalid["source"] = json!("file:///private/token");
+        assert!(save(root.path(), &invalid, vec![]).is_err());
+        assert_eq!(record()?, renamed);
+
+        let mut clear = edit("Renamed", &renamed);
+        clear["source"] = json!("  ");
+        save(root.path(), &clear, vec![])?;
+        assert!(record()?["source"].is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn same_name_only_matches_if_every_file_has_the_library_content() -> Result<()> {
+        let workspace = tempfile::tempdir()?;
+        let skill = workspace.path().join(".claude/skills/sample");
+        fs::create_dir_all(&skill)?;
+        fs::write(skill.join("SKILL.md"), "# Shared instructions")?;
+        fs::write(skill.join("reference.md"), "Shared reference")?;
+        let expected = snapshot::Snapshot::local(&skill)?.fingerprints().clone();
+        assert!(matches_local(
+            workspace.path(),
+            ".claude",
+            "sample",
+            &expected
+        ));
+        fs::write(skill.join("reference.md"), "Workspace reference")?;
+        assert!(!matches_local(
+            workspace.path(),
+            ".claude",
+            "sample",
+            &expected
+        ));
+        assert_eq!(
+            fs::read_to_string(skill.join("reference.md"))?,
+            "Workspace reference"
+        );
+        Ok(())
+    }
 }
 
 fn group_name(p: &Value) -> Result<&str> {
@@ -161,6 +307,18 @@ fn group_description(value: &Value) -> Result<Option<String>> {
         })
         .ok_or("Enter a group description up to 500 characters.")?;
     Ok((!description.is_empty()).then(|| description.replace("\r\n", "\n")))
+}
+
+fn group_source(value: &Value) -> Result<Option<String>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let input = value.as_str().ok_or("Enter a skill source.")?.trim();
+    if input.is_empty() {
+        return Ok(None);
+    }
+    source(input)?;
+    Ok(Some(input.to_owned()))
 }
 
 pub(super) fn save(root: &Path, p: &Value, skills: Vec<String>) -> Result<Value> {
@@ -194,8 +352,15 @@ pub(super) fn save(root: &Path, p: &Value, skills: Vec<String>) -> Result<Value>
         Some(value) => group_description(value)?,
         None => old.and_then(|group| group.description.clone()),
     };
+    let source = match p.get("source") {
+        Some(value) => group_source(value)?,
+        None => old.and_then(|group| group.source.clone()),
+    };
     if old.is_some_and(|group| {
-        group.name == name && group.skills == skills && group.description == description
+        group.name == name
+            && group.skills == skills
+            && group.description == description
+            && group.source == source
     }) {
         return Ok(json!({"id":id}));
     }
@@ -217,6 +382,7 @@ pub(super) fn save(root: &Path, p: &Value, skills: Vec<String>) -> Result<Value>
         skills,
         created,
         updated: Some(updated),
+        source,
     });
     persist(root, &items)?;
     Ok(json!({"id":id}))

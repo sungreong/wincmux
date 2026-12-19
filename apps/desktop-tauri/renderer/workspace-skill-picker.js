@@ -47,7 +47,7 @@ window.wincmuxSkillPicker = function(dialog, {center, work, status, library, sho
   const search = get("[data-picker-search]"), list = get("[data-picker-items]");
   const target = get("[data-library-target]"), provider = get("[data-picker-provider]");
   window.wincmuxSkillTargets.fill(provider);
-  const reload = rowIcon(get("[data-load-installed]"), paneIcon.restart);
+  const reload = rowIcon(get("[data-load-installed]"), paneIcon.sync);
   let installation, loadId = 0;
   const selected = new Map(), conflicts = new Map();
   const pageSize = 10;
@@ -91,7 +91,7 @@ window.wincmuxSkillPicker = function(dialog, {center, work, status, library, sho
       name.title = item.skill.name;
       const source = document.createElement("small");
       source.textContent = sourceName(item);
-      source.title = source.textContent;
+      source.title = [source.textContent, item.summary].filter(Boolean).join(" · ");
       row.append(workspaceSkillNumber(item.index), input, name, source);
       return row;
     }));
@@ -163,19 +163,39 @@ window.wincmuxSkillPicker = function(dialog, {center, work, status, library, sho
   }
   get("[data-picker-close]").onclick = () => { if (!busy()) close(); };
   modal.addEventListener("cancel", event => { if (busy()) event.preventDefault(); });
+  function focusNextAvailable(trigger, selectors) {
+    if (!trigger?.disabled) return;
+    const active = document.activeElement;
+    if (active && active !== trigger && active !== document.body && !active.disabled) return;
+    for (const selector of selectors) {
+      const next = get(selector);
+      if (next && !next.disabled && !next.hidden && !next.closest?.("[hidden]")) {
+        next.focus();
+        return;
+      }
+    }
+  }
   search.oninput = () => { page = 0; render(); };
   for (const [button, direction] of [["previous", -1], ["next", 1]]) {
-    get(`[data-picker-${button}]`).onclick = () => {
+    const control = get(`[data-picker-${button}]`);
+    control.onclick = () => {
       page += direction;
       render();
-      if (document.activeElement.disabled) get("[data-picker-pages] button:not(:disabled)")?.focus();
+      focusNextAvailable(control, ["[data-picker-pages]:not([hidden]) button:not(:disabled)", "[data-picker-search]", "[data-picker-page-select]", "[data-picker-clear]"]);
     };
   }
-  get("[data-picker-page-select]").onclick = () => {
+  const pageSelectButton = get("[data-picker-page-select]");
+  pageSelectButton.onclick = () => {
     for (const item of visible) if (!selected.has(item.skill.name)) selected.set(item.skill.name, item);
     updateSelection();
+    focusNextAvailable(pageSelectButton, ["[data-picker-clear]", "[data-picker-save]", "[data-picker-search]"]);
   };
-  get("[data-picker-clear]").onclick = () => { selected.clear(); updateSelection(); };
+  const clearButton = get("[data-picker-clear]");
+  clearButton.onclick = () => {
+    selected.clear();
+    updateSelection();
+    focusNextAvailable(clearButton, ["[data-picker-page-select]", "[data-picker-search]"]);
+  };
   modal.querySelector("form").onsubmit = event => {
     event.preventDefault();
     if (!selected.size || !workspaceId || target.value !== workspaceId) return;
@@ -203,7 +223,7 @@ window.wincmuxSkillPicker = function(dialog, {center, work, status, library, sho
       const summary = installation && saved === 1 && items.length === 1 ? t("Workspace skill imported.") :
         t(installation ? "Skills registered" : "Skills saved to the library") + " " + saved + " / " + items.length;
       const review = conflicts.size ? t("Shared copies to review") + " " + conflicts.size : "";
-      reportResult([summary, review, ...errors.slice(0, 3)].filter(Boolean).join(" · "), errors.length > 0);
+      reportResult([summary, review, ...errors].filter(Boolean).join(" · "), errors.length > 0);
     });
   };
   async function load() {
@@ -226,10 +246,11 @@ window.wincmuxSkillPicker = function(dialog, {center, work, status, library, sho
     status("Working with workspace skills…");
     modal.setAttribute("aria-busy", "true");
     try {
-      const {items} = installation || await center({operation:"list", workspace_id:workspaceId});
+      const {items} = installation || await center({operation:"list", workspace_id:workspaceId, include_descriptions:true});
       if (!modal.open || id !== loadId) return;
       entries = [...items].sort((a,b) => a.skill.name.localeCompare(b.skill.name,window.wincmuxI18n.language,{numeric:true}))
-        .map((item,index) => ({...item, index, search:(item.skill.name+" "+sourceName(item)).normalize().toLocaleLowerCase()}));
+        .map((item,index) => ({...item, index, search:[item.skill.name, sourceName(item), item.summary]
+          .filter(Boolean).join(" ").normalize().toLocaleLowerCase()}));
       if (installation) {
         const item = entries.find(item => item.skill.name === installation.skill.name);
         if (item) {

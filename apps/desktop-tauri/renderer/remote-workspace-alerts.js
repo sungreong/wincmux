@@ -1,27 +1,29 @@
 "use strict";
-window.wincmuxRemoteAlerts = ({ request, localDocker, focusTarget, reportError, isLive }) => {
+window.wincmuxDismissRemoteNotifications = ids => {
+  if (ids.length) return window.__TAURI__.core.invoke("desktop_action", { action:"dismiss-notifications", params:{ ids } }).catch(() => {});
+};
+window.wincmuxRemoteAlerts = ({ request, localDocker, refreshActivity, currentWorkspace, focusTarget, reportError, isLive }) => {
   const el = id => document.getElementById(id);
-  const { core, event } = window.__TAURI__;
+  const { event } = window.__TAURI__;
   const prefix = `remote:${localDocker ? "docker" : "ssh"}:`;
   const dialog = el("workspaceAlertDialog");
   const toggle = el("workspaceAlerts");
+  const panel = window.wincmuxNotificationPanel;
+  const list = el("workspaceAlertList");
   const listeners = new Set();
   const opening = new Set();
   const actionLabel = row => notificationActionLabel(row, isLive(row));
+  const dismiss = window.wincmuxDismissRemoteNotifications;
   const refreshTimeline = notificationTimeline(el("workspaceAlertList"),request,()=>items,dismiss,openNotice,actionLabel);
   const remoteGroup = notificationGroupList();
   let items = [];
   let generation = 0;
   let timer;
 
-  function dismiss(ids) {
-    if (ids.length) void core.invoke("desktop_action", { action:"dismiss-notifications", params:{ ids } }).catch(() => {});
-  }
-
   async function openNotice(row) {
     if (opening.has(row.id)) return;
     opening.add(row.id);
-    dialog.close();
+    panel.leave();
     try {
       const { notification } = await request("alert-get", { notification_id: row.id });
       await focusTarget(notification);
@@ -38,12 +40,14 @@ window.wincmuxRemoteAlerts = ({ request, localDocker, focusTarget, reportError, 
 
   function render() {
     void refreshTimeline();
-    const list = el("workspaceAlertList");
+    const expanded = new Set([...list.querySelectorAll("details[open]")].map(node => node.parentElement.dataset.notificationId));
+    updateWorkspaceButton();
     list.replaceChildren();
     el("clearWorkspaceAlerts").disabled = !items.length;
     if (!items.length) {
-      const empty = document.createElement("p");
-      empty.textContent = "읽지 않은 알림이 없습니다.";
+      const empty = document.createElement("li");
+      empty.className = "notif-empty";
+      empty.textContent = window.wincmuxI18n.t("No unread notifications");
       list.append(empty);
     }
     const groups = new Map();
@@ -53,41 +57,52 @@ window.wincmuxRemoteAlerts = ({ request, localDocker, focusTarget, reportError, 
       groups.get(id).push(item);
     }
     for (const [id,rows] of groups) {
-      const group = remoteGroup(id,rows[0].workspace_name || id,rows,false);
+      const group = remoteGroup(id, rows[0].workspace_name || id, rows, refreshTimeline.hide);
       list.append(group.section);
-      for (const item of rows) group.list.append(notice(item));
+      for (const item of rows) {
+        const entry = notificationItem(item, new Date(item.created_at).toLocaleString(), expanded, actionLabel, refreshTimeline.hide);
+        entry.querySelector(".notif-open").onclick = () => void openNotice(item);
+        group.list.append(entry);
+      }
     }
   }
 
-  function notice(item) {
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = "workspace-alert-row";
-      const title = document.createElement("strong");
-      title.textContent = { task_done:"작업 완료", assistant_prompt:"입력 필요", agent_error:"작업 오류" }[item.kind] ?? item.title;
-      const meta = document.createElement("small");
-      meta.textContent = new Date(item.created_at).toLocaleString();
-      card.append(title, meta);
-      if (item.body && item.source_kind !== "osc7501") {
-        const body = document.createElement("span");
-        body.textContent = item.body;
-        card.append(body);
-      }
-      const action = document.createElement("span");
-      action.textContent = window.wincmuxI18n.t(actionLabel(item));
-      card.append(action);
-      card.addEventListener("click", () => void openNotice(item));
-      return card;
+  function updateWorkspaceButton() {
+    const button = el("markLatestReadBtn");
+    const row = items.find(item => item.workspace_id === currentWorkspace());
+    panel.workspaceLabel(button, row?.workspace_name);
+    button.disabled = !row;
   }
+  async function markWorkspace(id) {
+    const ids = items.filter(row => row.workspace_id === id).map(row => row.id);
+    try {
+      await markNoticeIds(ids, request, dismiss);
+      await refresh();
+    } catch (error) { reportError(error); }
+  }
+  list.addEventListener("click", event => {
+    const button = event.target.closest(".notif-group-mark");
+    if (button) void markWorkspace(button.dataset.workspaceId);
+  });
+  el("markLatestReadBtn").onclick = () => void markWorkspace(currentWorkspace());
+  el("refreshUnreadBtn").onclick = () => void refresh().catch(reportError);
+  window.addEventListener("wincmux:workspace-selected", updateWorkspaceButton);
+
+  function updateCount() {
+    const count = items.length + window.wincmuxErrors.count;
+    el("workspaceAlertCount").textContent = count > 99 ? "99+" : String(count);
+    el("workspaceAlertCount").hidden = !count;
+    toggle.setAttribute("aria-label", count ? `읽지 않은 알림 ${count}개` : "알림");
+  }
+  window.wincmuxErrors.subscribe(updateCount);
+  updateCount();
 
   async function refresh() {
     const requestId = ++generation;
     const result = await request("alert-list");
     if (requestId !== generation) return;
     items = result.items;
-    el("workspaceAlertCount").textContent = items.length > 99 ? "99+" : String(items.length);
-    el("workspaceAlertCount").hidden = !items.length;
-    toggle.setAttribute("aria-label", items.length ? `읽지 않은 알림 ${items.length}개` : "알림");
+    updateCount();
     if (dialog.open) render();
   }
 
@@ -101,12 +116,44 @@ window.wincmuxRemoteAlerts = ({ request, localDocker, focusTarget, reportError, 
     if (row?.id) await openNotice(row);
   }
 
-  toggle.addEventListener("click", () => {
-    dialog.showModal();
-    render();
-    void refresh().catch(reportError);
+  const key = prefix + "alerts-open";
+  panel.resize(localStorage.getItem("wincmux.rightWidth"), size => {
+    dialog.parentElement.style.setProperty("--right-panel-width", size + "px");
   });
-  el("closeWorkspaceAlerts").addEventListener("click", () => dialog.close());
+  function syncPanel() {
+    toggle.setAttribute("aria-expanded", String(dialog.open));
+    toggle.setAttribute("aria-pressed", String(dialog.open));
+  }
+  let compact = panel.compact.matches;
+  function setOpen(open, remember = true) {
+    compact = panel.compact.matches;
+    if (remember && !panel.compact.matches) localStorage.setItem(key, open ? "1" : "0");
+    if (!open) dialog.close();
+    else if (!dialog.open) {
+      const previous = document.activeElement;
+      dialog.show();
+      previous?.focus({preventScroll:true});
+      refreshActivity();
+      if (window.wincmuxErrors.count) window.wincmuxErrors.open();
+      render();
+      void refresh().catch(reportError);
+    }
+    syncPanel();
+  }
+  toggle.addEventListener("click", () => setOpen(!dialog.open));
+  dialog.addEventListener("close", syncPanel);
+  dialog.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && !document.querySelector("dialog:modal")) {
+      event.preventDefault();
+      setOpen(false);
+      toggle.focus();
+    }
+  });
+  document.addEventListener("keydown", panel.shortcut);
+  el("closeWorkspaceAlerts").onclick = () => setOpen(false);
+  const restore = () => setOpen(!panel.compact.matches && localStorage.getItem(key) === "1", false);
+  panel.compact.addEventListener("change", () => { if (compact !== panel.compact.matches) restore(); });
+  queueMicrotask(restore);
   el("clearWorkspaceAlerts").addEventListener("click", async () => {
     const ids = items.map(item => item.id);
     el("clearWorkspaceAlerts").disabled = true;
@@ -122,8 +169,9 @@ window.wincmuxRemoteAlerts = ({ request, localDocker, focusTarget, reportError, 
   void event.listen("wincmux-notify", ({ payload }) => {
     if (payload.method === "notify.created" && !payload.params?.notification?.workspace_id?.startsWith(prefix)) return;
     if (payload.method === "notify.created" && payload.params?.notification?.kind === "task_done") window.dispatchEvent(new Event("wincmux:task-completed"));
+    if (["notify.history_changed","notify.read_changed"].includes(payload.method)) window.dispatchEvent(new Event("wincmux:task-history-changed"));
     for (const notify of listeners) notify(payload);
-    if (payload.method === "notify.created" || payload.method === "notify.read_changed") schedule();
+    if (["notify.created", "notify.read_changed", "notify.history_changed"].includes(payload.method)) schedule();
   }).catch(reportError);
   void event.listen("wincmux-remote-alert", () => void takeAlert().catch(reportError))
     .then(takeAlert).catch(reportError);

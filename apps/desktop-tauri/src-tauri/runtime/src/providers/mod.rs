@@ -39,6 +39,7 @@ pub struct Provider {
     #[serde(default = "default_enabled")]
     pub ui_enabled: bool,
     pub id: &'static str,
+    pub label: &'static str,
     pub account: Option<&'static str>,
     pub resume: Option<&'static str>,
     pub hook_path: Option<&'static str>,

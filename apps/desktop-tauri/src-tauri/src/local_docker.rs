@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::{io, process::Stdio, sync::Arc, time::Duration};
 use tauri::ipc::Channel;
 use tokio::{
-    io::AsyncReadExt,
+    io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
     sync::{mpsc, oneshot},
     time::timeout,
@@ -75,6 +75,20 @@ impl DockerHost {
         run(command, limit).await
     }
 
+    pub async fn upload(
+        &self,
+        path: &str,
+        container: Option<&str>,
+        script: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Vec<u8>, String> {
+        let id = require_container(container)?;
+        let script = directory_script(path, script)?;
+        let mut command = self.command();
+        command.args(["exec", "-i", id, "sh", "-c", &script]);
+        run_input(command, 4096, Some(bytes)).await
+    }
+
     fn command(&self) -> std::process::Command {
         let mut command = hidden_command(DOCKER);
         command
@@ -107,10 +121,7 @@ impl DockerHost {
             launch.container_command()
         };
         let script = if let Some(token) = hook_token {
-            format!(
-                "WINCMUX_HOOK_TOKEN={}; export WINCMUX_HOOK_TOKEN; {script}",
-                crate::ssh_terminal::quote(token)
-            )
+            crate::remote_hooks::with_terminal(token, &script)
         } else {
             script
         };
@@ -144,9 +155,21 @@ impl DockerHost {
 }
 
 async fn run(command: std::process::Command, max: usize) -> Result<Vec<u8>, String> {
+    run_input(command, max, None).await
+}
+
+async fn run_input(
+    command: std::process::Command,
+    max: usize,
+    input: Option<Vec<u8>>,
+) -> Result<Vec<u8>, String> {
     let mut child = Command::from(command)
         .kill_on_drop(true)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -157,12 +180,17 @@ async fn run(command: std::process::Command, max: usize) -> Result<Vec<u8>, Stri
                 error.to_string()
             }
         })?;
+    let stdin = child.stdin.take();
     let mut stdout = child.stdout.take().unwrap().take((max + 1) as u64);
     let mut stderr = child.stderr.take().unwrap();
     let mut out = Vec::new();
     let mut err = Vec::new();
     let status = timeout(
-        Duration::from_secs(if max > 8 * 1024 * 1024 + 4096 { 60 } else { 12 }),
+        Duration::from_secs(if input.is_some() || max > 8 * 1024 * 1024 + 4096 {
+            60
+        } else {
+            12
+        }),
         async {
             let stdout = async {
                 if stdout.read_to_end(&mut out).await? > max {
@@ -181,7 +209,14 @@ async fn run(command: std::process::Command, max: usize) -> Result<Vec<u8>, Stri
                 }
                 Ok(())
             };
-            let (status, (), ()) = tokio::try_join!(child.wait(), stdout, stderr)?;
+            let write = async move {
+                if let (Some(mut pipe), Some(bytes)) = (stdin, input) {
+                    pipe.write_all(&bytes).await?;
+                    pipe.shutdown().await?;
+                }
+                Ok::<_, io::Error>(())
+            };
+            let (status, (), (), ()) = tokio::try_join!(child.wait(), stdout, stderr, write)?;
             Ok::<_, io::Error>(status)
         },
     )
@@ -239,17 +274,11 @@ pub fn stream_terminal(
     mut agent: Option<AgentSession>,
 ) {
     let terminal = Arc::clone(&spawned.terminal);
-    let output = stream.clone();
-    let managed = agent.is_some();
     let (output_tx, mut output_rx) = mpsc::channel::<String>(128);
     let (send_exit, mut exit) = oneshot::channel();
     spawned.run(
         move |data, _| {
-            if managed {
-                let _ = output_tx.blocking_send(data);
-            } else {
-                let _ = output.send(json!({"data":STANDARD.encode(data)}));
-            }
+            let _ = output_tx.blocking_send(data);
         },
         move |code| {
             let _ = send_exit.send(code);
@@ -257,6 +286,7 @@ pub fn stream_terminal(
     );
     tokio::spawn(async move {
         let mut handoff = ShellHandoff::default();
+        let mut raw = 0u64;
         let resize = terminal.clone();
         let _ = tokio::task::spawn_blocking(move || resize.resize(cols, rows)).await;
         let mut clock = tokio::time::interval(Duration::from_millis(125));
@@ -268,22 +298,24 @@ pub fn stream_terminal(
             tokio::select! {
                 result = &mut exit => {
                     while let Ok(data) = output_rx.try_recv() {
-                        forward_output(&stream, &mut agent, &mut handoff, &data);
+                        forward_output(&stream, &mut agent, &mut handoff, &mut raw, &data);
                     }
                     break result.ok()
                 },
-                Some(data) = output_rx.recv(), if managed => {
-                    forward_output(&stream, &mut agent, &mut handoff, &data);
+                Some(data) = output_rx.recv() => {
+                    forward_output(&stream, &mut agent, &mut handoff, &mut raw, &data);
                 },
                 _ = clock.tick(), if agent.is_some() => {
                     if let Some(data) = agent.as_mut().and_then(AgentSession::tick) {
                         let target = terminal.clone();
                         let result = tokio::task::spawn_blocking(move || target.write(&String::from_utf8_lossy(&data))).await;
                         if !matches!(result, Ok(Ok(()))) { break None; }
+                        agent.as_mut().unwrap().confirm_write();
                     }
                 },
                 next = input.recv() => {
                     let Some(next) = next else { break None };
+                    let mut reply = None;
                     let next = match next {
                         Input::Command(text, reply) => {
                             let result = match agent.as_mut() {
@@ -299,12 +331,39 @@ pub fn stream_terminal(
                                         Err(error) => Err(error.to_string()),
                                     };
                                     let failed = outcome.is_err();
-                                    let _ = reply.send(outcome);
+                                    if !failed { agent.as_mut().unwrap().record_command(text); }
+                                    let _ = reply.send(outcome.map(|_| raw));
                                     if failed { break None; }
                                 }
                                 Err(error) => { let _ = reply.send(Err(error)); }
                             }
                             continue;
+                        }
+                        Input::Queue(operation, reply) => {
+                            let outcome = match agent.as_mut() {
+                                Some(agent) => agent.queue_action(operation),
+                                None => Err("에이전트 터미널이 아닙니다.".into()),
+                            };
+                            match outcome {
+                                Ok((receipt, Some(data))) => {
+                                    let target = terminal.clone();
+                                    let written = tokio::task::spawn_blocking(move || {
+                                        std::str::from_utf8(&data).map_err(|error| error.to_string())
+                                            .and_then(|text| target.write(text))
+                                    }).await.unwrap_or_else(|error| Err(error.to_string()));
+                                    let failed = written.is_err();
+                                    if !failed { agent.as_mut().unwrap().confirm_write(); }
+                                    let _ = reply.send(written.map(|_| receipt));
+                                    if failed { break None; }
+                                }
+                                Ok((receipt, None)) => { let _ = reply.send(Ok(receipt)); }
+                                Err(error) => { let _ = reply.send(Err(error)); }
+                            }
+                            continue;
+                        }
+                        Input::Submit(data, sender) => {
+                            reply = Some(sender);
+                            Input::Data(data)
                         }
                         Input::Agent(operation) => {
                             let Some(data) = agent.as_mut().and_then(|agent| agent.apply(operation)) else { continue };
@@ -325,9 +384,19 @@ pub fn stream_terminal(
                         Input::Data(data) => std::str::from_utf8(&data).map_err(|err| err.to_string())
                             .and_then(|text| target.write(text)),
                         Input::Resize(cols, rows) => target.resize(cols as u16, rows as u16).map(|_| ()),
-                        Input::Agent(_) | Input::Command(_, _) => unreachable!(),
+                        Input::Agent(_) | Input::Queue(_, _) | Input::Command(_, _) | Input::Submit(_, _) => unreachable!(),
                     }).await;
+                    if let Some(reply) = reply {
+                        if matches!(result, Ok(Ok(()))) {
+                            let _ = stream.send(json!({"input_history_anchor":raw}));
+                        }
+                        let _ = reply.send(match &result {
+                            Ok(outcome) => outcome.clone().map(|_| raw),
+                            Err(error) => Err(error.to_string()),
+                        });
+                    }
                     if !matches!(result, Ok(Ok(()))) { break None; }
+                    if let Some(agent) = &mut agent { agent.confirm_write(); }
                 }
             }
         };
@@ -343,8 +412,10 @@ fn forward_output(
     stream: &Channel<Value>,
     agent: &mut Option<AgentSession>,
     handoff: &mut ShellHandoff,
+    raw: &mut u64,
     data: &str,
 ) {
+    *raw += data.len() as u64;
     handoff.forward(agent, data.as_bytes(), stream);
     let _ = stream.send(json!({"data":STANDARD.encode(data)}));
 }

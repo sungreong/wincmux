@@ -165,12 +165,32 @@ pub fn claim(db: &Connection, id: &str, now: i64) -> Result<bool> {
     Ok(db.execute("UPDATE agent_followups SET status='claimed',claim_at=?,updated_at=? WHERE id=? AND status='pending' AND due_at<=?", params![now,now,id,now])? == 1)
 }
 
-pub fn finish(db: &Connection, id: &str, sent: bool, result: &str, now: i64) -> Result<()> {
-    db.execute(
+pub fn finish(
+    db: &Connection,
+    id: &str,
+    sent: bool,
+    result: &str,
+    now: i64,
+    detected_provider: &str,
+) -> Result<()> {
+    let tx = db.unchecked_transaction()?;
+    let changed = tx.execute(
         "UPDATE agent_followups SET status=?,result=?,updated_at=? WHERE id=? AND status='claimed'",
         params![if sent { "sent" } else { "failed" }, result, now, id],
     )?;
-    if sent {
+    if sent && changed == 1 {
+        tx.execute(
+            "INSERT INTO input_history (event_id,workspace_id,session_id,conversation_id,provider,prompt,queued_at,sent_at)
+             SELECT 'followup:' || id,workspace_id,session_id,
+               CASE WHEN provider='terminal' THEN '' ELSE agent_id END,
+               CASE WHEN provider='terminal' AND ?2!='' THEN ?2 ELSE provider END,
+               prompt,created_at * 1000,updated_at * 1000 FROM agent_followups WHERE id=?1
+             ON CONFLICT (event_id) DO NOTHING",
+            params![id, detected_provider],
+        )?;
+    }
+    tx.commit()?;
+    if sent && changed == 1 {
         prune_completed(db, Some(id));
     }
     Ok(())
@@ -236,7 +256,7 @@ mod tests {
             )?;
             let id = row["id"].as_str().unwrap();
             assert!(claim(&db, id, now)?);
-            finish(&db, id, true, "submitted", now)?;
+            finish(&db, id, true, "submitted", now, "")?;
         }
         assert!(list(&db, None, Some("s"), true)?["items"]
             .as_array()
@@ -262,7 +282,7 @@ mod tests {
         )?;
         let id = row["id"].as_str().unwrap();
         assert!(claim(&db, id, 106)?);
-        finish(&db, id, false, "draft still present", 106)?;
+        finish(&db, id, false, "draft still present", 106, "")?;
         assert_eq!(list(&db, None, Some("s"), true)?["items"][0]["id"], id);
         assert_eq!(dismiss_failed(&db, id)?["status"], "failed");
         assert!(list(&db, None, Some("s"), true)?["items"]

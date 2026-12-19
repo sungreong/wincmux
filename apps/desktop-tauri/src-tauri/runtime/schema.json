@@ -108,6 +108,34 @@
       "ALTER TABLE notifications ADD COLUMN resume_context TEXT",
       "ALTER TABLE notifications ADD COLUMN resumed_session_id TEXT",
       "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(19,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    ],
+    "20": [
+      "CREATE TABLE IF NOT EXISTS input_history (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, workspace_id TEXT NOT NULL, session_id TEXT NOT NULL, conversation_id TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL, pane_name TEXT NOT NULL DEFAULT '', group_name TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL, queued_at INTEGER, sent_at INTEGER NOT NULL)",
+      "CREATE INDEX IF NOT EXISTS idx_input_history_workspace_session ON input_history(workspace_id,session_id,conversation_id,id DESC)",
+      "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(20,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    ],
+    "21": [
+      "ALTER TABLE input_history ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0",
+      "CREATE INDEX IF NOT EXISTS idx_input_history_workspace_snapshot ON input_history(workspace_id,id DESC)",
+      "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(21,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    ],
+    "22": [
+      "ALTER TABLE input_history ADD COLUMN profile_known INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE input_history ADD COLUMN profile_id TEXT",
+      "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(22,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    ],
+    "23": [
+      "ALTER TABLE input_history ADD COLUMN output_offset INTEGER",
+      "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(23,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    ],
+    "24": [
+      "CREATE INDEX IF NOT EXISTS idx_input_history_session_output_offset ON input_history(session_id,output_offset) WHERE output_offset IS NOT NULL",
+      "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(24,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    ],
+    "25": [
+      "ALTER TABLE input_history ADD COLUMN hidden_by TEXT",
+      "ALTER TABLE notifications ADD COLUMN hidden_by TEXT",
+      "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(25,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
     ]
   }
 }

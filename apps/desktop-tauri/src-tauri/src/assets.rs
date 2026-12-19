@@ -598,7 +598,13 @@ fn new_asset(root: &Path, assets: &mut Vec<Value>, args: &Value, action: &str) -
     }
     let id = id();
     let folder = if kind == "text" { "snippets" } else { "images" };
-    let relative = format!("{BASE}/{folder}/{id}.{extension}");
+    let created = SystemTime::now();
+    let filename = if kind == "image" {
+        crate::workspace_images::image_name(&id, &extension, created)
+    } else {
+        format!("{id}.{extension}")
+    };
+    let relative = format!("{BASE}/{folder}/{filename}");
     let path = input_path(root, &relative)?;
     let title: String = args["title"]
         .as_str()
@@ -619,7 +625,7 @@ fn new_asset(root: &Path, assets: &mut Vec<Value>, args: &Value, action: &str) -
     } else {
         relative.clone()
     };
-    let now = timestamp(SystemTime::now());
+    let now = timestamp(created);
     let asset = json!({"id":id,"type":kind,"title":title,"relative_path":relative,"preview":preview,"size":data.len(),
         "created_at":now,"updated_at":now,"source_pane_id":args["source"]["pane_id"],"source_session_id":args["source"]["session_id"]});
     atomic_write(&path, &data)?;
@@ -763,6 +769,26 @@ pub fn scan_long_files(root: &Path, min: usize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_image_stays_in_workspace() -> Result<()> {
+        let workspace = tempfile::tempdir()?;
+        let root = workspace.path();
+        let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")?;
+        let url = image_url(&png, "image/png");
+        let result = input_action(
+            "input-asset-create-image",
+            root,
+            &json!({"dataUrl":url,"title":"../outside","source":{"pane_id":"p1"}}),
+        )?;
+        let asset = &result["asset"];
+        let file = root.join(asset["relative_path"].as_str().unwrap());
+        assert_eq!(file.parent().unwrap(), root.join(BASE).join("images"));
+        assert_eq!(fs::read(file)?, png);
+        assert_eq!(asset["source_pane_id"], "p1");
+        assert!(fs::read_to_string(root.join(".wincmux/.gitignore"))?.contains("input-assets/"));
+        Ok(())
+    }
 
     #[test]
     fn input_asset_lifecycle_preserves_text_and_denies_traversal() -> Result<()> {

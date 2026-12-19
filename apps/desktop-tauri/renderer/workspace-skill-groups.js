@@ -34,7 +34,7 @@ window.wincmuxSkillTargets = window.wincmuxSkillTargets || (() => {
   return { list, label, fill, npxAgent, npx };
 })();
 
-window.wincmuxSkillGroups =function(dialog, { center, work, status, library, showView, applied, rowIcon, readLibraryDocument, confirmSize }) {
+window.wincmuxSkillGroups =function(dialog, { center, work, status, library, showView, applied, rowIcon, readLibraryDocument, confirmSize, findSource }) {
   const t = key => window.wincmuxI18n.t(key);
   const panel = dialog.querySelector("[data-skill-panel=groups]");
   panel.innerHTML = `
@@ -43,6 +43,7 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
         <input type="search" data-group-list-search aria-label="Search skill groups" placeholder="Search skill groups">
         <button type="button" class="workspace-skill-primary workspace-skill-add-button" data-group-new aria-haspopup="dialog">${paneIcon.add}<span>New group</span></button>
       </div>
+      <div class="workspace-skill-inventory-error" data-inventory-error role="alert"></div>
       <div class="workspace-skill-group-table-scroll">
         <table class="workspace-skill-members workspace-skill-group-table" aria-label="Skill groups">
           <thead><tr><th scope="col">No.</th><th scope="col">Skill group</th><th scope="col" class="workspace-skill-group-description-column">Group description</th>
@@ -59,6 +60,10 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
         <div>
           <h3 data-group-detail-title></h3>
           <p data-group-description hidden></p>
+          <div class="workspace-skill-group-source">
+            <p data-group-source-value hidden><span>Skill source</span> <code></code></p>
+            <button type="button" data-group-source-action></button>
+          </div>
           <p data-group-dates hidden></p>
         </div>
       </div>
@@ -81,6 +86,7 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
     </section>
     <section data-group-panel="placements" hidden>
       <p data-group-placement-note role="status"></p>
+      <div class="workspace-skill-inventory-error" data-inventory-error role="alert"></div>
       <div class="workspace-skill-group-table-scroll">
       <table class="workspace-skill-members workspace-skill-placement-table" aria-label="Installation status">
         <thead><tr><th scope="col">No.</th><th scope="col">Workspace</th></tr></thead>
@@ -95,6 +101,8 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
         <label><span>Install for</span> <select data-group-provider></select></label>
         <button type="submit">Install group</button>
       </div>
+      <p class="workspace-skill-group-apply-hint" data-group-apply-hint role="status"></p>
+      <div data-group-apply-result></div>
     </form>
     </section>`;
   window.wincmuxSkillTargets.fill(panel.querySelector("[data-group-provider]"));
@@ -113,6 +121,7 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
     <form class="workspace-skill-subdialog-body">
       <label class="workspace-skill-group-field"><span>Group name</span><input name="name" maxlength="64" required></label>
       <label class="workspace-skill-group-field"><span>Group description</span><textarea name="description" rows="2" maxlength="500"></textarea></label>
+      <p class="workspace-skill-capture-source"><span>Skill source</span> <code data-capture-source></code></p>
       <p data-group-feedback role="status"></p>
       <button type="submit">Save group</button>
     </form>`;
@@ -127,6 +136,10 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
       <fieldset>
         <label class="workspace-skill-group-field"><span>Group name</span><input name="name" maxlength="64" required></label>
         <label class="workspace-skill-group-field"><span>Group description</span><textarea name="description" rows="2" maxlength="500"></textarea></label>
+        <label class="workspace-skill-group-field"><span>Group source (optional)</span><input name="source" maxlength="1000"
+          autocomplete="off" spellcheck="false" aria-describedby="workspaceSkillGroupSourceHint" placeholder="https://github.com/owner/repo"></label>
+        <p class="workspace-skill-hint" id="workspaceSkillGroupSourceHint">GitHub address, npm package, or npx skills add command. Saving the source keeps the current group members.</p>
+        <button type="button" data-group-source-suggestion hidden>Use source from group members</button>
         <div class="workspace-skill-group-toolbar workspace-skill-group-editor-tools">
           <input data-group-search type="search" aria-label="Find shared skills" placeholder="Find shared skills">
           <label><input data-group-selected-only type="checkbox"> Show selected only</label>
@@ -167,10 +180,86 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
   let groups = [], skills = new Map(), draft = new Set(), captureSource, captureItems, currentId = null, editingGroup;
   let inventory, inventoryRun = 0, listPage = 0, memberPage = 0, placementPage = 0, pickerPage = 0;
   let placementTask, currentWorkspace, installingHere = false;
-  const placementErrors = new Map();
+  let inventoryError = "", inventoryLoading = false, applyFailure = null;
+  const placementErrors = new Map(), openFailures = new Set();
   const selectedOnly = editorGet("[data-group-selected-only]");
+  const provider = get("[data-group-provider]");
   const working = () => dialog.hasAttribute("aria-busy");
   const placementKey = (workspace, agent) => JSON.stringify([currentId, workspace, agent]);
+  const stale = () => !!(inventoryError && inventory);
+  // Matching counts come from the agent field; same-name local files that differ are present but never replaced.
+  function presence(groupId, workspace, agent) {
+    const item = (inventory?.placements[groupId] || []).find(entry => entry.id === workspace);
+    const matching = item?.[agent] ?? 0, different = item?.[agent + "_different"] ?? 0;
+    return { matching, different, present: matching + different };
+  }
+  function covered(groupId, workspace, agent) {
+    const total = groups.find(group => group.id === groupId)?.skills.length ?? 0;
+    if (!total || !inventory || inventoryError || !workspace) return false;
+    return (agent === "both" ? ["claude", "codex"] : [agent]).every(id => presence(groupId, workspace, id).present >= total);
+  }
+  function failureBlock(id, { summary, items }, alert) {
+    const box = document.createElement("div");
+    box.className = "workspace-skill-placement-error";
+    const text = document.createElement("p");
+    text.className = "error";
+    if (alert) text.setAttribute("role", "alert");
+    text.textContent = summary;
+    box.append(text);
+    if (items.length) {
+      const more = document.createElement("details");
+      more.open = openFailures.has(id);
+      more.ontoggle = () => { if (more.open) openFailures.add(id); else openFailures.delete(id); };
+      const label = document.createElement("summary");
+      label.textContent = t(`Show failed skills (${items.length})`);
+      const list = document.createElement("ul");
+      list.append(...items.map(entry => {
+        const line = document.createElement("li");
+        line.textContent = entry;
+        return line;
+      }));
+      more.append(label, list);
+      box.append(more);
+    }
+    return box;
+  }
+  function renderApplyResult() {
+    get("[data-group-apply-result]").replaceChildren(...(applyFailure ? [failureBlock("apply", applyFailure, false)] : []));
+  }
+  function updateApplyState() {
+    const full = installingHere && covered(currentId, target.value, provider.value);
+    apply.querySelector('[type="submit"]').disabled = full;
+    get("[data-group-apply-hint]").textContent = full
+      ? t("All group skills are already present for this agent. Local versions that differ are kept.") : "";
+  }
+  function renderInventoryErrors() {
+    for (const host of panel.querySelectorAll("[data-inventory-error]")) {
+      const focused = host.contains(document.activeElement);
+      host.replaceChildren();
+      if (inventoryError) {
+        const message = document.createElement("p");
+        message.textContent = t("Unable to load installation status.") + " " + inventoryError;
+        host.append(message);
+        if (inventory) {
+          const note = document.createElement("p");
+          note.className = "workspace-skill-inventory-stale";
+          note.textContent = t("Showing the last loaded status. It may be out of date.");
+          host.append(note);
+        }
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.dataset.inventoryRetry = "";
+        retry.textContent = t("Retry");
+        retry.setAttribute("aria-label", t("Retry loading installation status"));
+        retry.setAttribute("aria-disabled", "false");
+        retry.onclick = () => { if (!inventoryLoading && !working()) void loadInventory(); };
+        host.append(retry);
+        if (focused) retry.focus({preventScroll:true});
+      } else if (focused) {
+        (currentId ? get('[data-group-tab="placements"]') : listSearch).focus({preventScroll:true});
+      }
+    }
+  }
 
   const selected = () => groups.find(group => group.id === currentId);
   function selection() {
@@ -181,7 +270,7 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
     const node = document.createElement("button");
     node.type = "button";
     node.textContent = t(label);
-    rowIcon(node, icon, title);
+    rowIcon(node, icon, {detail:title});
     node.setAttribute("aria-label", t(label) + " · " + title);
     node.onclick = run;
     return node;
@@ -227,8 +316,10 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
   function renderOverview() {
     const body = get("[data-group-list]");
     const query = listSearch.value.trim().toLocaleLowerCase();
+    get("[data-group-overview] .workspace-skill-group-table-scroll").toggleAttribute("data-inventory-stale", stale());
     const exact = /^\d+$/.test(query) && groups[Number(query) - 1];
-    const matches = exact ? [exact] : groups.filter(group => [group.name, group.description ?? ""].some(text => text.toLocaleLowerCase().includes(query)));
+    const matches = exact ? [exact] : groups.filter(group => [group.name, group.description ?? "", group.source ?? ""]
+      .some(text => text.toLocaleLowerCase().includes(query)));
     body.replaceChildren();
     for (const group of pageRows(matches, get("[data-group-list-pages]"), listPage, next => { listPage = next; renderOverview(); })) {
       const row = body.insertRow();
@@ -265,14 +356,17 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
           target.disabled = true;
           apply.querySelector('[type="submit"]').textContent = t("Install missing skills");
           showPane("install");
-          get("[data-group-provider]").focus();
+          updateApplyState();
+          provider.focus();
         });
         shortcut.dataset.groupInstallHere = group.id;
-        shortcut.disabled = !group.skills.length;
+        shortcut.disabled = !group.skills.length
+          || window.wincmuxSkillTargets.list().every(({ id }) => covered(group.id, currentWorkspace.id, id));
         row.insertCell().append(shortcut);
       }
       if (!inventory?.checked || !group.skills.length) {
         installed.textContent = "—";
+        if (inventoryError && group.skills.length) installed.title = t("Unable to load installation status.");
         continue;
       }
       const count = document.createElement("button");
@@ -280,7 +374,7 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
       count.className = "workspace-skill-placement-link";
       count.textContent = (inventory.placements[group.id] || []).filter(item => item.complete).length;
       count.title = t("View installation status") + " · " + group.name;
-      count.setAttribute("aria-label", count.title + " · " + count.textContent);
+      count.setAttribute("aria-label", count.title + " · " + count.textContent + (stale() ? " · " + t("Last loaded status") : ""));
       count.onclick = () => {
         if (working()) return;
         openDetails(group.id, false);
@@ -295,11 +389,12 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
     const body = get("[data-group-placements]");
     const group = selected();
     const note = get("[data-group-placement-note]");
-    const counts = new Map((inventory?.placements[currentId] || []).map(item => [item.id, item]));
     const matches = group?.skills.length ? inventory?.workspaces || [] : [];
-    note.textContent = !inventory ? t("Checking workspace installations…") :
-      inventory.unavailable ? t("Workspaces unavailable") + " " + inventory.unavailable : "";
+    note.textContent = inventoryLoading && (!inventory || inventoryError) || !inventory && !inventoryError
+      ? t("Checking workspace installations…")
+      : inventory?.unavailable ? t("Workspaces unavailable") + " " + inventory.unavailable : "";
     note.hidden = !note.textContent;
+    get("[data-group-panel=placements] .workspace-skill-group-table-scroll").toggleAttribute("data-inventory-stale", stale());
     body.replaceChildren();
     for (const placement of pageRows(matches, get("[data-placement-pages]"), placementPage, next => { placementPage = next; renderPlacements(); })) {
       const row = body.insertRow();
@@ -322,62 +417,77 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
         const cell = row.insertCell();
         const key = placementKey(placement.id, agent);
         const error = placementErrors.get(key);
-        const installed = counts.get(placement.id)?.[agent] ?? 0;
+        const { matching, different, present } = presence(currentId, placement.id, agent);
         const total = group.skills.length;
-        const state = installed === total ? "complete" : installed ? "partial" : "missing";
+        const state = matching === total ? "complete" : present >= total ? "different" : present ? "partial" : "missing";
         const layout = document.createElement("div");
         layout.className = "workspace-skill-placement-cell";
         layout.dataset.placementState = state;
         const stats = document.createElement("div");
         const statusLabel = document.createElement("span");
         statusLabel.className = "workspace-skill-placement-state";
-        statusLabel.textContent = t(key === placementTask ? "Installing…" :
-          state === "complete" ? "Installation complete" : state === "partial" ? "Partially installed" : "Not installed");
+        statusLabel.textContent = t(key === placementTask ? "Installing…" : {
+          complete:"Installation complete", different:"Local versions differ",
+          partial:"Partially installed", missing:"Not installed"
+        }[state]);
         const tally = document.createElement("span");
         tally.className = "workspace-skill-placement-count";
-        tally.textContent = installed + " / " + total;
+        tally.textContent = matching + " / " + total;
+        tally.title = t("Matching skills");
         stats.append(statusLabel, tally);
+        if (different) {
+          const differs = document.createElement("span");
+          differs.className = "workspace-skill-placement-different";
+          differs.dataset.placementDifferent = different;
+          differs.textContent = t(`Different: ${different}`);
+          differs.title = t("Same-name local skills differ from the library. Installing missing skills keeps them unchanged.");
+          stats.append(differs);
+        }
         layout.append(stats);
         cell.append(layout);
-        if (installed < total) {
+        if (present < total) {
           const install = action(error ? "Retry skill installation" : "Install missing skills",
-            placement.name + " · " + label, error ? paneIcon.restart : paneIcon.install, () => {
+            placement.name + " · " + label, error ? paneIcon.sync : paneIcon.install, () => {
             if (!working()) installGroup(placement.id, agent, name, install);
           });
           install.dataset.installMissing = agent;
           install.setAttribute("aria-disabled", String(key === placementTask));
           layout.append(install);
         }
-        if (error) {
-          const feedback = document.createElement("p");
-          feedback.className = "workspace-skill-placement-error error";
-          feedback.setAttribute("role", "alert");
-          feedback.textContent = error;
-          cell.append(feedback);
-        }
+        if (error) cell.append(failureBlock(key, error, true));
       }
     }
-    if (!matches.length) emptyRow(body, !inventory ? "Checking workspace installations…" :
-      !group?.skills.length ? "No skills in this group." : "No workspaces could be checked.", 4);
+    if (!matches.length) emptyRow(body, !group?.skills.length ? "No skills in this group." :
+      !inventory ? (inventoryError ? "Installation status could not be loaded." : "Checking workspace installations…") :
+      "No workspaces could be checked.", 2 + window.wincmuxSkillTargets.list().length);
   }
   async function loadInventory() {
     const run = ++inventoryRun;
     if (!groups.length) return;
+    inventoryLoading = true;
+    for (const retry of panel.querySelectorAll("[data-inventory-retry]")) retry.setAttribute("aria-disabled", "true");
+    if (inventoryError) renderPlacements();
     try {
       const result = await center({operation:"group-inventory"});
       if (run !== inventoryRun) return;
       inventory = result;
-    } catch {
+      inventoryError = "";
+    } catch (error) {
       if (run !== inventoryRun) return;
-      inventory = {placements:{},checked:0,unavailable:0};
+      inventoryError = t(String(error?.message ?? error));
     }
+    inventoryLoading = false;
+    renderInventoryErrors();
     renderOverview();
     renderPlacements();
+    updateApplyState();
   }
   function showPane(name) {
     if (get(`[data-group-tab="${name}"]`).getAttribute("aria-pressed") !== "true") {
       status("");
       window.wincmuxToast.clear(dialog);
+      applyFailure = null;
+      renderApplyResult();
     }
     for (const tab of panel.querySelectorAll("[data-group-tab]")) {
       const active = tab.dataset.groupTab === name;
@@ -398,7 +508,10 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
     installingHere = false;
     target.disabled = false;
     apply.querySelector('[type="submit"]').textContent = t("Install group");
+    applyFailure = null;
+    renderApplyResult();
     currentId = id;
+    updateApplyState();
     get("[data-group-overview]").hidden = true;
     get("[data-group-details]").hidden = false;
     get("[data-group-detail-title]").textContent = selected()?.name || t("New group");
@@ -406,6 +519,13 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
     const description = get("[data-group-description]");
     description.textContent = group?.description ?? "";
     description.hidden = !description.textContent;
+    const sourceValue = get("[data-group-source-value]");
+    sourceValue.hidden = !group?.source;
+    sourceValue.querySelector("code").textContent = group?.source ?? "";
+    const sourceAction = get("[data-group-source-action]");
+    sourceAction.textContent = t(group?.source ? "Find skills from this source" : "Register group source");
+    if (group?.source) sourceAction.removeAttribute("aria-haspopup");
+    else sourceAction.setAttribute("aria-haspopup", "dialog");
     const dates = get("[data-group-dates]");
     dates.replaceChildren();
     for (const [label, stamp] of [["Group created",group?.created],["Last group change",group?.updated]]) {
@@ -503,10 +623,25 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
     }
     if (!matches.length) emptyRow(list, query ? "No matching skills." : "No skills in this group.", 3);
   }
-  function edit(group) {
+  let origins = new Map();
+  function suggestedSource(group) {
+    const first = origins.get(group?.skills[0]);
+    return first && group.skills.every(name => origins.get(name) === first) ? first : "";
+  }
+  const sourceSuggestion = editorGet("[data-group-source-suggestion]");
+  sourceSuggestion.onclick = () => {
+    form.elements.source.value = suggestedSource(editingGroup);
+    form.elements.source.focus();
+    sourceSuggestion.hidden = true;
+  };
+  function edit(group, focusSource = false) {
     editingGroup = group;
     form.elements.name.value = group?.name ?? "";
     form.elements.description.value = group?.description ?? "";
+    form.elements.source.value = group?.source ?? "";
+    const suggestion = !group?.source && suggestedSource(group);
+    sourceSuggestion.hidden = !suggestion;
+    sourceSuggestion.title = suggestion || "";
     draft = new Set(group?.skills ?? []);
     search.value = "";
     selectedOnly.checked = false;
@@ -516,7 +651,7 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
     status("");
     renderPicker();
     editor.showModal();
-    form.elements.name.focus();
+    (focusSource ? form.elements.source : form.elements.name).focus();
   }
   async function refresh(id = currentId) {
     groups = (await center({operation:"group-list"})).items;
@@ -546,6 +681,12 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
   };
   get("[data-group-new]").onclick = () => { if (!working()) edit(); };
   get("[data-group-edit]").onclick = () => { if (!working()) edit(selected()); };
+  get("[data-group-source-action]").onclick = () => {
+    if (working()) return;
+    const group = selected();
+    if (group?.source) findSource(group.source);
+    else if (group) edit(group, true);
+  };
   rowIcon(get("[data-group-remove]"), paneIcon.trash);
   get("[data-group-back]").onclick = () => {
     if (working()) return;
@@ -569,7 +710,7 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
       form.querySelector("fieldset").disabled = form.querySelector('button[type="submit"]').disabled = true;
       try {
         const receipt = await center({operation:"group-save", ...identifier, name:fields.name.value,
-          description:fields.description.value, skills:[...draft]});
+          description:fields.description.value, source:fields.source.value, skills:[...draft]});
         editor.close();
         await refresh(receipt.id);
         await library();
@@ -625,29 +766,38 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
         placementTask = key;
         button.setAttribute("aria-disabled", "true");
         button.parentElement.querySelector(".workspace-skill-placement-state").textContent = t("Installing…");
+      } else {
+        applyFailure = null;
+        renderApplyResult();
       }
-      let message, errors;
+      let message, failures = [], crashed = false;
       try {
         const receipt = await center({operation:"group-apply", ...selection(), workspace_id, provider, missing_only:direct || installingHere});
         const failed = receipt.items.filter(item => !item.result.ok);
         message = receipt.items.length
           ? t("Skills registered") + " " + (receipt.items.length - failed.length) + " / " + receipt.items.length
           : t("All group skills are already installed.");
-        errors = failed.map(({name, result}) => name + " · " + t(result.error || result.targets?.find(item => !item.ok)?.error || "Skill could not be installed."));
+        failures = failed.map(({name, result}) => name + " · " + t(result.error || result.targets?.find(item => !item.ok)?.error || "Skill could not be installed."));
         await applied(workspace_id);
       } catch (error) {
         if (!direct) throw error;
-        errors = [t(String(error?.message ?? error))];
+        crashed = true;
+        message = t(String(error?.message ?? error));
       }
       placementTask = undefined;
       const restoreFocus = direct && document.activeElement === button;
+      const failure = crashed ? { summary:message, items:[] }
+        : failures.length ? { summary:message + " · " + t(`Failed skills: ${failures.length}`), items:failures } : null;
       if (direct) {
-        if (errors.length) placementErrors.set(key, [message, ...errors.slice(0, 3)].filter(Boolean).join(" / "));
+        if (failure) placementErrors.set(key, failure);
         else placementErrors.delete(key);
+      } else {
+        applyFailure = failure;
+        renderApplyResult();
       }
       await loadInventory();
       if (direct) {
-        if (!errors.length) {
+        if (!failure) {
           window.wincmuxToast.show([`✓ ${message}`, workspaceName, window.wincmuxSkillTargets.label(provider)].join(" · "), "info", dialog);
         }
         if (restoreFocus) {
@@ -656,13 +806,18 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
           (updated || get('[data-group-tab="placements"]')).focus({preventScroll:true});
         }
       } else {
-        status([message, ...errors.slice(0, 3)].join(" / "), !!errors.length);
+        status(failure ? failure.summary : message, !!failure);
       }
     }, {announce: !direct});
   }
+  provider.onchange = updateApplyState;
   apply.onsubmit = event => {
     event.preventDefault();
-    installGroup(target.value, get("[data-group-provider]").value);
+    if (installingHere && covered(currentId, target.value, provider.value)) {
+      status("All group skills are already installed.");
+      return;
+    }
+    installGroup(target.value, provider.value);
   };
   modal.querySelector("[data-close-group]").onclick = () => modal.close();
   captureForm.onsubmit = event => {
@@ -695,8 +850,11 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
     refresh,
     loadInventory,
     memberships: name => groups.filter(group => group.skills.includes(name)).map(group => group.name),
+    membershipIds: name => groups.filter(group => group.skills.includes(name)).map(group => group.id),
+    groupOptions: () => groups.map(({id, name}) => ({id, name})),
     setSkills(items) {
       skills = new Map(items.map(({skill, summary}) => [skill.name, summary]));
+      origins = new Map(items.filter(item => item.source_url && item.origin).map(({skill, origin}) => [skill.name, origin]));
       renderMembers();
     },
     setTargets(items, current) {
@@ -711,6 +869,7 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
       status("");
       captureSource = source;
       captureForm.reset();
+      modal.querySelector("[data-capture-source]").textContent = source.source;
       modal.querySelector("[data-group-feedback]").textContent = "";
       modal.showModal();
     }

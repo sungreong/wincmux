@@ -54,6 +54,11 @@ impl BasicFormattedCaptureState {
 pub struct RowContents<'a>(pub(crate) &'a crate::row::Row);
 
 impl RowContents<'_> {
+    /// Returns the WinCMux input offset associated with this row.
+    pub fn input_offset(&self) -> Option<usize> {
+        self.0.input_offset
+    }
+
     /// Writes the contents of the row to the provided buffer, in the same
     /// format as [`Screen::contents_formatted_basic`].
     ///

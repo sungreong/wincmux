@@ -1,11 +1,77 @@
 (() => {
+  // The sandbox has an opaque origin. Inspect inert markup, never the live frame.
+  function inspectHtml(source) {
+    if (!source.trim()) return "empty";
+    // Avoid building a second large DOM for multi-megabyte reports.
+    if (source.length > 2 * 1024 * 1024) return "large";
+    const template = document.createElement("template");
+    template.innerHTML = source;
+    const root = template.content;
+    const scripts = root.querySelector("script:not([type]), script[type='module' i], script[type*='javascript' i], script[type='']");
+    const external = root.querySelector("link[rel~='stylesheet' i][href], iframe, object, embed, img[src]:not([src^='data:' i])");
+    for (const node of root.querySelectorAll("title,script,style,template,iframe,[hidden],dialog:not([open]),svg defs")) node.remove();
+    for (const node of root.querySelectorAll("[style]")) {
+      if (node.style?.display === "none" || node.style?.visibility === "hidden" || node.style?.opacity === "0") node.remove();
+    }
+    const content = root.textContent.trim() || root.querySelector(
+      "img[src^='data:' i],svg,button,textarea,select,input:not([type='hidden' i]),hr,progress,meter"
+    );
+    if (content) return scripts || external ? "partial" : "static";
+    if (scripts) return "script";
+    return external ? "external" : "blank";
+  }
+
   const html = (container, source) => {
-    const frame = document.createElement("iframe");
-    frame.className = "viewer-media-frame";
-    frame.title = "HTML 미리보기";
-    frame.setAttribute("sandbox", "");
-    frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:">${source}`;
-    container.append(frame);
+    const t = window.wincmuxI18n.t;
+    const kind = inspectHtml(source);
+    const messages = {
+      empty: "This HTML file is empty.",
+      script: "This page may require JavaScript. WinCMux disables scripts in static previews. Run the project in a browser to see the page.",
+      external: "This page may need external files. Static previews cannot load them. Open the project in a browser.",
+      blank: "No visible HTML content was detected.",
+      partial: "Scripts and external files are blocked. Part of the page may be missing.",
+      large: "Static HTML preview. Scripts and external files are blocked.",
+      static: "Static HTML preview"
+    };
+    const viewer = document.createElement("section");
+    viewer.className = "html-inspector";
+    const bar = document.createElement("div");
+    bar.className = "html-preview-bar";
+    const info = document.createElement("span");
+    info.setAttribute("role", "status");
+    info.textContent = t(messages[kind]);
+    bar.append(info);
+    viewer.append(bar);
+    container.append(viewer);
+    if (kind === "empty") return;
+
+    let showSource = ["script", "external", "blank"].includes(kind);
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    bar.append(toggle);
+    function render() {
+      toggle.textContent = t(showSource ? "HTML preview" : "Source view");
+      bar.nextElementSibling?.remove();
+      if (showSource) {
+        const pre = document.createElement("pre");
+        pre.setAttribute("data-i18n-ignore", "");
+        pre.tabIndex = 0;
+        pre.textContent = source;
+        viewer.append(pre);
+      } else {
+        const frame = document.createElement("iframe");
+        frame.className = "viewer-media-frame";
+        frame.title = t("HTML preview");
+        frame.setAttribute("sandbox", "");
+        frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:">${source}`;
+        viewer.append(frame);
+      }
+    }
+    toggle.addEventListener("click", () => {
+      showSource = !showSource;
+      render();
+    });
+    render();
   };
   const pdf = (container, dataUrl) => {
     const frame = document.createElement("iframe");

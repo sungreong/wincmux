@@ -125,14 +125,29 @@ fn document_summary(entry: &Entry) -> Option<String> {
         return Some(entry.description.clone());
     }
     let bytes = STANDARD.decode(entry.files.get("SKILL.md")?).ok()?;
-    let text = std::str::from_utf8(&bytes)
+    skill_description(&bytes)
+}
+
+pub(super) fn fingerprints(root: &Path, id: &str) -> Result<BTreeMap<String, String>> {
+    Ok(entry(root, id)?.skill.files)
+}
+
+pub(super) fn skill_description(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes)
         .ok()?
         .trim_start_matches('\u{feff}');
     let mut lines = text.lines();
     if lines.next()?.trim_end() != "---" {
         return None;
     }
-    let header: Vec<_> = lines.take_while(|line| line.trim_end() != "---").collect();
+    let mut header = Vec::new();
+    loop {
+        let line = lines.next()?;
+        if line.trim_end() == "---" {
+            break;
+        }
+        header.push(line);
+    }
     let index = header
         .iter()
         .position(|line| line.starts_with("description:"))?;

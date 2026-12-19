@@ -103,3 +103,40 @@ window.wincmuxViewerFolderPicker = ({ trigger, getFolders, getKey, onChange }) =
     }
   };
 };
+
+window.wincmuxViewerSavedFolders = (savedFolderKey, node) => {
+  let savedCache = { key: null, raw: null, list: [], set: new Set() };
+  const readSavedFolders = () => {
+    const key = savedFolderKey();
+    const raw = localStorage.getItem(key);
+    if (savedCache.key !== key || savedCache.raw !== raw) {
+      let list = [];
+      try {
+        const value = JSON.parse(raw || "[]");
+        if (Array.isArray(value)) list = value.filter(path => typeof path === "string" && path && !path.startsWith("/") && !path.split("/").some(part => part === "." || part === "..")).slice(0, 20);
+      } catch { list = []; }
+      savedCache = { key, raw, list, set: new Set(list) };
+    }
+    return savedCache;
+  };
+  const savedFolders = () => readSavedFolders().list.slice();
+  const savedFolderSet = () => readSavedFolders().set;
+  const saveFolders = paths => localStorage.setItem(savedFolderKey(), JSON.stringify(paths));
+  let savedFeedbackTimer;
+  const showSavedFolderFeedback = text => {
+    node.textContent = text;
+    node.title = text;
+    node.hidden = false;
+    clearTimeout(savedFeedbackTimer);
+    savedFeedbackTimer = setTimeout(() => { node.hidden = true; }, 4500);
+  };
+  function treeLoading(label) {
+    const loading = document.createElement("div");
+    loading.className = "viewer-tree-loading";
+    loading.setAttribute("role", "status");
+    loading.textContent = label;
+    return loading;
+  }
+
+  return { savedFolders, savedFolderSet, saveFolders, showSavedFolderFeedback, treeLoading };
+};
