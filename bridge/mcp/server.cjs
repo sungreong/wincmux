@@ -7,7 +7,7 @@ const readline = require('node:readline');
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 
-let version = '0.2.311';
+let version = '0.2.312';
 try { version = require('../../package.json').version; } catch { /* Bundled resource has no package.json. */ }
 const pipe = process.env.WINCMUX_TAURI_PIPE || '\\\\.\\pipe\\wincmux-tauri-rpc';
 const catalog = require(fs.existsSync(path.join(__dirname, 'catalog.json'))
@@ -16,10 +16,17 @@ const terminalAgents = ['powershell', ...catalog.filter(p => p.launcher && p.uiE
 const profileAgents = catalog.filter(p => p.account && terminalAgents.includes(p.id)).map(p => p.id);
 const pendingInput = new Set();
 
-async function cursorSession(session_id, screen) {
-  const state = (await coreCall('agent.list', {
-    include_process_presence: true, process_session_id: session_id
-  })).items.find(item => item.session_id === session_id);
+const agentState = async session_id => (await coreCall('agent.list', {
+  include_process_presence: true, process_session_id: session_id
+})).items.find(item => item.session_id === session_id);
+const aiProviders = new Set(terminalAgents.filter(id => id !== 'powershell'));
+// Only a hook or a detected CLI process proves an AI owns the composer.
+function agentProvider(state) {
+  const provider = state?.hook?.active ? state.hook.provider : state?.agent_process_provider;
+  return aiProviders.has(provider) ? provider : null;
+}
+async function cursorSession(session_id, screen, known) {
+  const state = known ?? await agentState(session_id);
   if (state?.hook?.active && state.hook.provider === 'cursor-agent') return state.hook.agent_id || 'cursor-agent';
   if (state?.agent_process_provider === 'cursor-agent') return 'cursor-agent';
   // A resumed Cursor chat may not fire sessionStart until the first submission.
@@ -30,6 +37,17 @@ async function cursorSession(session_id, screen) {
   }
   return null;
 }
+// These composers can take an Enter in the same write as part of the paste.
+const pasteEnter = { 'cursor-agent': ['Cursor', 150], codex: ['Codex', 300], claude: ['Claude', 300] };
+async function composerAgent(session_id, screen, known) {
+  const state = known ?? await agentState(session_id);
+  const cursor = await cursorSession(session_id, screen, state);
+  if (cursor) return { provider: 'cursor-agent', id: cursor };
+  const provider = agentProvider(state);
+  return provider ? { provider, id: state.hook?.active ? state.hook.agent_id ?? null : null } : null;
+}
+const sameComposer = (before, after) => after?.provider === before.provider &&
+  (before.provider === 'cursor-agent' || before.id ? after.id === before.id : true);
 function checkTerminalAgent(agent) {
   if (!terminalAgents.includes(agent)) throw Error(catalog.some(p => p.id === agent && p.uiEnabled === false) ? agent + ' is temporarily disabled.' : 'invalid agent');
 }
@@ -49,6 +67,10 @@ const skillTarget = {
   folder: { type: 'string', description: 'Folder returned by preview, including an empty string for a root skill' },
   previous: { type: 'string', description: 'Currently installed revision, required for an update' },
 };
+const includeStatus = { type: 'boolean', description: 'Add task_id, state and updated_at for tracked AI requests. Default false.' };
+const taskStates = ['accepted', 'running', 'blocked', 'ended', 'error', 'unknown'];
+const taskDeliveries = ['queued', 'submitted', 'failed', 'cancelled', 'unknown'];
+const followupStatusLimit = 20;
 const tool = (name, description, inputSchema, readOnlyHint) => ({
   name, description, inputSchema, annotations: { readOnlyHint }
 });
@@ -89,7 +111,10 @@ const tools = [
   tool('wincmux_codegraph_impact', 'Sync and find directly impacted code in a CodeGraph-enabled workspace. Use an active remote or local workspace ID.', required({workspace_id:wid,symbol:{type:'string',minLength:1,maxLength:256}},['workspace_id','symbol']),false),
   tool('wincmux_list_sent_inputs', 'List sent questions and commands by workspace and optional terminal session. Each item has an id for wincmux_jump_to_sent_input.',
     required({ workspace_id: wid, session_id: sid, query: { type: 'string', maxLength: 300 },
-      offset: { type: 'integer', minimum: 0, maximum: 10000 } }, ['workspace_id']), true),
+      offset: { type: 'integer', minimum: 0, maximum: 10000 }, include_status: includeStatus }, ['workspace_id']), true),
+  tool('wincmux_get_task_status', 'Read the tracked state of one AI request by task_id (from terminal_input or queue_followup) or entry_id (from list_sent_inputs). delivery shows whether it was submitted; state ended means the agent reported the end of its turn, not that the work is correct. The excerpt is omitted unless include_excerpt=true.',
+    required({ workspace_id: wid, task_id: { type: 'string', minLength: 1, maxLength: 200 }, entry_id: { type: 'integer', minimum: 1 },
+      include_excerpt: { type: 'boolean', description: 'Return the short linked reply excerpt. Default false.' } }, ['workspace_id']), true),
   tool('wincmux_jump_to_sent_input', 'Select an input history entry in the open WinCMux window and scroll the matching terminal to that question. Returns the actual jump status and pane name.',
     required({ workspace_id: wid, entry_id: { type: 'integer', minimum: 1 } }, ['workspace_id', 'entry_id']), false),
   tool('wincmux_list_skills', 'List skills installed in a workspace or in the WinCMux library. Use the exact workspace ID for an active SSH or Docker workspace.',
@@ -149,18 +174,18 @@ const tools = [
         data_url:{type:'string',description:'Base64 data URL for PNG, JPEG, WebP or GIF.'},title:{type:'string',maxLength:120}
       },[])},question:{type:'string'},delivery:{type:'string',enum:['save','insert','submit']}
     },['workspace_id','pane_id','session_id','images']),false),
-  tool('wincmux_terminal_input', 'Type text directly into a running terminal. Set enter=true to submit once (Cursor receives Enter separately after paste). This sends immediately, including while an agent is busy; use wincmux_queue_followup to wait.',
+  tool('wincmux_terminal_input', 'Type text directly into a running terminal. Set enter=true to submit once (confirmed Claude, Codex and Cursor sessions receive Enter separately after a bracketed paste; it is not resent if that fails). This sends immediately, including while an agent is busy; use wincmux_queue_followup to wait. A submitted prompt to a confirmed Claude, Codex or Cursor session returns task_id when its history is saved; shells, keys and drafts are not tracked.',
     required({ window_id: windowId, session_id: sid, text: { type: 'string', maxLength: 16000 }, enter: { type: 'boolean' } }, ['session_id', 'text']), false),
   tool('wincmux_press_key', 'Press Enter, Escape, Tab, Ctrl+C, or an arrow in a running terminal.',
     required({ window_id: windowId, session_id: sid, key: { type: 'string', enum: ['enter', 'escape', 'tab', 'ctrl_c', 'up', 'down', 'left', 'right'] } }, ['session_id', 'key']), false),
   tool('wincmux_close_terminal', 'Close one specified terminal session. This ends its running process and any pending follow-ups.',
     required({ window_id: windowId, session_id: sid }, ['session_id']), false),
-  tool('wincmux_queue_followup', 'Queue a prompt for a specific running Claude, Codex or Cursor terminal. when_ready sends as soon as the CLI accepts input; after_completion waits for a new completed turn.',
+  tool('wincmux_queue_followup', 'Queue a prompt for a specific running Claude, Codex or Cursor terminal. when_ready sends as soon as the CLI accepts input; after_completion waits for a new completed turn. Returns task_id for wincmux_get_task_status.',
     required({ window_id: windowId, session_id: sid, prompt: { type: 'string', minLength: 1, maxLength: 16000 }, delivery_mode: { type: 'string', enum: ['when_ready', 'after_completion', 'at_time'] }, due_at: { type: 'integer' } }, ['session_id', 'prompt']), false),
   tool('wincmux_send_followup_now', 'Submit one pending or paused follow-up to its bound terminal immediately, without waiting for readiness or scheduled time. The agent may process it later.',
     required({ id: { type: 'string', description: 'Follow-up ID from wincmux_list_followups' } }, ['id']), false),
-  tool('wincmux_list_followups', 'List queued and recently sent follow-up prompts, optionally for one terminal.',
-    { ...OBJECT, properties: { session_id: sid, ...workspaceSelector } }, true),
+  tool('wincmux_list_followups', 'List queued and recently sent follow-up prompts, optionally for one terminal. Each item has task_id. include_status reads state for the 20 newest items and requires a workspace.',
+    { ...OBJECT, properties: { session_id: sid, ...workspaceSelector, include_status: includeStatus } }, true),
   tool('wincmux_capture_window', 'Capture the visible WinCMux application window as PNG. The image data is Base64 in MCP image.data or in the base64 JSON response. The window must be restored.',
     { ...OBJECT, properties: { format: { type: 'string', enum: ['image', 'base64'] }, pid: { type: 'integer', minimum: 1 } } }, true),
 ];
@@ -168,6 +193,25 @@ const tools = [
 function string(value, name) {
   if (typeof value !== 'string' || !value.trim()) throw Error(`${name} is required`);
   return value;
+}
+function flag(value, name) {
+  if (value !== undefined && typeof value !== 'boolean') throw Error(`${name} must be boolean`);
+  return value === true;
+}
+// Whitelist the contract so the request text never leaves through this tool.
+async function taskStatus(params) {
+  let found;
+  try { found = await coreCall('input_history.task_status', params); }
+  catch (error) {
+    if (/method not found/i.test(error.message)) throw Error('Update the running WinCMux app and core to read task status.');
+    throw error;
+  }
+  const time = Number.isSafeInteger(found?.updated_at) ? found.updated_at : null;
+  return { workspace_id: found.workspace_id, task_id: found.task_id,
+    entry_id: Number.isSafeInteger(found.entry_id) ? found.entry_id : null, session_id: found.session_id ?? null,
+    delivery: taskDeliveries.includes(found.delivery) ? found.delivery : 'unknown',
+    state: taskStates.includes(found.state) ? found.state : 'unknown', updated_at: time,
+    ...(params.include_excerpt ? { result_excerpt: typeof found.result_excerpt === 'string' ? found.result_excerpt : null } : {}) };
 }
 const byName = new Map(registry.map(row=>[row.name,row]));
 if (byName.size!==registry.length || tools.length!==registry.length ||
@@ -410,6 +454,7 @@ function help(args) {
   if (spec.name==='wincmux_mode') example.mode='groups';
   if (spec.name==='wincmux_close_windows') example.window_ids=['<window_id>'];
   if (spec.name==='wincmux_list_terminals') example.scope='all';
+  if (spec.name==='wincmux_get_task_status') example.task_id='<task_id>';
   if (spec.name.includes('skill')) example.workspace_id='<workspace_id>';
   return {...spec,example:{name:spec.name,arguments:example}};
 }
@@ -579,14 +624,26 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
     case 'wincmux_list_sent_inputs': {
       const workspace_id = string(args.workspace_id, 'workspace_id');
       const offset = Number.isSafeInteger(args.offset) ? Math.max(0, Math.min(10000, args.offset)) : 0;
+      const withStatus = flag(args.include_status, 'include_status');
       const result = await coreCall('input_history.groups', {
         workspace_id, session_id: args.session_id, query: args.query?.slice(0, 300),
-        entries_mode: true, offset
+        entries_mode: true, offset, ...(withStatus ? { include_status: true } : {})
       });
       return { workspace_id, total: result.total, items: result.items.map(row => ({
         id: row.id, session_id: row.session_id, conversation_id: row.conversation_id,
-        pane_name: row.pane_name, provider: row.provider, sent_at: row.sent_at, preview: row.preview
+        pane_name: row.pane_name, provider: row.provider, sent_at: row.sent_at, preview: row.preview,
+        ...(withStatus ? { task_id: row.task_id ?? null, state: taskStates.includes(row.state) ? row.state : null,
+          updated_at: Number.isSafeInteger(row.updated_at) ? row.updated_at : null } : {})
       })), next_offset: result.next ? offset + result.items.length : null };
+    }
+    case 'wincmux_get_task_status': {
+      const hasTask = args.task_id !== undefined, hasEntry = args.entry_id !== undefined;
+      if (hasTask === hasEntry) throw Error('Pass exactly one of task_id or entry_id.');
+      if (hasEntry && (!Number.isSafeInteger(args.entry_id) || args.entry_id < 1)) throw Error('entry_id must be a positive integer');
+      if (hasTask && (typeof args.task_id !== 'string' || !args.task_id.trim() || args.task_id.length > 200)) throw Error('task_id is required');
+      return taskStatus({ workspace_id: string(args.workspace_id, 'workspace_id'),
+        ...(hasTask ? { task_id: args.task_id } : { entry_id: args.entry_id }),
+        include_excerpt: flag(args.include_excerpt, 'include_excerpt') });
     }
     case 'wincmux_jump_to_sent_input': {
       if (!Number.isSafeInteger(args.entry_id) || args.entry_id < 1) throw Error('Select a positive entry_id from wincmux_list_sent_inputs.');
@@ -917,24 +974,30 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       }
       if (!data && !args.enter) throw Error('text or enter is required');
       if (pendingInput.has(session_id)) throw Error('Terminal submission in progress');
-      let owner;
+      let owner, history, written;
       pendingInput.add(session_id);
       try {
-        const cursor = paste && args.enter && await cursorSession(session_id, screen);
-        if (args.enter && !cursor) data += '\r';
+        const submit = args.enter === true && args.text.trim() !== '';
+        const state = submit || (paste && args.enter) ? await agentState(session_id) : undefined;
+        const agent = paste && args.enter ? await composerAgent(session_id, screen, state) : null;
+        const separate = agent && Object.hasOwn(pasteEnter, agent.provider) ? agent : null;
+        const provider = submit && (agent ? agent.provider : agentProvider(state));
+        if (provider) history = { event_id: randomUUID(), prompt: args.text, provider };
+        if (args.enter && !separate) data += '\r';
         owner=await sessionOwner(args);
-        await coreCall('session.write', { session_id, data });
-        if (cursor) {
-          // Match the desktop composer. Cursor can consume a same-write Enter as paste.
-          await new Promise(resolve => setTimeout(resolve, 150));
-          if (await cursorSession(session_id) !== cursor)
-            throw Error('Cursor session changed after paste. Enter was not sent. Check the draft.');
-          await coreCall('session.write', { session_id, data: '\r' });
+        written = await coreCall('session.write', { session_id, data, ...(history && !separate ? { history } : {}) });
+        if (separate) {
+          const [label, delay] = pasteEnter[separate.provider];
+          await new Promise(resolve => setTimeout(resolve, delay));
+          if (!sameComposer(separate, await composerAgent(session_id)))
+            throw Error(`${label} session changed after paste. Enter was not sent. Check the draft.`);
+          written = await coreCall('session.write', { session_id, data: '\r', ...(history ? { history } : {}) });
         }
       } finally {
         pendingInput.delete(session_id);
       }
-      return { ...owner, ok: true, session_id, entered: args.enter === true, bracketed_paste: paste };
+      return { ...owner, ok: true, session_id, entered: args.enter === true, bracketed_paste: paste,
+        ...(history && written?.history_saved === true ? { task_id: history.event_id } : {}) };
     }
     case 'wincmux_press_key': {
       const session_id = string(args.session_id, 'session_id');
@@ -959,17 +1022,34 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       if (!['when_ready', 'after_completion', 'at_time'].includes(delivery_mode)) throw Error('invalid delivery_mode');
       if (delivery_mode === 'at_time' && !Number.isInteger(args.due_at)) throw Error('due_at is required for at_time');
       const owner=await sessionOwner(args);
-      return { ...owner, ...await coreCall('followup.schedule', { session_id, prompt, delivery_mode,
-        ...(delivery_mode === 'at_time' ? { due_at: args.due_at } : {}) }) };
+      const queued = await coreCall('followup.schedule', { session_id, prompt, delivery_mode,
+        ...(delivery_mode === 'at_time' ? { due_at: args.due_at } : {}) });
+      return { ...owner, ...queued, ...(typeof queued?.id === 'string' && queued.id ? { task_id: `followup:${queued.id}` } : {}) };
     }
     case 'wincmux_send_followup_now': return coreCall('followup.send_now', { id: string(args.id, 'id') });
     case 'wincmux_list_followups': {
+      const withStatus = flag(args.include_status, 'include_status');
       const workspace = args.workspace_id || args.workspace ? await resolveWorkspace(args) : null;
+      if (withStatus && !workspace) throw Error('include_status requires workspace_id or workspace');
       const listed = await coreCall('followup.list', {
         ...(args.session_id ? { session_id: string(args.session_id, 'session_id') } : {}),
         ...(workspace ? { workspace_id: workspace.id } : {})
       });
-      return { ...listed, ...(workspace ? { workspace_id: workspace.id, workspace_name: workspace.name } : {}) };
+      const items = [];
+      for (const [index, item] of (listed.items ?? []).entries()) {
+        const task_id = `followup:${item.id}`;
+        let status = {};
+        if (withStatus && index < followupStatusLimit && item.workspace_id === workspace.id) {
+          const found = await taskStatus({ workspace_id: workspace.id, task_id }).catch(error => {
+            if (/^Task not found$/.test(error.message)) return null;
+            throw error;
+          });
+          if (found) status = { state: found.state, delivery: found.delivery, updated_at: found.updated_at };
+        }
+        items.push({ ...item, task_id, ...status });
+      }
+      return { ...listed, items, ...(withStatus ? { status_limit: followupStatusLimit } : {}),
+        ...(workspace ? { workspace_id: workspace.id, workspace_name: workspace.name } : {}) };
     }
     case 'wincmux_capture_window': {
       if (args.pid !== undefined && (!Number.isInteger(args.pid) || args.pid < 1)) throw Error('pid must be a positive integer');

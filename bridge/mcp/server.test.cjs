@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
+require('./task-status.test.cjs');
 
 test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools', { timeout: 15000 }, async () => {
   const pipe = '\\\\.\\pipe\\wincmux-mcp-test-' + randomUUID();
