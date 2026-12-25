@@ -37,7 +37,11 @@ module.exports=async function({pipeName,kind,ev,page,list,attach,until,shot}){
     await assert.rejects(mode({mode:'run',group:'media',tool:'create_window'}),/belong/);
     if(local){
       await ev("document.getElementById('mcpSettingsBtn').click()");
-      await until(()=>ev("document.querySelectorAll('#mcpSettingsTools details').length===8"),'MCP groups');
+      const expected=(await mode({mode:'groups'})).groups.map(g=>g.group).sort();
+      assert.ok(expected.length>0);
+      await until(()=>ev("document.querySelectorAll('#mcpSettingsTools details').length>0"),'MCP groups');
+      const shown=await ev("[...document.querySelectorAll('#mcpSettingsTools details')].map(el=>el.dataset.group)");
+      assert.deepEqual(shown.sort(),expected,'displayed MCP groups');
       await ev("document.querySelector('details[data-group=windows]').open=true");
       const toggle=async(target,off)=>{
         await ev("document.querySelector('[data-target="+target+"]').click()");
