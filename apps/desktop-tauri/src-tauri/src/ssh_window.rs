@@ -151,6 +151,13 @@ impl SshWindow {
         }
     }
 
+    pub(super) fn data_dir(&self) -> PathBuf {
+        self.profiles
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
+    }
+
     pub(super) async fn host(&self) -> Result<WorkspaceHost, String> {
         self.connections.lock().await.host()
     }
@@ -763,7 +770,7 @@ pub async fn ssh_workspace(
             | "terminal-resize" | "terminal-close" | "files" | "preview" | "save-text"
             | "search" | "search-names" | "locate-path" | "viewer-probe" | "git-status"
             | "git-diff" | "agent-submit" | "agent-command" | "agent-insert" | "agent-cancel"
-            | "agent-toggle" | "agent-send-now" => {
+            | "agent-toggle" | "agent-send-now" | "task-changes" => {
                 super::ssh_terminal::action(state, &action, &params).await
             }
             _ => Err("로컬 Docker에서 지원하지 않는 작업입니다.".into()),

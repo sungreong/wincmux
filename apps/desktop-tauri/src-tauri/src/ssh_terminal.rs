@@ -18,6 +18,9 @@ use tokio::{
 };
 use uuid::Uuid;
 
+#[path = "remote_task_changes.rs"]
+pub(crate) mod remote_task_changes;
+
 pub(super) enum Input {
     Data(Vec<u8>),
     Submit(Vec<u8>, oneshot::Sender<Result<u64, String>>),
@@ -281,6 +284,7 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
                     .await
             }
         }
+        "task-changes" => remote_task_changes::action(state, params).await,
         "containers" => {
             let WorkspaceHost::Ssh(handle) = state.host().await? else {
                 return Err("SSH 서버에 연결하세요.".into());
@@ -554,6 +558,18 @@ pub async fn ssh_pty(
     let id = Uuid::new_v4().to_string();
     if let Some(agent) = &mut agent {
         if let Ok(context) = state.notice_project(&host, &project).await {
+            if let (Some(ws), Some(provider)) = (context["id"].as_str(), launch.program()) {
+                if hook_token.is_some() {
+                    agent.bind_task_changes(remote_task_changes::watch(
+                        &state.data_dir(),
+                        &host,
+                        &project,
+                        ws.into(),
+                        id.clone(),
+                        provider.into(),
+                    ));
+                }
+            }
             agent.bind_alerts(
                 Arc::clone(remote.inner()),
                 context,

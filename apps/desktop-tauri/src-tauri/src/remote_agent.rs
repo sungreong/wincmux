@@ -483,7 +483,11 @@ pub struct AgentSession {
     /// Exact raw bytes received from the remote stream, as seen by the frontend.
     raw_bytes: u64,
     anchors: Vec<u64>,
+    task_changes: Option<TaskChanges>,
 }
+
+type TaskChanges =
+    tokio::sync::mpsc::UnboundedSender<crate::ssh_terminal::remote_task_changes::Event>;
 
 enum AgentAlert {
     Notice(Notice, Option<Value>),
@@ -524,7 +528,12 @@ impl AgentSession {
             error: None,
             raw_bytes: 0,
             anchors: Vec::new(),
+            task_changes: None,
         })
+    }
+
+    pub fn bind_task_changes(&mut self, sender: TaskChanges) {
+        self.task_changes = Some(sender);
     }
 
     pub fn bind_alerts(
@@ -663,6 +672,26 @@ impl AgentSession {
                         self.history_acks.clear();
                     }
                     self.announce(notice);
+                }
+                if let Some(sender) = &self.task_changes {
+                    use crate::ssh_terminal::remote_task_changes::Event;
+                    let signal = match event.as_str() {
+                        "UserPromptSubmit" => Some(Event::Start(
+                            excerpt
+                                .as_deref()
+                                .unwrap_or_default()
+                                .lines()
+                                .next()
+                                .unwrap_or_default()
+                                .into(),
+                        )),
+                        "Stop" | "StopFailure" => Some(Event::End(event == "StopFailure")),
+                        "SessionEnd" => Some(Event::Abandon),
+                        _ => None,
+                    };
+                    if let Some(signal) = signal {
+                        let _ = sender.send(signal);
+                    }
                 }
                 if event == "UserPromptSubmit" {
                     if let (Some(prompt), Some(truncated)) = (excerpt, prompt_truncated) {
