@@ -594,7 +594,10 @@ mod tests {
             ("", ""),
             ("", "  Do you want to proceed?"),
             ("1. Yes", "  Enter to confirm · Esc to cancel"),
-            ("", "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"),
+            (
+                "",
+                "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt",
+            ),
         ] {
             let prompt = claude_animated(input, footer).agent_prompt_state(PromptAgent::Claude);
             assert!(!prompt.visible, "{input:?} {footer:?}");
@@ -602,7 +605,11 @@ mod tests {
         // A selection drawn under an older composer owns the input.
         let mut screen = claude_animated("", AUTO_MODE);
         screen.process("\x1b[16;1H❯ 1. Yes\x1b[17;1H  2. No\x1b[16;3H");
-        assert!(!screen.agent_prompt_state(PromptAgent::Claude).agent_composer);
+        assert!(
+            !screen
+                .agent_prompt_state(PromptAgent::Claude)
+                .agent_composer
+        );
     }
 
     #[test]
