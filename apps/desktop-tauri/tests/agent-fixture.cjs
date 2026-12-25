@@ -39,6 +39,12 @@ process.stdin.on('data', data => {
       if (hook[1] === 'UserPromptSubmit') payload.prompt = 'Claude request ' + reportTurn + '\nMore text';
       if (hook[1] === 'Stop') Object.assign(payload, { stop_hook_active: false, last_assistant_message: 'Claude result ' + reportTurn + '\nDetails' });
     }
+    const edit = process.argv.find(arg => arg.startsWith('--test-edit='));
+    if (edit && hook[1] === 'PostToolUse') {
+      payload.tool_name = 'Edit';
+      payload.tool_input = { file_path: require('node:path').resolve(edit.slice(12)), new_string: 'do not persist tool input' };
+      payload.tool_response = { success:true };
+    }
     const options = { input: JSON.stringify(payload), encoding: 'utf8', windowsHide: true };
     let result;
     if (process.argv.includes('--registered-command')) {

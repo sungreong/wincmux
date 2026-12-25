@@ -233,6 +233,112 @@ for (const linked of [true, false]) test('Claude Code 2.1.358 direct input ' + (
   }
 });
 
+test('task changes follow real hook RPCs, review the displayed revision and freeze at Stop', { timeout: 60000 }, async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wmx-task-diff-'));
+  const root = path.join(tmp, 'repo 한글');
+  const other = path.join(tmp, 'other');
+  for (const dir of [root, other]) fs.mkdirSync(dir);
+  const git = (...args) => require('node:child_process').execFileSync('git', args,
+    { cwd: root, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const write = (file, value) => fs.writeFileSync(path.join(root, file), value + '\n');
+  git('init', '-q');
+  git('config', 'core.autocrlf', 'false');
+  git('config', 'core.hooksPath', path.join(tmp, 'no-hooks'));
+  const commit = () => git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+    'commit', '--no-gpg-sign', '-qm', 'fixture');
+  write('a.txt', 'committed');
+  git('add', 'a.txt');
+  commit();
+  write('a.txt', 'preexisting');
+  write('.env.local', 'OLD=1');
+  const conversation = randomUUID(), pipe = '\\\\.\\pipe\\wmx-task-diff-' + randomUUID();
+  const core = spawn(exe, ['--data-dir', path.join(tmp, 'data'), '--pipe', pipe, '--no-tray'], {
+    windowsHide: true, stdio: 'ignore', env: { ...process.env, WINCMUX_TEST_CORE_EXE: exe, WINCMUX_TEST_CONVERSATION_ID: conversation }
+  });
+  let client;
+  t.after(async () => {
+    client?.close();
+    if (core.exitCode === null) {
+      const exit = new Promise(resolve => core.once('exit', resolve));
+      core.kill();
+      await exit;
+    }
+    fs.rmSync(tmp, { recursive:true, force:true, maxRetries:5 });
+  });
+  client = await until(() => connect(pipe).catch(() => null), 'isolated core');
+  const { rpc } = client;
+  const workspace = async dir => (await rpc('workspace.create', { name:path.basename(dir), path:dir, backend:'custom' })).workspace.id;
+  const ws = await workspace(root), foreign = await workspace(other);
+  const settings = enabled => rpc('task_changes.settings', {workspace_id:ws, enabled});
+  assert.equal((await settings()).enabled, false);
+  assert.equal((await settings(true)).enabled, true);
+  const sid = (await rpc('session.run', {workspace_id:ws, cwd:root, cmd:process.execPath,
+    args:[path.resolve(__dirname,'agent-fixture.cjs'), '--claude','--work-report','--claude-direct','--test-edit=a.txt']})).session.session_id;
+  const scope = { workspace_id:ws, session_id:sid, conversation_id:conversation };
+  await until(async () => (await rpc('session.tail',{session_id:sid})).output.includes('AGENT_FIXTURE_READY'), 'agent ready');
+  const signal = async (event, session_id=sid) => {
+    await rpc('session.write', {session_id, data:'#hook:' + event + '#'});
+    await until(async () => (await rpc('agent.list')).items.find(a=>a.session_id===session_id)?.hook?.last_event === event,event);
+  };
+  await signal('SessionStart');
+  await signal('UserPromptSubmit');
+  const entry_id = (await rpc('input_history.entries',scope)).items[0].id;
+  const key = {workspace_id:ws, entry_id};
+  const list = (scope='all') => rpc('task_changes.list', {...key,scope});
+  const ready = async active => until(async () => {
+    const r = await list();
+    return r.status==='ready' && r.active===active && r;
+  },'snapshot ready, active=' + active);
+  assert.deepEqual((await ready(true)).files,[]);
+  write('a.txt','reviewed');
+  write('.env.local','NEW=2');
+  const view = await ready(true);
+  assert.deepEqual(view.files.map(f=>f.path),['a.txt']);
+  assert.equal(view.overlap,false);
+  assert.equal(view.files[0].evidence,'interval');
+  await signal('PostToolUse');
+  assert.equal((await list()).files[0].evidence,'edit_event');
+  const diff = async (r,scope='all') => (await rpc('task_changes.diff',{...key,token:r.token,scope,path:'a.txt'})).diff;
+  assert.match(await diff(view), /-preexisting/);
+  await assert.rejects(rpc('task_changes.diff',{...key,token:view.token,path:'../a.txt'}));
+  await assert.rejects(rpc('task_changes.review',{...key,token:'unrelated'}));
+  await assert.rejects(rpc('task_changes.list',{...key,workspace_id:foreign}),/Task not found/i);
+  write('a.txt','after review');
+  await rpc('task_changes.review',{...key,token:view.token});
+  const newer = await list('since_review');
+  assert.match(await diff(newer,'since_review'),/-reviewed/);
+  const second = (await rpc('session.run',{workspace_id:ws,cmd:process.execPath,cwd:root,
+    args:[path.resolve(__dirname,'agent-fixture.cjs'),'--claude','--work-report','--claude-direct','--test-edit=a.txt']})).session.session_id;
+  await until(async ()=>(await rpc('session.tail',{session_id:second})).output.includes('AGENT_FIXTURE_READY'),'parallel session');
+  await signal('SessionStart',second);
+  await signal('UserPromptSubmit',second);
+  const secondId = (await rpc('input_history.entries',{...scope,session_id:second})).items.find(i=>i.id!==entry_id).id;
+  await until(async ()=>(await rpc('task_changes.list',{workspace_id:ws,entry_id:secondId})).overlap,'second task overlap');
+  assert.equal((await list()).files[0].concurrent_edit,false);
+  await signal('PostToolUse',second);
+  await signal('Stop',second);
+  git('add','a.txt');
+  commit();
+  write('새 파일.txt','untracked');
+  await signal('Stop');
+  const final = await ready(false);
+  assert.equal(final.overlap,true);
+  assert.equal(final.files.find(f=>f.path==='a.txt').concurrent_edit,true);
+  assert.deepEqual(final.files.map(f=>f.path).sort(),['a.txt','새 파일.txt']);
+  write('a.txt','outside the task');
+  const frozen = await diff(await list());
+  assert.match(frozen,/\+after review/);
+  assert.doesNotMatch(frozen,/outside the task|committed/);
+  const hidden = await rpc('input_history.hide',key);
+  await assert.rejects(list(),/Task not found/i);
+  await rpc('input_history.restore',{workspace_id:ws,batch_id:hidden.batch_id});
+  await settings(false);
+  await settings(true);
+  assert.equal((await list()).status,'unavailable');
+  await rpc('session.close',{session_id:second});
+  await rpc('session.close',{session_id:sid});
+});
+
 test('hook receipt is process-bound and follow-up submits once only after hook-confirmed completion', { timeout: 60000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wincmux-agent-'));
   const pipe = '\\\\.\\pipe\\wincmux-agent-' + randomUUID();

@@ -52,11 +52,13 @@ pub fn open(path: &Path) -> Result<Connection> {
         }
         tx.commit()?;
     }
+    crate::task_changes::storage::init(&db)?;
     db.execute("UPDATE agent_followups SET status='failed',result='delivery interrupted before confirmation',updated_at=strftime('%s','now') WHERE status='claimed'", [])?;
     db.execute("UPDATE agent_followups SET status='failed',result='target session ended when core restarted',updated_at=strftime('%s','now') WHERE status IN ('pending','paused')", [])?;
     crate::followups::prune_completed(&db, None);
     // Hooks of the previous core can no longer finish these requests.
     db.execute("UPDATE input_history SET task_state='unknown' WHERE task_state IN ('accepted','running','blocked')", [])?;
+    crate::task_changes::lifecycle::recover(&db)?;
     db.execute(
         &format!("UPDATE sessions SET status='exited', ended_at={NOW} WHERE status='running'"),
         [],
@@ -384,6 +386,7 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
             ] {
                 tx.execute(&format!("DELETE FROM {table} WHERE workspace_id=?"), [id])?;
             }
+            crate::task_changes::lifecycle::forget(&tx, id)?;
             tx.execute("DELETE FROM workspaces WHERE id=?", [id])?;
             tx.commit()?;
             Ok(ok)

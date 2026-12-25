@@ -96,6 +96,13 @@ async fn run() -> Result<()> {
                                     .take(160)
                                     .collect::<String>()
                             });
+                        let edited = (signal == "PostToolUse")
+                            .then(|| {
+                                wincmux_runtime::task_changes::service::evidence::edited(
+                                    provider, &payload,
+                                )
+                            })
+                            .flatten();
                         let hook_process = platform::process_identity(std::process::id());
                         let _ = tokio::time::timeout(Duration::from_secs(2), connection.request("agent.hook", json!({
                             "session_id":sid,"token":token,"provider":provider,"event":signal,
@@ -104,6 +111,7 @@ async fn run() -> Result<()> {
                             "submitted_prompt":prompt.map(|(text, _)| text),
                             "prompt_truncated":prompt.is_some_and(|(_, truncated)| truncated),
                             "input_event_id":prompt.map(|_| wincmux_runtime::store::id()),
+                            "edited":edited,
                             "hook_pid":std::process::id(),"hook_started":hook_process.map(|p| p.started)
                         }))).await;
                     }

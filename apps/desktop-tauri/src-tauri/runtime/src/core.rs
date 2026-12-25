@@ -105,6 +105,12 @@ pub struct Core {
     git: Mutex<GitSchedule>,
 }
 
+impl crate::task_changes::service::Database for Core {
+    fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.db.lock().unwrap()
+    }
+}
+
 impl Core {
     pub fn new(path: &Path) -> Result<Arc<Self>> {
         let core = Arc::new(Self {
@@ -652,7 +658,7 @@ impl Core {
                 let hook_started = p["hook_started"]
                     .as_u64()
                     .ok_or("missing hook process start")?;
-                let (workspace, notice, resumed, recorded) = {
+                let (workspace, notice, resumed, recorded, task_changed) = {
                     let mut sessions = self.sessions.lock().unwrap();
                     let live = sessions
                         .running
@@ -815,8 +821,28 @@ impl Core {
                         notice,
                         was_blocked && live.detector.snapshot()["state"] != "blocked",
                         recorded || task_changed || replaced_agent,
+                        task_changed,
                     )
                 };
+                // Outside the session and DB locks; a failure never rejects the hook.
+                let turn = task_history::Turn {
+                    workspace_id: &workspace,
+                    session_id: sid,
+                    provider,
+                    conversation_id: agent_id.unwrap_or_default(),
+                    turn_id: turn_id.unwrap_or_default(),
+                };
+                if task_changed && matches!(event, "UserPromptSubmit" | "Stop" | "StopFailure") {
+                    crate::task_changes::service::hook(self, turn, event);
+                }
+                // Only an accepted status report reaches here for PostToolUse.
+                if event == "PostToolUse" && p["edited"].is_object() {
+                    crate::task_changes::service::evidence::record(
+                        self.as_ref(),
+                        turn,
+                        &p["edited"],
+                    );
+                }
                 if recorded {
                     self.emit(
                         "input_history.changed",
@@ -1319,6 +1345,15 @@ impl Core {
                     json!({"workspace_id":workspace_id,"change":method,"pane_id":p["pane_id"],"pane_ids":result["pane_ids"]}),
                 );
                 Ok(result)
+            }
+            "task_changes.settings"
+            | "task_changes.list"
+            | "task_changes.summary"
+            | "task_changes.diff"
+            | "task_changes.review"
+            | "task_changes.worktree"
+            | "task_changes.restore" => {
+                crate::task_changes::service::rpc(self.as_ref(), method, &p)
             }
             _ => store::dispatch(&self.db.lock().unwrap(), method, &p),
         }

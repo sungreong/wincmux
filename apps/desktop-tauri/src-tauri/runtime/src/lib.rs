@@ -13,5 +13,6 @@ pub mod providers;
 pub mod reminders;
 pub mod screen;
 pub mod store;
+pub mod task_changes;
 pub mod task_history;
 pub mod terminal;
