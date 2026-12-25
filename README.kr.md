@@ -2,15 +2,26 @@
 
 ![WinCMux — 터미널 앞에 모인 윈도우 캐릭터와 AI 에이전트 둘](assets/readme/wincmux.png)
 
-**[Windows x64 다운로드](https://github.com/sungreong/wincmux/releases/latest)** · [English](README.md) · [변경 이력](CHANGELOG.kr.md) · [Windows 빌드](https://github.com/sungreong/wincmux/actions/workflows/windows-ci.yml)
+**[Windows x64 다운로드](https://github.com/sungreong/wincmux/releases/latest)** · [기능 안내](docs/features.kr.md) · [English](README.md) · [변경 이력](CHANGELOG.kr.md) · [Windows 빌드](https://github.com/sungreong/wincmux/actions/workflows/windows-ci.yml)
 
 WinCMux는 **여러 터미널과 AI 에이전트를 한곳에서 관리하는 Windows 앱**입니다. 로컬 PC, SSH 서버, Docker 컨테이너에서 작업하고, 입력이 필요한 터미널이나 완료된 작업을 팀 보기에서 바로 찾을 수 있습니다.
 
-[시작하기](#시작하기) · [팀 보기](#팀-보기) · [이미지 보내기](#이미지-보내기) · [SSH와 Docker](#ssh와-docker) · [파일과 Git](#파일과-git) · [MCP](#mcp) · [개발과 빌드](#개발과-빌드)
+| 하려는 일 | 바로 가기 |
+| --- | --- |
+| 에이전트, 개발 서버, 테스트를 나란히 실행하기 | [시작하기](#시작하기) · [창과 터미널](docs/features.kr.md#창과-터미널) |
+| 선택한 출력이나 코드를 에이전트에게 묻기 | [질문을 보내는 방법](#질문을-보내는-방법) |
+| 요약·리뷰·인계를 한 번에 요청하기 | [빠른 요청](docs/features.kr.md#빠른-요청과-내장-스킬) |
+| 끝난 작업이나 승인 대기 터미널 찾기 | [팀 보기](#팀-보기) |
+| 스크린샷을 보여 주며 질문하기 | [이미지 보내기](#이미지-보내기) |
+| SSH 서버나 Docker에서 작업하기 | [SSH와 Docker](#ssh와-docker) · [계정](docs/features.kr.md#실행-환경과-계정) |
+| 파일, Git 변경, 호출 위치 확인하기 | [파일과 Git](#파일과-git) · [MCP와 CodeGraph](#mcp) |
+| 작업을 잃지 않고 업데이트하기 | [창 닫기와 업데이트](#창-닫기와-업데이트) |
+
+모든 기능, 단축키, 업데이트 주의사항은 **[기능 안내](docs/features.kr.md)**에 정리했습니다. 직접 빌드하려면 [개발과 빌드](#개발과-빌드)를 참고하세요.
 
 ## 시작하기
 
-1. **[WinCMux 0.2.310 설치 파일](https://github.com/sungreong/wincmux/releases/download/v0.2.310/WinCMux-0.2.310-x64-setup.exe)**을 내려받아 실행합니다. [SHA-256](https://github.com/sungreong/wincmux/releases/download/v0.2.310/WinCMux-0.2.310-x64-setup.exe.sha256) · [업데이트 전 확인 사항](https://github.com/sungreong/wincmux/releases/tag/v0.2.310)
+1. **[WinCMux 0.2.311 설치 파일](https://github.com/sungreong/wincmux/releases/download/v0.2.311/WinCMux-0.2.311-x64-setup.exe)**을 내려받아 실행합니다. [SHA-256](https://github.com/sungreong/wincmux/releases/download/v0.2.311/WinCMux-0.2.311-x64-setup.exe.sha256) · [업데이트 전 확인 사항](https://github.com/sungreong/wincmux/releases/tag/v0.2.311)
 2. 왼쪽 **워크스페이스 추가**에서 프로젝트 폴더를 선택합니다. 빈 터미널에서 PowerShell, Codex CLI, Claude Code 또는 Cursor를 실행합니다.
 3. 터미널을 분할해 한쪽에서 개발 서버를 실행하고 다른 쪽에서 테스트를 돌려 보세요. 각 터미널의 작업과 입력 초안은 따로 유지됩니다.
 
@@ -24,7 +35,7 @@ WinCMux는 **여러 터미널과 AI 에이전트를 한곳에서 관리하는 Wi
 
 - **선택한 펜을 새 창으로 이동**을 누르면 실행 중인 터미널을 다른 모니터로 옮길 수 있습니다. 그룹 전체를 옮기려면 **그룹을 새 창으로 이동**을 선택하세요.
 - 긴 질문을 작성할 때는 입력창의 **독립 창으로 분리** 버튼을 누르세요. 작성 중인 초안은 그대로 유지되며 다시 하단에 붙일 수 있습니다.
-- 터미널 출력이나 파일 뷰어에서 코드를 선택해 에이전트 초안에 추가하세요. 기존 초안과 첨부 파일은 유지됩니다. 질문을 덧붙이고 내용을 확인한 뒤 직접 전송하세요.
+- 터미널 출력이나 파일 뷰어에서 코드를 선택해 에이전트 초안에 추가하세요. 에이전트가 여럿이면 이름, 그룹, 에이전트, 번호로 찾을 수 있습니다. 기존 초안과 첨부 파일은 유지되고 직접 전송하기 전까지 보내지 않습니다. [선택 전달 자세히](docs/features.kr.md#입력과-전송)
 
 ### 질문을 보내는 방법
 
@@ -33,7 +44,10 @@ WinCMux는 **여러 터미널과 AI 에이전트를 한곳에서 관리하는 Wi
 | 지금 질문하거나 다음 순서에 보내기 | 하단 입력창에서 **Ctrl+Enter**. 에이전트가 작업 중이면 해당 터미널의 대기열에 추가됩니다. |
 | 전송 전에 터미널에서 수정하기 | **삽입만**을 누르고 내용을 확인한 뒤 Enter를 누릅니다. |
 | 다음 작업 예약하기 | **후속 입력 예약**에서 현재 작업이 끝난 뒤 또는 지정한 시각 이후를 선택합니다. |
+| 요약·리뷰·인계 받기 | **입력 옵션 → 빠른 요청**을 엽니다. |
 | 작업 완료나 승인 요청 확인하기 | 상단 종 아이콘이나 Windows 알림에서 해당 터미널로 이동합니다. |
+
+**빠른 요청 예시:** 회의에서 돌아와 Claude Code, Codex 또는 Cursor 터미널에서 **작업 요약 → 요청 전송**을 누르세요. 에이전트가 완료한 일과 남은 결정을 정리하고, 작성 중이던 초안은 그대로 남습니다. **초안에 추가**를 누르면 지침을 초안 끝에 붙여 먼저 고칠 수 있습니다. [여섯 가지 빠른 요청](docs/features.kr.md#빠른-요청과-내장-스킬)
 
 일반 셸에서는 **Ctrl+Enter**로 명령을 바로 실행합니다. 에이전트 훅을 연결하면 완료 신호를 우선 사용합니다. [작업 감지와 전송 조건](docs/agent-hooks.md)
 
@@ -114,7 +128,7 @@ WinCMux는 **여러 터미널과 AI 에이전트를 한곳에서 관리하는 Wi
 
 상단 **MCP**에서 연결 명령을 복사해 MCP 클라이언트에 등록하세요. 로컬 MCP 서버는 Node.js로 실행되며 WinCMux가 실행 중이어야 합니다.
 
-CodeGraph를 활성화한 프로젝트에서는 `code_search` 그룹의 `codegraph_lookup`으로 심볼 정의와 호출 위치를 찾을 수 있습니다. SSH·Docker에서 Claude Code 또는 Codex에 해당 패널에서만 쓸 임시 권한을 부여하려면 [원격 MCP 가이드](bridge/mcp/guide.ko.md)를 확인하세요.
+CodeGraph를 활성화한 프로젝트에서는 `code_search` 그룹의 `codegraph_lookup`으로 심볼 정의와 호출 위치를 찾을 수 있습니다. SSH·Docker에서 Claude Code 또는 Codex에 해당 패널에서만 쓸 임시 권한을 부여하려면 [MCP로 시작하기와 문제 해결](docs/features.kr.md#sshdocker에서-mcp로-시작하기) 및 [원격 MCP 가이드](bridge/mcp/guide.ko.md)를 확인하세요.
 
 | 목적 | 도구와 인자 |
 | --- | --- |
@@ -130,6 +144,7 @@ CodeGraph를 활성화한 프로젝트에서는 `code_search` 그룹의 `codegra
 - **창만 닫기**를 선택하면 로컬 셸, 에이전트, 개발 서버가 백그라운드에서 계속 실행됩니다. 앱을 다시 열면 기존 터미널에 연결됩니다.
 - **완전히 종료**는 로컬 터미널과 하위 프로세스를 종료합니다. 업데이트나 제거 전에는 작업을 저장하고 완전히 종료하세요.
 - SSH·Docker 세션은 각 작업공간 창에서 관리됩니다. PC 재부팅이나 로그아웃 후에는 실행 중이던 프로세스가 복원되지 않습니다.
+- 0.2.310보다 낮은 버전에서 업데이트하면 데이터베이스가 v26으로 갱신됩니다. 설치 파일에는 코드 서명이 없습니다. [업데이트 전 확인 사항](docs/features.kr.md#종료와-업데이트)
 
 ## 개발과 빌드
 
@@ -154,6 +169,6 @@ npm run test:lifecycle
 
 설치 파일, SHA-256 체크섬, `latest.json`은 `artifacts/installers/`에서 확인할 수 있습니다. 로컬 데이터베이스 경로는 `%APPDATA%\WinCMux-Tauri\wincmux.db`입니다.
 
-[아키텍처](docs/architecture.md) · [기능 목록](docs/features.md) · [JSON-RPC](bridge/README.md) · [UI 가이드](UI-GUIDE.md) · [백그라운드 실행 검증](docs/background-core-evaluation.md) · [성능 측정](docs/evaluation.md) · [참고 자료](docs/references.md)
+[아키텍처](docs/architecture.md) · [기능 안내](docs/features.kr.md) · [JSON-RPC](bridge/README.md) · [UI 가이드](UI-GUIDE.md) · [백그라운드 실행 검증](docs/background-core-evaluation.md) · [성능 측정](docs/evaluation.md) · [참고 자료](docs/references.md)
 
 [![윈도우 캐릭터와 두 AI 에이전트가 함께 코딩하는 WinCMux 배너. 클릭하면 정지 이미지가 열립니다.](assets/readme/mascots.gif)](assets/readme/mascots.png)

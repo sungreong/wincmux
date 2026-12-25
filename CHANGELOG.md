@@ -2,6 +2,14 @@
 
 [README](README.md) · [한국어](CHANGELOG.kr.md) · [GitHub Releases](https://github.com/sungreong/wincmux/releases)
 
+## [0.2.311](https://github.com/sungreong/wincmux/releases/tag/v0.2.311) — Agent search and MCP start guidance (2026-12-25)
+
+- **Add selection to an agent draft** now opens in the center of the window. With two or more agents, search by terminal name, group, agent, or list number. Use the arrow keys, Home, and End to move, Enter to choose, and Esc to clear the search.
+- The selection is added after your existing draft and is never sent automatically. If the target closes or changes, the dialog stays open so you can still copy the selection.
+- When MCP cannot start in an SSH or Docker panel, a notice explains why and what to do next. If the connection, folder, group, or source terminal changes during approval, MCP does not start and you must approve again. Each approval starts at most one session.
+- Reduced xterm errors that could appear when local terminal panels are switched or rearranged. We cannot rule out every case. This change does not cover SSH and Docker terminals.
+- **Updating from a version before 0.2.310 migrates the database to v26.** Back it up first, because returning to an older version requires that backup. 0.2.311 adds no further database change. The Windows installer is unsigned. [Release notes in Korean](docs/releases/0.2.311.md)
+
 ## [0.2.310](https://github.com/sungreong/wincmux/releases/tag/v0.2.310) — Focus windows and agent input (2026-12-25)
 
 - Move a terminal or group to a separate window. The file editor checks for external changes before saving and warns about unsaved edits when you close a window.
