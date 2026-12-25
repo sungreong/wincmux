@@ -1,0 +1,28 @@
+#codegraphDialog {
+  width:min(540px,calc(100vw - 32px)); max-height:calc(100dvh - 32px);
+  box-sizing:border-box; overflow:auto; padding:20px; margin:auto;
+  color:var(--text-primary);background:var(--surface-panel);border:1px solid var(--border-default);
+  border-radius:var(--radius-dialog);box-shadow:var(--shadow-menu);font-size:13px;
+}
+#codegraphDialog::backdrop {background:rgb(0 0 0 / 44%)}
+#codegraphDialog :is(header,footer,.cg-row) {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#codegraphDialog header {font-size:17px;margin-bottom:14px}
+#codegraphDialog :is(button,select,input) {box-sizing:border-box;font:inherit;color:inherit;background:var(--surface-panel);border:1px solid var(--border-default);border-radius:6px;min-height:32px;padding:4px 10px}
+#codegraphDialog :is(button,select) {cursor:pointer}
+#codegraphDialog :disabled {cursor:wait;opacity:.65}
+#codegraphDialog select {width:100%;text-overflow:ellipsis}
+#codegraphDialog form {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
+#codegraphDialog input {flex:1 1 110px;min-width:0}
+#codegraphDialog .cg-clock {font-variant-numeric:tabular-nums;margin-bottom:10px}
+#codegraphDialog .cg-row strong {min-width:0}
+#codegraphDialog button:hover {background:var(--surface-hover)}
+#codegraphDialog :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+#codegraphDialog .cg-primary {border-color:var(--accent);font-weight:600}
+#codegraphDialog .cg-row {padding:7px 0;overflow-wrap:anywhere}
+#codegraphDialog .cg-row strong {display:flex;gap:10px;align-items:center;font-weight:550}
+#codegraphDialog :is(small,summary) {display:block;color:var(--text-secondary);font-size:12px;overflow-wrap:anywhere;margin:4px 0 8px}
+#codegraphDialog summary {cursor:pointer;display:list-item}
+#codegraphDialog .cg-ready {color:var(--accent)}
+#codegraphDialog .cg-pending {color:var(--warning,var(--text-primary))}
+#codegraphDialog .cg-feedback {white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}
+#codegraphDialog footer {justify-content:flex-end;border-top:1px solid var(--border-default);padding-top:14px}

@@ -46,7 +46,7 @@ module.exports = async (page, mode) => {
     assert.ok(Math.abs(width-({Home:240,ArrowLeft:250,End:520,ArrowRight:510})[key])<2,"width "+width);
   }
   await page.eval('document.querySelector("#rightResizeHandle").dispatchEvent(new KeyboardEvent("keydown",{key:"Home"}))');
-  for (const selector of ["#activityPicker button:nth-child(1)","#activityPicker button:nth-child(2)","#activityPicker button:nth-child(3)","#activityPicker button:last-child","#noticeTimeline","#noticeErrors","#noticeGrouped"]) {
+  for (const selector of ["#activityPicker button:nth-child(1)","#activityPicker button:nth-child(2)","#activityPicker button:nth-child(3)","#activityPicker button:last-child","#noticeTimeline","#noticeHidden","#noticeErrors","#noticeGrouped"]) {
     await page.eval('document.querySelector("'+selector+'").click()');
     await new Promise(resolve=>setTimeout(resolve,120));
     if (selector.endsWith("(1)")) await page.eval('document.querySelector(".activity-filters").open=true');

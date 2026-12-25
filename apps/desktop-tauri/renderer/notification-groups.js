@@ -23,12 +23,12 @@ function notificationGroupList() {
     const waiting = counts.get("assistant_prompt") || 0;
     const done = counts.get("task_done") || 0;
     const errors = counts.get("agent_error") || 0;
-    for (const [key,label,count] of [["unread","Unread",items.length],["waiting","Input needed",waiting],
+    for (const [key,label,count] of [["unread","Unread",items.length],["waiting","Input requests",waiting],
       ["done","Completed",done],["error","Failed",errors],["other","Other notices",items.length-waiting-done-errors]]) {
       if (!count) continue;
       const badge = document.createElement("span");
       badge.dataset.kind = key;
-      badge.textContent = t(label)+" "+count;
+      badge.textContent = t(label)+" "+t("{count} notices").replace("{count}",count);
       summary.append(badge);
     }
     toggle.append(title,summary);

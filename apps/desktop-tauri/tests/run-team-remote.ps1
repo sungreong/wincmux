@@ -1,10 +1,18 @@
-param([switch]$CursorChat, [switch]$LiveScope)
+param([switch]$SshMcp, [switch]$Focus, [switch]$Composer, [switch]$Appearance, [switch]$AccountDefaults, [switch]$CursorChat, [switch]$LiveScope, [switch]$BuiltinSkills, [switch]$CodeGraph)
 $ErrorActionPreference = "Stop"
 $fixture = "wincmux-team-" + [guid]::NewGuid().ToString("N")
 $keyPath = Join-Path ([IO.Path]::GetTempPath()) ($fixture + ".key")
-$id = docker run --rm -d --name $fixture -p "127.0.0.1::22" --entrypoint sleep wincmux-team-ssh-fixture:168 900
+$isolation = @()
+if ($SshMcp) {
+  $isolation = @('--dns','127.0.0.1','--add-host','api.openai.com:127.0.0.1','--add-host','api.anthropic.com:127.0.0.1')
+}
+$id = docker run @isolation --rm -d --name $fixture -p "127.0.0.1::22" --entrypoint sleep wincmux-team-ssh-fixture:168 900
 if ($LASTEXITCODE -ne 0) { throw "SSH fixture creation failed" }
 try {
+  if ($Focus -and $env:WINCMUX_FOCUS_FILES_GIT -eq '1') {
+    docker exec $id apk add --no-cache git
+    if ($LASTEXITCODE -ne 0) { throw "Test Git installation failed" }
+  }
   $setup = @"
 set -eu
 umask 077
@@ -25,7 +33,21 @@ cp /tmp/fixture-key.pub /root/.ssh/authorized_keys
   $env:WINCMUX_ACTIVITY_SSH_FINGERPRINTS = ($fingerprints | ForEach-Object { $_.Split(" ")[1] }) -join " "
   $env:WINCMUX_ACTIVITY_CONTAINER = $id
   $env:WINCMUX_TEAM_HOOK_TEST = "1"
-  if ($CursorChat) {
+  if ($SshMcp) {
+    node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs" --ssh-mcp
+  } elseif ($CodeGraph) {
+    node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs" --codegraph
+  } elseif ($BuiltinSkills) {
+    node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs" --builtin-skills
+  } elseif ($Focus) {
+    node --experimental-websocket "$PSScriptRoot/workspace-focus.cjs" --remote
+  } elseif ($Composer) {
+    node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs" --composer
+  } elseif ($Appearance) {
+    node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs" --appearance
+  } elseif ($AccountDefaults) {
+    node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs" --account-defaults
+  } elseif ($CursorChat) {
     node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs"
   } elseif ($LiveScope) {
     node --experimental-websocket "$PSScriptRoot/team-view-ui.cjs" --remote-live-scope
@@ -34,6 +56,6 @@ cp /tmp/fixture-key.pub /root/.ssh/authorized_keys
   }
   if ($LASTEXITCODE -ne 0) { throw "Team UI verification failed" }
 } finally {
-  docker stop -t 1 $id | Out-Null
+  if (docker ps -q --filter "id=$id") { docker stop -t 1 $id | Out-Null }
   if (Test-Path -LiteralPath $keyPath) { Remove-Item -LiteralPath $keyPath }
 }

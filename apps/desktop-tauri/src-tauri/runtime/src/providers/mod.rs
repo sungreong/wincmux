@@ -5,7 +5,9 @@ use std::sync::LazyLock;
 pub mod claude;
 pub mod codex;
 pub mod cursor;
+mod cursor_usage;
 pub mod gemini;
+pub mod usage;
 
 pub fn excerpt_field(event: &str) -> Option<&'static str> {
     match event {
@@ -41,6 +43,7 @@ pub struct Provider {
     pub id: &'static str,
     pub label: &'static str,
     pub account: Option<&'static str>,
+    pub usage_adapter: Option<usage::Adapter>,
     pub resume: Option<&'static str>,
     pub hook_path: Option<&'static str>,
     #[serde(borrow)]
@@ -193,7 +196,14 @@ impl PromptAgent {
         }
     }
     pub fn frame(self, rows: &[String], cursor: usize) -> Option<(usize, usize)> {
-        claude::frame(rows, cursor, self == Self::Claude)
+        match self {
+            Self::Codex => codex::frame(rows, cursor),
+            Self::Claude => claude::frame(rows, cursor, true),
+            _ => None,
+        }
+    }
+    pub fn needs_draft_echo(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex | Self::Cursor)
     }
     pub fn composer(self, rows: &[String], at: usize, last: usize, text: &str) -> (bool, bool) {
         let framed = claude::composer(rows, at, last, self == Self::Claude);

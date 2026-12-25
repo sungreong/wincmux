@@ -1,5 +1,9 @@
 # JSON-RPC methods
 
+## MCP routing
+
+Use wincmux_mode with groups → tools → describe → run. Use refresh after changes or guide for the shared workflow. See [the guide](mcp/guide.ko.md). Settings include each tool's group and a disabled array. The app calls `mcp.settings.save {target, active}` with a registered non-system group or tool. Groups preserve individual choices. Only the app settings can enable tools through this interface.
+
 ## workspace.create
 Params: `{ "name": string, "path": string, "backend": string }`
 

@@ -136,6 +136,10 @@
       "ALTER TABLE input_history ADD COLUMN hidden_by TEXT",
       "ALTER TABLE notifications ADD COLUMN hidden_by TEXT",
       "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(25,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    ],
+    "26": [
+      "CREATE TABLE IF NOT EXISTS mcp_disabled (target TEXT PRIMARY KEY)",
+      "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(26,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
     ]
   }
 }

@@ -671,28 +671,6 @@ li.active {
   outline: none;
 }
 
-.ws-rename-btn {
-  background: transparent;
-  border: none;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: var(--type-body);
-  padding: 0 var(--space-1);
-  opacity: 0;
-  flex-shrink: 0;
-  transition: opacity 0.15s, color 0.15s;
-}
-
-li:hover .ws-rename-btn,
-li.active .ws-rename-btn {
-  opacity: 0.6;
-}
-
-.ws-rename-btn:hover {
-  opacity: 1 !important;
-  color: var(--accent);
-}
-
 .ws-title-row {
   display: flex;
   align-items: center;
@@ -703,37 +681,6 @@ li.active .ws-rename-btn {
 
 .ws-title-row .ws-title {
   margin-bottom: 0;
-}
-
-.ws-delete-btn {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  padding: 0;
-  display: inline-grid;
-  place-items: center;
-  border-radius: var(--radius-control);
-  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
-  background: color-mix(in srgb, var(--danger) 28%, transparent);
-  color: var(--danger);
-  cursor: pointer;
-  font-size: var(--type-subtitle);
-  line-height: 1;
-  opacity: 0.45;
-  flex: 0 0 auto;
-  transition: opacity 0.15s, background 0.15s, border-color 0.15s, color 0.15s;
-}
-
-li:hover .ws-delete-btn,
-li.active .ws-delete-btn {
-  opacity: 0.85;
-}
-
-.ws-delete-btn:hover {
-  opacity: 1;
-  background: color-mix(in srgb, var(--danger) 45%, transparent);
-  border-color: var(--danger);
-  color: var(--text-primary);
 }
 
 .ws-unread-badge {
@@ -1868,10 +1815,24 @@ li.active .ws-delete-btn {
   background: var(--backdrop);
 }
 
+.terminal-prompt #terminalPromptTitle {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.terminal-prompt #terminalPromptTarget {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .terminal-prompt form {
   grid-template-columns: minmax(0, 1fr);
   display: grid;
-  gap: var(--space-3);
+  gap: 8px;
 }
 
 .terminal-prompt p {
@@ -2558,29 +2519,6 @@ li.active .ws-delete-btn {
 }
 
 /* ── Workspace Info Panel (popup overlay) ────────────────────── */
-.ws-info-btn {
-  background: transparent;
-  border: none;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: var(--type-heading);
-  padding: 0 var(--space-1);
-  opacity: 0;
-  flex-shrink: 0;
-  line-height: 1;
-  transition: opacity 0.15s, color 0.15s;
-}
-
-li:hover .ws-info-btn,
-li.active .ws-info-btn {
-  opacity: 0.6;
-}
-
-.ws-info-btn:hover {
-  opacity: 1 !important;
-  color: var(--accent);
-}
-
 /* Backdrop that catches outside clicks */
 .ws-info-overlay {
   position: fixed;
@@ -3641,7 +3579,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .ws-title { font-weight: var(--weight-strong); }
 .ws-index, .ws-path, .ws-branch { color: var(--text-tertiary); }
 .ws-agent-summary { color: var(--text-secondary); line-height: 1.5; }
-.ws-info-btn, .ws-delete-btn, .ws-edit-btn { background: transparent; border-color: transparent; }
+.ws-edit-btn { background: transparent; border-color: transparent; }
 .pane-leaf { border-color: var(--border-default); background: var(--surface-terminal); border-radius: var(--radius-container); }
 .pane-header { padding: var(--space-1) var(--space-2); gap: var(--space-2); min-height: 36px; background: var(--surface-panel); border-radius: var(--radius-inset) var(--radius-inset) 0 0; }
 .pane-id { color: var(--text-secondary); font-weight: var(--weight-medium); }
@@ -3677,7 +3615,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .agent-command-hint, .agent-command-feedback { margin: 5px 0 0; }
 #terminalPromptSend:hover, .workspace-create-btn:hover { background: var(--accent-hover); color: var(--text-on-accent); }
 #terminalPromptExpand, #terminalPromptSingleLine { background: transparent; border-color: transparent; color: var(--text-secondary); }
-.terminal-prompt { padding: var(--space-4); border-radius: var(--radius-dialog); box-shadow: var(--shadow-menu); }
+.terminal-prompt { padding: 10px 14px; border-radius: var(--radius-dialog); box-shadow: var(--shadow-menu); }
 .agent-status { display: inline-flex; align-items: center; min-height: 24px; padding: 0 var(--space-2); gap: var(--space-1); font-size: var(--type-caption); font-weight: var(--weight-medium); border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text-secondary); }
 .agent-status[hidden] { display: none; }
 .agent-status::before { content: ""; width: 4px; height: 4px; background: currentColor; border-radius: var(--radius-circle); }
@@ -3725,8 +3663,34 @@ a { color: var(--accent); }
   color: var(--text-primary); text-align: left; border-radius: 0; cursor: pointer;
 }
 .ws-actions {
-  display: flex; justify-content: flex-end; gap: var(--space-1);
-  min-width: 0; margin: 2px 0 3px; background: transparent;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 32px));
+  justify-content: space-between;
+  gap: 2px;
+  margin-block: 3px;
+  padding-block: 3px;
+  border-top: 1px solid var(--border-default);
+}
+.ws-actions button {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ws-actions svg { width: 17px; height: 17px; pointer-events: none; }
+.ws-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ws-actions button:disabled { opacity: .5; cursor: progress; }
+.ws-actions .ws-delete-btn { color: var(--danger); }
+.ws-actions .ws-delete-btn:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
 .ws-actions[hidden] { display: none; }
 @media (max-width:900px) {
@@ -3739,10 +3703,12 @@ a { color: var(--accent); }
   #appGrid .panel-left {left:8px;}
   #appGrid .panel-right {right:8px;}
 }
-.ws-actions button { width: 24px; height: 24px; min-width: 24px; margin: 0; }
-.ws-actions .ws-rename-btn, .ws-actions .ws-info-btn, .ws-actions .ws-delete-btn { opacity: 1; }
 .ws-actions-toggle { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; min-width: 24px; padding: 0; border: 0; background: transparent; color: var(--text-secondary); font-size: 18px; }
-.ws-actions-toggle[aria-expanded="true"] { background: var(--surface-hover); color: var(--text-primary); }
+#workspaceList .ws-title-row .ws-actions-toggle[aria-expanded="true"] {
+  opacity: 1;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
 .notepad-title { text-transform: none; letter-spacing: 0; }
 .workspace-notepad:not(.open) { min-height: 0; max-height: none; padding-top: var(--space-1); }
 .workspace-notepad:not(.open) .notepad-textarea { display: none; }
@@ -3818,7 +3784,7 @@ a { color: var(--accent); }
 .toolbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; max-width: 100%; padding: 1px 3px; border: 1px solid var(--border-default); border-radius: var(--radius-control); }
 .toolbar-connections { background: var(--surface-panel); }
 .pane-composer:not([hidden]) { padding: 4px 6px; }
-.pane-followup-queue:not([hidden]) { max-height: min(116px, 25vh); gap: 2px; margin-bottom: 4px; padding-bottom: 4px; }
+.pane-followup-queue:not([hidden]) { gap: 2px; margin-bottom: 4px; padding-bottom: 4px; }
 .pane-followup-queue-row { min-height: min-content; }
 
 .mcp-settings-dialog { margin: auto; padding: 0; width: min(1020px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; border: 1px solid var(--border-default); border-radius: var(--radius-dialog); background: var(--surface-panel); color: var(--text-primary); }
@@ -3843,6 +3809,14 @@ a { color: var(--accent); }
 #mcpAgentPrompt { margin: 0; padding: 10px; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-terminal); border: 1px solid var(--border-default); border-radius: var(--radius-control); color: var(--text-secondary); }
 #mcpSettingsTools { display: grid; gap: 8px; margin: 0; padding: 0; max-height: 300px; overflow: auto; list-style: none; }
 #mcpSettingsTools li { display: grid; gap: 3px; padding: 9px 11px; border: 1px solid var(--border-default); border-radius: var(--radius-control); }
+#mcpSettingsTools li { grid-template-columns: auto minmax(0,1fr); align-items: start; gap: 8px; }
+#mcpSettingsTools li details:only-child { grid-column: 1 / -1; }
+#mcpSettingsTools summary { cursor: pointer; font-weight: 600; }
+#mcpSettingsTools details label { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 4px 8px; margin-top: 10px; }
+#mcpSettingsTools input[type=checkbox] { width: 15px; height: 15px; margin: 2px 0; }
+#mcpSettingsTools code { overflow-wrap: anywhere; }
+#mcpSettingsTools code:first-child, #mcpSettingsTools span { grid-column: 1 / -1; }
+#mcpSettingsTools code:not(:first-child) + span { grid-column: 2; }
 #mcpSettingsTools li span { color: var(--text-secondary); font-size: var(--type-label); }
 #mcpSettingsError { color: var(--danger); }
 #mcpSettingsBtn[data-enabled="false"] { color: var(--text-secondary); }
@@ -4058,7 +4032,6 @@ a { color: var(--accent); }
 .ws-index { min-width: 18px; height: 18px; background: transparent; color: var(--text-tertiary); }
 #workspaceList li.active .ws-index { color: var(--text-secondary); }
 .ws-path { color: var(--text-tertiary); font-size: var(--type-caption); line-height: 1.35; }
-.ws-actions { margin: 0; }
 .ws-favorite-btn, .ws-actions-toggle, .ws-actions button { border-radius: var(--radius-control); }
 .ws-favorite-btn:hover, .ws-actions-toggle:hover, .ws-actions button:hover { background: var(--surface-hover); color: var(--text-primary); filter: none; }
 .ws-favorite-btn[aria-pressed="true"] { color: var(--warning); }
@@ -4109,7 +4082,6 @@ a { color: var(--accent); }
 .ws-title-row .ws-favorite-btn, .ws-title-row .ws-actions-toggle { flex-basis: 22px; width: 22px; min-width: 22px; height: 22px; }
 .ws-title-row .ws-favorite-btn svg { width: 15px; height: 15px; }
 .ws-title-row .ws-running-badge, .ws-title-row .ws-unread-badge { flex: none; }
-.ws-actions { flex-wrap: wrap; justify-content: flex-start; gap: 2px; padding-left: 20px; }
 #workspaceList li { padding-inline: 6px; }
 
 /* Workspace list density: two-line rows ~44px (name + path), single-line rows 30px, so more fit per screen.
@@ -4131,7 +4103,7 @@ a { color: var(--accent); }
 .ws-title-row .ws-favorite-btn, .ws-title-row .ws-actions-toggle { height: 22px; }
 /* Workspace list scan pass: separated rows, quiet idle controls, subtle selection. Name always gets the width. */
 #workspaceList { gap: 2px; padding-right: 2px; }
-#workspaceList li { padding: 4px 8px; border-bottom-color: transparent; border-radius: var(--radius-container); transition: background 120ms ease; }
+#workspaceList li { flex: none; padding: 4px 8px; border-bottom-color: transparent; border-radius: var(--radius-container); transition: background 120ms ease; }
 #workspaceList li:not(.ws-simple) { min-height: 44px; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
 #workspaceList li.ws-simple { min-height: 32px; }
 #workspaceList li:hover { background: color-mix(in srgb, var(--surface-hover) 85%, transparent); }

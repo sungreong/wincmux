@@ -131,6 +131,10 @@
 .workspace-skills-dialog [data-close] { width: var(--form-control-height); flex: none; font-size: var(--type-subtitle); }
 .workspace-skills-dialog .workspace-skills-nav button[aria-pressed="true"] { background: var(--surface-selected); color: var(--accent-hover); }
 .workspace-skills-nav button { text-align: start; }
+#workspaceSkillsBuiltins [data-builtin-list] { margin-top: var(--space-3); }
+#workspaceSkillsBuiltins article { align-items: center; }
+#workspaceSkillsBuiltins article > div { flex: 1; }
+#workspaceSkillsBuiltins small { display: block; overflow-wrap: anywhere; }
 .workspace-skills-dialog :is(button[type="submit"],.workspace-skill-primary) { background: var(--accent-surface); color: var(--accent-hover); }
 .workspace-skills-dialog :is(button[type="submit"],.workspace-skill-primary):hover { background: var(--surface-selected); }
 .workspace-skills-dialog .workspace-skill-remove:hover, .workspace-skills-dialog [data-confirm-remove] { color: var(--danger); background: var(--danger-surface); }

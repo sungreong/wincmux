@@ -7,7 +7,7 @@ module.exports=async(page,mode)=>{
   const ev=s=>page.eval(s);
   const local=mode==="local";
   await ev(`window.sizeEl=s=>document.querySelector(".image-size-dialog[open] "+s);
-    window.previewEl=s=>document.querySelector('dialog[open]:has(.image-preview-head) '+s);
+    window.previewEl=s=>document.querySelector('dialog[open]:has(> .image-preview-head) '+s);
     window.previewItem=n=>document.querySelectorAll('.attachment-preview')[n].click()`);
   const shot=async name=>{
     const dir=process.env.WINCMUX_VIEWER_SCREENSHOT_DIR;
@@ -81,7 +81,7 @@ module.exports=async(page,mode)=>{
     await preview(n,w,h);
     files.push(await ev('previewEl("img").src.split(",")[1]'));
     await ev('previewEl(".image-preview-close").click()');
-    await until(()=>ev('!document.querySelector("dialog[open] .image-preview-head")'),mode+" closed");
+    await until(()=>ev('!document.querySelector("dialog[open] > .image-preview-head")'),mode+" closed");
   }
   console.log(mode+" crop, numeric bounds, 5 scales, batch compression and dimensions passed");
   return files;

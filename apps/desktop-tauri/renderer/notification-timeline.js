@@ -30,7 +30,7 @@ function historyVisibility(request, prefix, refresh, dismiss) {
     const next = batches.at(-1);
     feedback.hidden = !next;
     undo.textContent = text("Undo hide");
-    message.textContent = next ? text("{count} items hidden").replace("{count}", next.count) : "";
+    message.textContent = next ? text(prefix==="notify" ? "Last hidden batch · {count} notifications" : "{count} items hidden").replace("{count}", next.count) : "";
   }
   async function change(action) {
     if (busy) return;
@@ -64,6 +64,12 @@ function historyVisibility(request, prefix, refresh, dismiss) {
         if (result.ids?.length) await dismiss?.(result.ids);
       });
     },
+    restored(batchId){
+      const index=batches.findIndex(batch=>batch.batch_id===batchId);
+      if(index<0)return;
+      if(--batches[index].count<=0)batches.splice(index,1);
+      render();
+    },
     reset() { version += 1; batches.length = 0; render(); }
   };
 }
@@ -83,6 +89,13 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
   const groupTab = document.getElementById("noticeGrouped");
   const historyTab = document.getElementById("noticeTimeline");
   const errorTab = document.getElementById("noticeErrors");
+  const hiddenTab=document.createElement("button");
+  hiddenTab.id="noticeHidden";
+  hiddenTab.textContent="Hidden";
+  hiddenTab.type="button";
+  hiddenTab.setAttribute("aria-pressed","false");
+  historyTab.after(hiddenTab);
+  let hiddenOnly=false,searchTimer;
   const errors = document.getElementById("noticeErrorList");
   const list = document.getElementById("noticeTimelineList");
   let active = false, generation = 0, pages = 1, lastSnapshot = "";
@@ -112,7 +125,23 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
   check.type="checkbox";
   label.append(check,node("span",t("Unread only")));
   const visibility = historyVisibility(request, "notify", refresh, dismiss);
-  filters.append(period,label,historyHideButton("Hide all notifications", () => visibility.hide({ all: true })));
+  const hideAll=historyHideButton("Hide all notifications", () => visibility.hide({ all: true }));
+  const search=document.createElement("input");
+  search.type="search";
+  search.placeholder=t("Search notifications");
+  search.setAttribute("aria-label",search.placeholder);
+  search.oninput=()=>{
+    clearTimeout(searchTimer);
+    generation++;
+    pages=1;
+    hideAll.hidden=hiddenOnly||!!search.value;
+    searchTimer=setTimeout(refresh,180);
+  };
+  filters.append(period,label,hideAll,search);
+  const review=node("button",t("Hidden"));
+  review.type="button";
+  review.onclick=()=>hiddenTab.click();
+  visibility.feedback.append(review);
   groupTab.parentElement.after(visibility.feedback);
   list.before(filters);
   filters.hidden=true;
@@ -138,7 +167,7 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
     const rows = [];
     const now=Date.now();
     const bucket=buckets.find(b=>b.key===age);
-    const params={unread_only:onlyUnread};
+    const params={unread_only:onlyUnread,hidden:hiddenOnly,search:search.value.trim()};
     if (bucket) {
       if (Number.isFinite(bucket.max)) params.after=new Date(now-bucket.max).toISOString();
       if (bucket.min) params.until=new Date(now-bucket.min).toISOString();
@@ -156,7 +185,7 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
       const unreadByAge = new Map(buckets.map(b=>[b.key,[]]));
       for (const row of unread()) unreadByAge.get(bucketFor(row,now).key).push(row.id);
       const labels = rows.map(actionLabel);
-      const snapshot = JSON.stringify([rows,labels,more,age,onlyUnread,[...unreadByAge],Math.floor(now/60000),window.wincmuxI18n.language]);
+      const snapshot = JSON.stringify([rows,labels,more,age,onlyUnread,hiddenOnly,[...unreadByAge],Math.floor(now/60000),window.wincmuxI18n.language]);
       if (snapshot===lastSnapshot) return;
       const content = document.createDocumentFragment();
       let previous="";
@@ -166,8 +195,9 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
           previous=group.key;
           const header=node("header","");
           const ids=unreadByAge.get(group.key);
-          header.append(node("strong",t(group.label)),node("small",t("Unread")+" "+ids.length));
-          if(ids.length) {
+          header.append(node("strong",t(group.label)));
+          if(!hiddenOnly && !params.search)header.append(node("small",t("Unread")+" "+ids.length));
+          if(!hiddenOnly && !params.search && ids.length) {
             const read=node("button","");
             read.className="icon-control period-read";
             read.title=t("Mark period read");
@@ -189,18 +219,25 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
         meta.title = meta.textContent;
         article.append(time,header,meta);
         if (row.body) article.append(window.wincmuxNotificationPanel.preview(row.body));
-        const action = node("button", t(labels[index]));
+        const action = node("button", t(hiddenOnly?"Restore":labels[index]));
         action.type = "button";
         action.className = "notif-open";
         action.onclick = async () => {
           action.disabled = true;
-          try { await open(row); }
+          try {
+            if(row.hidden_by){
+              await request("notify.restore",{batch_id:row.hidden_by,notification_id:row.id});
+              visibility.restored(row.hidden_by);
+              await refresh();
+            }else await open(row);
+          }
           catch (error) { window.wincmuxToast.show(error, "error"); }
           finally { action.disabled = false; }
         };
         const actions = document.createElement("div");
         actions.className = "notification-history-actions";
-        actions.append(action, historyHideButton("Hide notification", () => visibility.hide({ notification_id: row.id })));
+        actions.append(action);
+        if(!hiddenOnly)actions.append(historyHideButton("Hide notification", () => visibility.hide({ notification_id: row.id })));
         article.append(actions);
         content.append(article);
       }
@@ -222,17 +259,30 @@ function notificationTimeline(grouped, request, unread, dismiss, open, actionLab
     }
   }
   function select(tab) {
-    active=tab === historyTab;
+    hiddenOnly=tab===hiddenTab;
+    active=tab===historyTab||hiddenOnly;
+    if(active){
+      lastSnapshot="";
+      list.replaceChildren();
+      clearTimeout(searchTimer);
+      pages=1;
+      search.value="";
+      hideAll.hidden=hiddenOnly;
+      onlyUnread=check.checked=false;
+      age=period.value="";
+      period.title=period.selectedOptions[0].textContent;
+    }
     generation++;
-    for (const button of [groupTab, historyTab, errorTab]) button.setAttribute("aria-pressed",String(tab === button));
+    for (const button of [groupTab, historyTab, errorTab, hiddenTab]) button.setAttribute("aria-pressed",String(tab === button));
     grouped.hidden=tab !== groupTab;
+    grouped.dispatchEvent(new CustomEvent("notice-view",{detail:tab.id}));
     errors.hidden=tab !== errorTab;
     if (!errors.hidden) window.wincmuxErrors.render();
     list.hidden=!active;
     filters.hidden=!active;
     if (active) void refresh();
   }
-  for (const tab of [groupTab, historyTab, errorTab]) tab.onclick=()=>select(tab);
+  for (const tab of [groupTab, historyTab, errorTab, hiddenTab]) tab.onclick=()=>select(tab);
   window.addEventListener("wincmux:languagechange",refresh);
   const timer=setInterval(()=>{if(active && list.getClientRects().length) void refresh();},60000);
   window.addEventListener("pagehide",()=>clearInterval(timer),{once:true});

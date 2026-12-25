@@ -75,18 +75,19 @@ impl DockerHost {
         run(command, limit).await
     }
 
-    pub async fn upload(
+    pub async fn upload_limit(
         &self,
         path: &str,
         container: Option<&str>,
         script: &str,
         bytes: Vec<u8>,
+        limit: usize,
     ) -> Result<Vec<u8>, String> {
         let id = require_container(container)?;
         let script = directory_script(path, script)?;
         let mut command = self.command();
         command.args(["exec", "-i", id, "sh", "-c", &script]);
-        run_input(command, 4096, Some(bytes)).await
+        run_input(command, limit, Some(bytes)).await
     }
 
     fn command(&self) -> std::process::Command {
@@ -100,6 +101,23 @@ impl DockerHost {
         command
     }
 
+    pub(super) fn mcp_relay(
+        &self,
+        container: Option<&str>,
+        source: &str,
+    ) -> Result<tokio::process::Child, String> {
+        let id = require_container(container)?;
+        let mut cmd = self.command();
+        cmd.args(["exec", "-i", id, "python3", "-I", "-S", "-u", "-c", source]);
+        Command::from(cmd)
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())
+    }
+
     pub fn spawn_terminal(
         &self,
         container: Option<&str>,
@@ -108,12 +126,12 @@ impl DockerHost {
         resume_id: Option<&str>,
         resume_picker: bool,
         hook_token: Option<&str>,
-        install_script: Option<&str>,
+        override_script: Option<&str>,
         prefix: &str,
         login: Option<&str>,
     ) -> Result<Spawned, String> {
         let id = require_container(container)?;
-        let script = if let Some(install) = install_script {
+        let script = if let Some(install) = override_script {
             install.to_owned()
         } else if resume_id.is_some() || resume_picker {
             launch.container_resume_command(resume_id, resume_picker)
@@ -272,6 +290,7 @@ pub fn stream_terminal(
     cols: u16,
     rows: u16,
     mut agent: Option<AgentSession>,
+    mut grant: Option<crate::ssh_mcp_channel::Grant>,
 ) {
     let terminal = Arc::clone(&spawned.terminal);
     let (output_tx, mut output_rx) = mpsc::channel::<String>(128);
@@ -292,6 +311,9 @@ pub fn stream_terminal(
         let mut clock = tokio::time::interval(Duration::from_millis(125));
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let code = loop {
+            if agent.is_none() {
+                grant.take();
+            }
             if let Some(agent) = &mut agent {
                 agent.notify(&stream);
             }

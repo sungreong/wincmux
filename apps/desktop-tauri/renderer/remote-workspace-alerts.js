@@ -17,6 +17,10 @@ window.wincmuxRemoteAlerts = ({ request, localDocker, refreshActivity, currentWo
   const refreshTimeline = notificationTimeline(el("workspaceAlertList"),request,()=>items,dismiss,openNotice,actionLabel);
   const remoteGroup = notificationGroupList();
   let items = [];
+  const updateNotices=window.wincmuxNoticeSummary({
+    bell:toggle,list,show:()=>setOpen(true),open:openNotice,live:isLive,
+    resolve:row=>({sessionId:row.session_id,paneId:row.pane_id})
+  });
   let generation = 0;
   let timer;
 
@@ -102,6 +106,7 @@ window.wincmuxRemoteAlerts = ({ request, localDocker, refreshActivity, currentWo
     const result = await request("alert-list");
     if (requestId !== generation) return;
     items = result.items;
+    updateNotices(items);
     updateCount();
     if (dialog.open) render();
   }

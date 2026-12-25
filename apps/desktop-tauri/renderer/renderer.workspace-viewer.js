@@ -399,23 +399,104 @@
     const edit = document.createElement("button");
     edit.type = "button";
     edit.textContent = "편집";
+    // The content belongs to the workspace and view that are current now, not at save time.
+    const { id: workspaceId, path: root } = workspace();
+    const generation = viewer.generation;
+    // Outlives the editor, so reopening a file cannot start a second write while one is running.
+    const pending = addAgentEditor.pending ??= new Set();
+    const key = JSON.stringify([root, item.relativePath]);
+    // Keep drafts in this window only, across preview replacement and workspace switches.
+    const drafts = addAgentEditor.drafts ??= new Map();
+    const draftKey = JSON.stringify([workspaceId, root, item.relativePath]);
+    if (drafts.has(draftKey)) edit.textContent = "이어서 편집";
     edit.addEventListener("click", () => {
       const editor = document.createElement("textarea");
       editor.className = "workspace-viewer-agent-editor";
+      editor.ariaLabel = item.relativePath;
       editor.value = content;
+      const initial = editor.value;
+      const draft = drafts.get(draftKey);
+      const conflict = draft && draft.original !== content;
+      if (draft) editor.value = draft.value;
+      editor.addEventListener("input", () => {
+        if (editor.value === initial && !conflict) drafts.delete(draftKey);
+        else drafts.set(draftKey, { original: draft?.original ?? content, value: editor.value });
+      });
       const save = document.createElement("button");
       save.type = "button";
       save.textContent = "저장";
-      save.addEventListener("click", async () => {
-        save.disabled = true;
+      save.title = "저장 (Ctrl+S)";
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.textContent = "취소";
+      if (conflict) {
+        editor.readOnly = save.disabled = true;
+        message("원본 파일이 변경되었습니다. 초안을 복사한 뒤 취소하세요.");
+      }
+      let busy = false;
+      const current = () => editor.isConnected && viewer.generation === generation && workspace()?.id === workspaceId;
+      const close = () => { select(item); item.element?.focus(); };
+      // A textarea reports LF only. Unchanged leading and trailing lines keep their own line endings.
+      const restoreLineEndings = (value) => {
+        const parts = content.split(/(\r\n|\r|\n)/);
+        const before = parts.filter((_, index) => index % 2 === 0);
+        const endings = parts.filter((_, index) => index % 2 === 1);
+        const count = (ending) => endings.filter((entry) => entry === ending).length;
+        const common = ["\r\n", "\n", "\r"].sort((a, b) => count(b) - count(a))[0];
+        const lines = value.split("\n");
+        let head = 0, tail = 0;
+        while (head < lines.length && lines[head] === before[head]) head++;
+        while (tail < lines.length - head && tail < before.length - head && lines[lines.length - 1 - tail] === before[before.length - 1 - tail]) tail++;
+        const shift = before.length - lines.length;
+        return lines.map((line, index) => {
+          if (index === lines.length - 1) return line;
+          const from = index >= lines.length - tail ? index + shift : index < Math.max(head, before.length - tail) ? index : -1;
+          return line + (endings[from] ?? common);
+        }).join("");
+      };
+      const submit = async () => {
+        if (busy || conflict || !current()) return;
+        if (pending.has(key)) { message("이 파일은 이미 저장 중입니다."); return; }
+        const submitted = drafts.get(draftKey);
+        busy = true;
+        pending.add(key);
+        save.disabled = cancel.disabled = editor.readOnly = true;
         try {
-          await window.wincmux.agentAssetWrite(workspace().path, item.relativePath, editor.value);
-          message("Agent 파일을 저장했습니다.");
-          select(item);
-        } catch (error) { save.disabled = false; showError(error); }
+          await window.wincmux.agentAssetWrite(root, item.relativePath, restoreLineEndings(editor.value));
+          if (drafts.get(draftKey) === submitted) drafts.delete(draftKey);
+          // A reply that arrives after the view changed must not replace what is shown now.
+          if (current()) { message("Agent 파일을 저장했습니다."); close(); }
+        } catch (error) {
+          busy = false;
+          save.disabled = cancel.disabled = editor.readOnly = false;
+          showError(current() ? error : `${item.relativePath}: ${String(error?.message ?? error)}`);
+        } finally { pending.delete(key); }
+      };
+      save.addEventListener("click", submit);
+      cancel.addEventListener("click", async () => {
+        if (busy || !current()) return;
+        busy = true;
+        const discard = editor.value === initial || await window.confirm("저장하지 않은 변경 사항을 버릴까요?");
+        busy = false;
+        if (discard && current()) {
+          drafts.delete(draftKey);
+          close();
+        }
+      });
+      editor.addEventListener("keydown", (event) => {
+        // Viewer shortcuts such as Alt+Arrow would replace the editor and lose the draft.
+        event.stopPropagation();
+        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.code !== "KeyS") return;
+        event.preventDefault();
+        if (!event.repeat && !event.isComposing) void submit();
       });
       $v("viewerMarkdownToggle").hidden = true;
-      body.replaceChildren(editor, save);
+      // Find and language controls would redraw the preview over the editor.
+      $v("viewerFindBar").hidden = true;
+      $v("viewerLanguageSelect").hidden = true;
+      $v("viewerLanguageSearchBtn").hidden = true;
+      $v("viewerLanguageSearch").hidden = true;
+      body.replaceChildren(editor, save, cancel);
       editor.focus();
     });
     body.prepend(edit);
@@ -441,8 +522,27 @@
     addAgentEditor(body, viewer.selected, viewer.markdownText);
   }
 
+  const showFileEdit = window.wincmuxViewerEditor($v("viewerMarkdownToggle"), () => {
+    const item = viewer.selected;
+    const owner = viewer.previewOwner;
+    if (!owner || !item || viewer.tab !== "files" || viewer.previewKind !== "text" || viewer.previewText == null) return;
+    const path = item.relativePath;
+    const valid = () => workspace()?.id === owner.id && workspace()?.path === owner.path;
+    if (!valid()) return;
+    return {
+      path, text: viewer.previewText, title: fullPath(path), valid,
+      request: ({op, original, text}) => window.wincmux.viewerAction(
+        op === "save" ? "viewer-save-text" : "viewer-preview", owner.path,
+        {relativePath: path, original, text}),
+      refresh: () => {
+        if (viewer.open && viewer.tab === "files" && viewer.selected?.relativePath === path)
+          select(viewer.selected);
+      }
+    };
+  });
   function updateActions() {
     const selected = viewer.selected;
+    showFileEdit(viewer.tab === "files" && !!selected && viewer.previewKind === "text" && viewer.previewText != null);
     updateFolderBar();
     const path = selected ? fullPath(selected.relativePath) : "";
     $v("viewerPreviewTitle").title = path;
@@ -519,6 +619,8 @@
 
   function select(item, options = {}) {
     ++viewer.generation;
+    const owner = workspace();
+    viewer.previewOwner = owner && {id: owner.id, path: owner.path};
     $v("viewerCopyMenu").hidePopover();
     viewer.selected = item;
     viewer.previewText = null;
@@ -1322,6 +1424,18 @@
   }
 
   function init() {
+    window.wincmuxViewerSelection($v("viewerPreview"), () => {
+      if (!viewer.open || viewer.tab !== "files" || !viewer.selected?.relativePath ||
+          workspace()?.id !== viewer.workspaceId) return;
+      const {workspaceId, selected, generation} = viewer;
+      return {
+        path: selected.relativePath, lines: viewer.codeLines,
+        current: () => viewer.open && viewer.tab === "files" && viewer.generation === generation &&
+          viewer.selected === selected && workspace()?.id === workspaceId,
+        source: () => localSelectionSource(workspaceId),
+        copy: text => window.wincmux.clipboardWrite(text).then(() => message("선택한 글자를 복사했습니다.")).catch(showError)
+      };
+    });
     for (const language of window.wincmuxHighlightLanguages || []) {
       const option = document.createElement("option");
       option.value = language;

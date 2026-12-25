@@ -85,7 +85,29 @@ pub struct PromptState {
     pub gemini_composer: bool,
     pub completion_visible: bool,
     pub completion_fingerprint: Option<u64>,
+    pub draft_fingerprint: Option<u64>,
 }
+// A late first redraw must not immediately trigger Enter while the CLI is
+// still consuming paste chunks. Ignore unrelated output (spinners, timers).
+#[derive(Default)]
+pub struct DraftEcho(Option<(u64, std::time::Instant)>);
+
+impl DraftEcho {
+    pub fn settled(&mut self, prompt: PromptState, now: std::time::Instant) -> bool {
+        let Some(hash) = prompt.draft_fingerprint else {
+            self.0 = None;
+            return false;
+        };
+        if let Some((previous, since)) = self.0 {
+            if previous == hash {
+                return now.duration_since(since) >= std::time::Duration::from_millis(150);
+            }
+        }
+        self.0 = Some((hash, now));
+        false
+    }
+}
+
 impl Default for Screen {
     fn default() -> Self {
         Self {
@@ -100,7 +122,13 @@ impl Default for Screen {
 }
 impl Screen {
     pub fn process(&mut self, text: &str) -> String {
-        self.parser.process(text.as_bytes());
+        self.process_bytes(text.as_bytes())
+    }
+    pub(crate) fn contents(&self) -> String {
+        self.parser.screen().contents()
+    }
+    pub(crate) fn process_bytes(&mut self, bytes: &[u8]) -> String {
+        self.parser.process(bytes);
         std::mem::take(&mut self.parser.callbacks_mut().replies)
     }
     pub fn validate_size(cols: u16, rows: u16) -> Result<(), String> {
@@ -142,13 +170,8 @@ impl Screen {
     }
 
     pub fn agent_prompt_state(&self, agent: PromptAgent) -> PromptState {
-        // Only Claude (frame) and Cursor (composer scan) read rows beyond the cursor's
-        // logical line. For the others a line without a prompt marker always yields the
-        // default state, so ordinary output needs no row-string allocation.
-        if matches!(
-            agent,
-            PromptAgent::Unknown | PromptAgent::Codex | PromptAgent::Gemini
-        ) {
+        // Framed composers can span multiple logical lines.
+        if matches!(agent, PromptAgent::Unknown | PromptAgent::Gemini) {
             let screen = self.parser.screen();
             let mut at = screen.cursor_position().0 as usize;
             while at > 0 && screen.row_wrapped((at - 1) as u16) {
@@ -167,11 +190,12 @@ impl Screen {
         let (_, cols) = screen.size();
         let rows: Vec<String> = screen.rows(0, cols.get()).collect();
         if agent == PromptAgent::Cursor {
-            if let Some(prompt) = crate::providers::cursor::composer(&rows) {
-                return prompt;
-            }
+            return crate::providers::cursor::composer(&rows).unwrap_or_default();
         }
         let cursor = cursor_row as usize;
+        if agent == PromptAgent::Codex && crate::providers::codex::selection_dialog(&rows, cursor) {
+            return PromptState::default();
+        }
         let frame = agent.frame(&rows, cursor);
         let mut at = frame.map_or(cursor, |(start, _)| start);
         if frame.is_none() {
@@ -236,6 +260,12 @@ impl Screen {
                     gemini_composer,
                     completion_visible: completion_fingerprint.is_some(),
                     completion_fingerprint,
+                    draft_fingerprint: (!empty).then(|| {
+                        let mut hash = std::collections::hash_map::DefaultHasher::new();
+                        // Preserve row boundaries even when an edit only adds a blank line.
+                        rows[at..=last].hash(&mut hash);
+                        hash.finish()
+                    }),
                 }
             }
             None => PromptState::default(),
@@ -408,6 +438,63 @@ mod tests {
         }
         assert!(s.parser.callbacks().bytes <= SCROLL_BYTES);
     }
+    #[test]
+    fn codex_selection_cannot_fall_back_to_a_single_line_draft() {
+        let mut screen = Screen::default();
+        screen.process("\x1b[6;1H› 1. Switch to gpt-6-luna\x1b[7;1H  2. Keep current model\x1b[8;1H  3. Keep current model (never show again)\x1b[10;1H  enter select · esc back\x1b[6;3H");
+        let state = screen.agent_prompt_state(PromptAgent::Codex);
+        assert!(!state.visible && state.draft_fingerprint.is_none());
+    }
+
+    #[test]
+    fn codex_blank_paragraph_edit_restarts_the_echo_timer() {
+        let mut screen = Screen::default();
+        let mut echo = DraftEcho::default();
+        let now = std::time::Instant::now();
+        let later = now + std::time::Duration::from_millis(200);
+        screen.process(
+            "\x1b[6;1H› first\x1b[7;1H  next\x1b[10;1H  GPT-6.3-Astra medium · project\x1b[6;8H",
+        );
+        let first = screen.agent_prompt_state(PromptAgent::Codex);
+        assert!(!echo.settled(first, now));
+        assert!(echo.settled(first, later));
+        screen.process("\x1b[7;1H\x1b[2K\x1b[8;1H  next\x1b[6;8H");
+        let changed = screen.agent_prompt_state(PromptAgent::Codex);
+        assert!(changed.draft_fingerprint.is_some());
+        assert!(!echo.settled(changed, later));
+    }
+
+    #[test]
+    fn cursor_without_a_visible_composer_cannot_submit_shell_text() {
+        let mut screen = Screen::default();
+        screen.process("\x1b[3;1H› stale input");
+        assert!(!screen.agent_prompt_state(PromptAgent::Cursor).visible);
+    }
+
+    #[test]
+    fn codex_explicit_paragraphs_require_a_live_composer() {
+        let mut screen = Screen::default();
+        screen.process(
+            "\x1b[8;1H› 첫 문단\x1b[10;1H  다음 문단\x1b[13;1H  ? for shortcuts\x1b[10;12H",
+        );
+        let draft = screen.agent_prompt_state(PromptAgent::Codex);
+        assert!(draft.visible && !draft.empty && draft.draft_fingerprint.is_some());
+        screen.process("!");
+        assert_ne!(
+            draft.draft_fingerprint,
+            screen
+                .agent_prompt_state(PromptAgent::Codex)
+                .draft_fingerprint
+        );
+        screen.process("\x1b[9;1H• 답변\x1b[10;12H");
+        assert!(!screen.agent_prompt_state(PromptAgent::Codex).visible);
+        screen.process("\x1b[9;1H\x1b[2K\x1b[13;1H\x1b[2K\x1b[10;12H");
+        assert!(!screen.agent_prompt_state(PromptAgent::Codex).visible);
+        screen.process("\x1b[12;1H  GPT-6.3-Astra medium · project\x1b[10;12H");
+        let status_only = screen.agent_prompt_state(PromptAgent::Codex);
+        assert!(status_only.visible && status_only.draft_fingerprint.is_some());
+    }
+
     #[test]
     fn claude_startup_suggestion_is_an_empty_composer_not_a_typed_draft() {
         let mut screen = Screen::default();

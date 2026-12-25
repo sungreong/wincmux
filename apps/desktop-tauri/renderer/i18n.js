@@ -44,8 +44,27 @@
     return source;
   }
 
-  const nativeConfirm = window.confirm.bind(window);
-  window.confirm = message => nativeConfirm(translate(String(message)));
+  // Tauri's confirm returns a Promise. Require an explicit decision in the requesting WebView.
+  window.confirm = message => new Promise(resolve => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "workspace-confirm";
+    const description = document.createElement("p");
+    description.style.whiteSpace = "pre-wrap";
+    description.textContent = translate(String(message));
+    const cancel = document.createElement("button");
+    cancel.textContent = translate("Cancel");
+    cancel.onclick = () => dialog.close("cancel");
+    const ok = document.createElement("button");
+    ok.textContent = translate("Confirm");
+    ok.onclick = () => dialog.close("confirm");
+    dialog.onclose = () => {
+      dialog.remove();
+      resolve(dialog.returnValue === "confirm");
+    };
+    dialog.append(description, cancel, ok);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
 
   function translateText(node) {
     const current = node.nodeValue;

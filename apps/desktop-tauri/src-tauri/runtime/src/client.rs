@@ -110,7 +110,8 @@ impl Connection {
             self.alive.store(false, Ordering::Release);
             return Err("core write failed; request was not retried".into());
         }
-        match tokio::time::timeout(Duration::from_secs(10), rx).await {
+        let seconds = if method == "account.status" { 20 } else { 10 };
+        match tokio::time::timeout(Duration::from_secs(seconds), rx).await {
             Ok(Ok(reply)) => reply,
             _ => {
                 self.pending.lock().unwrap().remove(&id);

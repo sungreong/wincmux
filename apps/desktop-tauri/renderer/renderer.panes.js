@@ -1587,7 +1587,7 @@ async function selectPane(paneId, options = {}) {
       await rpc("layout.focus", { workspace_id: ws.id, pane_id: paneId });
     }
   }
-  if (!historySession) {
+  if (!historySession && !options.fromNotice) {
     if (focusTerm) await acknowledgePaneAgent(paneId).catch(() => {});
     await paneHandlers.markPaneNotificationsRead(paneId).catch(() => {});
   }
@@ -2102,7 +2102,7 @@ function updatePaneActionLayout(paneId) {
   const headerApi = window.wincmuxPaneHeader;
   const groupInMenu = meta.groupBadgeEl && !meta.groupBadgeEl.hidden && getComputedStyle(meta.groupBadgeEl).display === "none";
   // 선택한 고정 동작 중 제목 최소 폭을 지키며 들어가는 만큼만 앞에 둔다. 나머지는 항상 더보기에 있다.
-  const pinnedIds = headerApi ? headerApi.visible(pinOrder.map(([id]) => id), card.querySelector(".pane-header") ?? card, { titleMin: 132 }) : [];
+  const pinnedIds = headerApi ? headerApi.visible(pinOrder.map(([id]) => id), card.querySelector(".pane-header") ?? card, { titleMin: 132, fixed: document.documentElement.classList.contains("input-undocked") ? 3 : 2 }) : [];
   const layoutKey = `${level}|${autoEnabled ? "1" : "0"}|${startFullLabel}|${pinnedIds.join(",")}|${groupInMenu}`;
   if (meta._actionLayoutKey === layoutKey) {
     if (!meta.actionsOverflowWrap.hidden && paneOverflowOpenPaneId === paneId && meta.actionsOverflowMenu.classList.contains("open")) {
@@ -2227,7 +2227,7 @@ async function syncPaneSize(paneId) {
   // Header compaction is a presentation preference. PTY geometry must always
   // follow the visible terminal, including when that preference is disabled.
   const view = state.paneViews.get(paneId);
-  if (!view || !view.sessionId || view.restoringSnapshot) {
+  if (!view || !view.sessionId || view.restoringSnapshot || globalThis.wincmuxFocusLocal?.blocked(paneId)) {
     return;
   }
   if (!isPaneViewAttached(view)) {
@@ -2424,6 +2424,11 @@ function recordPaneInputPerf(view, sessionId, queued, sent, dropped, latency) {
 }
 
 function queuePaneInput(view, data) {
+  if (window.wincmuxFocusLocal?.blocked(view.paneId)) {
+    view.pendingPromptWrite?.reject(new Error(window.wincmuxFocusLocal.busyMessage));
+    view.pendingPromptWrite = null;
+    return;
+  }
   if (state.coreDisconnected || view.restoringSnapshot) {
     view.pendingPromptWrite?.reject(new Error("터미널 연결을 확인할 수 없습니다. 다시 연결한 뒤 전송해 주세요."));
     view.pendingPromptWrite = null;
@@ -2563,14 +2568,14 @@ function isLocalShellView(view) {
   return !agent || (!agent.agent_process_attached && agent.source === "none" && !agent.hook?.active);
 }
 
-function paneCommandProvider(view) {
-  const agent = state.agentStates.get(view?.sessionId);
+function paneCommandProvider(view, agent = state.agentStates.get(view?.sessionId), capability = "quick") {
   const launch = state.sessionsById.get(view?.sessionId)?.spawn_cmd || "";
   const program = commandBaseNameForOverlay(launch);
   const launched = program.includes("claude") ? "claude" : program.includes("codex") ? "codex" : "";
   const hooked = agent?.hook?.active ? agent.hook.provider : "";
   const attached = agent?.agent_process_attached ? agent.agent_process_provider : "";
-  return [attached, hooked, launched].find(value => window.wincmuxProviders.some(p => p.quick && p.id === value));
+  const candidates = capability === "quickRequest" ? [attached || hooked || launched] : [attached, hooked, launched];
+  return candidates.find(value => window.wincmuxProviders.some(p => p.uiEnabled !== false && p[capability] && p.id === value));
 }
 
 async function writeQuickCommandToPane(view, text, run) {
@@ -2597,6 +2602,11 @@ async function writeQuickCommandToPane(view, text, run) {
   await write("\r", history);
 }
 
+window.addEventListener("wincmux:inputdock", () => {
+  syncLocalShellComposers();
+  window.dispatchEvent(new CustomEvent(window.wincmuxPaneHeader.EVENT));
+});
+
 function syncLocalShellComposers() {
   for (const [paneId, meta] of state.paneMeta) {
     const shell = meta.shellComposer;
@@ -2606,7 +2616,10 @@ function syncLocalShellComposers() {
       shell.sessionId = view?.sessionId;
       shell.input.value = "";
     }
-    shell.panel.hidden = !(isLocalShellView(view) && !view.detached && isPaneViewAttached(view));
+    const ready=isLocalShellView(view) && !view.detached && isPaneViewAttached(view);
+    const popup=shell.panel.closest(".shell-input-dialog");
+    if(popup && !ready)popup.close();
+    shell.panel.hidden = !ready || (!popup && document.documentElement.classList.contains("input-undocked"));
   }
   syncTerminalPrompt();
 }
@@ -2669,6 +2682,7 @@ function bindTerminalPrompt() {
   let target = null;
   let composing = false;
   let writing = false;
+  let requesting = false;
 
   const showError = (message) => {
     error.textContent = message;
@@ -2709,11 +2723,18 @@ function bindTerminalPrompt() {
     if (beforeMode !== commandInput.mode()) updateInsertActions();
     else updateSendLabel();
   };
+  const input = window.wincmuxInput;
+  const keyFor = view => JSON.stringify([state.selectedWorkspaceId,view.paneId,view.sessionId,isLocalShellView(view)]);
+  function selected(pinned) {
+    if (!pinned) return state.paneViews.get(state.selectedPaneId);
+    const view = state.paneViews.get(JSON.parse(pinned)[1]);
+    return view && keyFor(view) === pinned ? view : null;
+  }
   syncTerminalPrompt = () => {
     if (writing || (composing && editor.isConnected)) return;
     if (dialog.open) { syncAgentControls(target?.view); return; }
-    const view = state.paneViews.get(state.selectedPaneId);
-    const card = state.paneCards.get(state.selectedPaneId);
+    const view = selected(input.pinned);
+    const card = state.paneCards.get(view?.paneId);
     const changed = target?.view !== view || target?.sessionId !== view?.sessionId;
     const moved = composer.parentElement !== card || form.parentElement !== composer;
     if (changed) {
@@ -2735,7 +2756,7 @@ function bindTerminalPrompt() {
       composerObserver.disconnect();
       document.body.appendChild(composer);
     }
-    composer.hidden = !card || !view || isLocalShellView(view);
+    composer.hidden = document.documentElement.classList.contains("input-undocked") || !card || !view || isLocalShellView(view);
     const ready = Boolean(view?.sessionId && !view.detached && isPaneViewAttached(view));
     editor.disabled = insert.disabled = insertSingleLine.disabled = expand.disabled = send.disabled = followup.disabled = optionsButton.disabled = !ready;
     renderTarget(view, ready);
@@ -2744,11 +2765,44 @@ function bindTerminalPrompt() {
     if (changed || moved) { attachments.render(); updateInsertActions(); }
     window.wincmuxFollowups?.reposition();
   };
+  const shellDialog=document.createElement("dialog");
+  shellDialog.className="shell-input-dialog remote-input-dialog";
+  shellDialog.setAttribute("aria-label","Terminal input");
+  const dismissShell=document.createElement("button");
+  dismissShell.type="button";
+  dismissShell.className="modal-dismiss";
+  dismissShell.innerHTML=paneIcon.close;
+  dismissShell.title="Close";
+  dismissShell.setAttribute("aria-label","Close");
+  dismissShell.onclick=()=>shellDialog.close();
+  shellDialog.append(dismissShell);
+  document.body.append(shellDialog);
+  let shellOwner;
+  function restoreShell(){
+    if(!shellOwner)return;
+    const {card,shell}=shellOwner;
+    shellOwner=null;
+    shellDialog.append(dismissShell);
+    card.append(shell.panel);
+    syncLocalShellComposers();
+    if(input.mode!=="float")focusPaneTerm(state.selectedPaneId);
+  }
+  shellDialog.onclose=()=>{if (!shellDialog.open)restoreShell();};
   const open = () => {
-    if (dialog.open || writing) return;
+    if (dialog.open || writing || shellDialog.open) return;
     const view = state.paneViews.get(state.selectedPaneId);
     if (!view?.sessionId || view.detached || !isPaneViewAttached(view)) {
       setStatus("먼저 실행 중인 터미널을 선택하세요.", true);
+      return;
+    }
+    if(isLocalShellView(view)){
+      const shell=state.paneMeta.get(view.paneId).shellComposer;
+      shellOwner={card:state.paneCards.get(view.paneId),shell};
+      shellDialog.append(shell.panel);
+      shell.panel.querySelector(".remote-composer-actions").append(dismissShell);
+      shell.panel.hidden=false;
+      shellDialog.showModal();
+      shell.input.focus();
       return;
     }
     target = { view, sessionId: view.sessionId };
@@ -2759,11 +2813,12 @@ function bindTerminalPrompt() {
     composing = false;
     showError("");
     renderTarget(view, true);
-    dialog.appendChild(form);
+    dialog.append($("localQueueDetails"), form);
     dialog.showModal();
     editor.focus();
   };
 
+  input.install(form,options);
   expand.addEventListener("click", open);
   followup.addEventListener("click", () => {
     const view = state.paneViews.get(state.selectedPaneId);
@@ -2775,7 +2830,7 @@ function bindTerminalPrompt() {
   document.addEventListener("keydown", (ev) => {
     if (!ev.defaultPrevented && !ev.isComposing && ev.keyCode !== 229 && isTerminalPromptShortcut(ev)) {
       ev.preventDefault();
-      open();
+      if (!ev.repeat) input.open();
     }
   });
   editor.addEventListener("compositionstart", () => { composing = true; });
@@ -2804,13 +2859,15 @@ function bindTerminalPrompt() {
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
     editor.style.removeProperty("height");
+    composer.prepend($("localQueueDetails"));
     syncTerminalPrompt();
-    if (target && !editor.disabled) editor.focus();
+    if(input.mode==="float")return;
+    if (composer.hidden) focusPaneTerm(state.selectedPaneId);
+    else if (target && !editor.disabled) editor.focus();
   });
-  form.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const shouldSubmit = !ev.submitter || ev.submitter === send;
-    if (!target || writing || composing || (!editor.value && !attachments.hasImages() && !shouldSubmit)) return;
+  async function submitPrompt(submitter, dueAt) {
+    const shouldSubmit = !submitter || submitter === send;
+    if (!target || writing || requesting || composing || (!editor.value && !attachments.hasImages() && !shouldSubmit)) return;
     options.hidePopover();
     const { view, sessionId } = target;
     let pasted = false;
@@ -2822,6 +2879,8 @@ function bindTerminalPrompt() {
       }
     };
     const write = (data, history) => new Promise((resolve, reject) => {
+      validateTarget();
+      if(view.pendingPromptWrite)throw new Error("Terminal input is in progress. Try again.");
       view.pendingPromptWrite = { resolve, reject, history };
       queuePaneInput(view, data);
     });
@@ -2830,9 +2889,9 @@ function bindTerminalPrompt() {
       const commandMode = commandInput.mode() === "command";
       const prepared = commandInput.prepare(attachments.prepare(editor.value));
       let provider;
-      const preserveLineBreaks = ev.submitter !== insertSingleLine && /[\n\t]/.test(prepared);
+      const preserveLineBreaks = submitter !== insertSingleLine && /[\n\t]/.test(prepared);
       const bracketed = view.term.modes.bracketedPasteMode;
-      const data = terminalPromptPayload(prepared, preserveLineBreaks || (attachments.hasImages() && bracketed && ev.submitter !== insertSingleLine), bracketed);
+      const data = terminalPromptPayload(prepared, preserveLineBreaks || (attachments.hasImages() && bracketed && submitter !== insertSingleLine), bracketed);
       writing = true;
       editor.readOnly = close.disabled = insert.disabled = insertSingleLine.disabled = expand.disabled = send.disabled = followup.disabled = optionsButton.disabled = true;
       attachments.render();
@@ -2852,6 +2911,16 @@ function bindTerminalPrompt() {
           if (queued || agent.terminal_ready !== true || agent.terminal_prompt_empty !== true || agent.terminal_prompt_visible !== true) {
             throw new Error("CLI 명령은 대기열에 넣지 않습니다. 에이전트 입력창이 비고 준비되면 다시 실행하세요.");
           }
+        }
+        if (dueAt) {
+          if (commandMode) throw Error("CLI 명령은 대기열에 넣지 않습니다.");
+          await rpc("followup.schedule",{session_id:sessionId,prompt:prepared,delivery_mode:"at_time",due_at:Math.floor(dueAt/1000)});
+          attachments.clear();
+          view.promptDraft="";
+          editor.value="";
+          updateInsertActions();
+          await window.wincmuxFollowups?.refresh();
+          return;
         }
         if (!commandMode && (queued || (recognized && (agent.terminal_ready !== true || agent.terminal_prompt_empty !== true)))) {
           await rpc("followup.schedule", { session_id: sessionId, prompt: prepared, delivery_mode: "when_ready" });
@@ -2909,8 +2978,74 @@ function bindTerminalPrompt() {
       attachments.render();
       syncTerminalPrompt();
     }
+  }
+  // Sends one message apart from the draft and attachments. The core queue delivers it once the prompt is
+  // empty and rejects sessions without a running agent process, so a shell never receives it.
+  async function requestStandalone(text, { queue, confirm }) {
+    if (!target || writing || requesting || composing) throw new Error("Terminal input is in progress. Try again.");
+    const { view, sessionId } = target;
+    const provider = paneCommandProvider(view, undefined, "quickRequest");
+    requesting = true;
+    try {
+      const [agents, followups] = await Promise.all([
+        rpc("agent.list", { include_process_presence: true }), rpc("followup.list", { session_id: sessionId, queue_only: true })
+      ]);
+      const agent = agents.items?.find((item) => item.session_id === sessionId);
+      if (view.sessionId !== sessionId || !provider || !agent?.agent_process_attached || agent.agent_process_provider !== provider) {
+        throw new Error("Input target changed");
+      }
+      const waitingInput = followups.items?.some((item) => ["pending", "paused", "claimed"].includes(item.status)
+        && item.delivery_mode === "when_ready");
+      const ready = !waitingInput && agent.terminal_ready === true && agent.terminal_prompt_empty === true;
+      if (!ready && !queue) return { status: "not-ready" };
+      confirm();
+      await rpc("followup.schedule", { session_id: sessionId, prompt: text, delivery_mode: "when_ready" });
+      void window.wincmuxFollowups?.refresh();
+      setStatus(window.wincmuxI18n.t(ready ? "Quick request accepted. It will be sent to the terminal shortly." : "Quick request added to the queue."));
+      return { status: ready ? "sent" : "queued" };
+    } finally { requesting = false; }
+  }
+  const standalone = {
+    ready() {
+      const agent = state.agentStates.get(target?.sessionId);
+      return waiting.dataset.whenReady !== "true" && agent?.terminal_ready === true && agent.terminal_prompt_empty === true;
+    },
+    request: requestStandalone
+  };
+  form.addEventListener("submit", ev => {
+    ev.preventDefault();
+    void submitPrompt(ev.submitter);
   });
   composer.appendChild(form);
+  void input.register({
+    local:true, open, sync:syncTerminalPrompt,
+    closeDialog:()=>{
+      if(dialog.open && !writing)dialog.close();
+      if(shellDialog.open){shellDialog.close();restoreShell();}
+    },
+    focus:()=>focusPaneTerm(state.selectedPaneId),
+    current(pinned){
+      const view=selected(pinned);
+      const ws=selectedWorkspace();
+      if(!ws || !view?.sessionId || view.detached || !isPaneViewAttached(view) || state.coreDisconnected)return null;
+      const meta=state.paneMeta.get(view.paneId);
+      if(!meta)return null;
+      const shell=isLocalShellView(view);
+      const agent=state.agentStates.get(view.sessionId);
+      const requestProvider = !shell && paneCommandProvider(view, agent, "quickRequest");
+      const provider=shell ? "Shell" : requestProvider || agent?.agent_process_provider || agent?.work_provider || "";
+      const info={kind:"local",workspace:ws.name,path:ws.path,group:meta.groupName.textContent,
+        host:"Windows",title:meta.idEl.textContent,provider,status:agent?.state};
+      const key=keyFor(view);
+      if(shell) return meta.shellComposer.sessionId===view.sessionId ? {key,info,...meta.shellComposer.floating()} : null;
+      if(target?.view!==view || target.sessionId!==view.sessionId)return null;
+      return {key,info,editor,commands:commandInput,attachments,error,label:sendLabel,busy:writing||requesting||composing,
+        standalone:requestProvider ? standalone : null,
+        queue:waiting.dataset.sessionId===view.sessionId ? waiting : null,
+        schedule:time=>submitPrompt(send,time),
+        submit: action=>submitPrompt(action==="insert"?insert:send)};
+    }
+  });
 }
 
 function bindViewToSession(view, sessionId) {
@@ -2934,6 +3069,7 @@ function bindViewToSession(view, sessionId) {
     view.detached = false;
   }
   if (previousSession && previousSession !== nextSession) {
+    view.promptDraft = "";
     clearPromptDetectorSession(previousSession);
   }
 
@@ -3149,6 +3285,7 @@ function createPaneLeaf(node, hosts) {
     { icon: "star", label: terminalMetadata.get(localTerminalSession(paneId) ?? paneId).favorite ? "Remove favorite" : "Add favorite",
       run: () => toggleLocalFavorite(paneId) },
     { icon: "group", label: "Manage group terminals", run: () => openLocalTerminalManager(groupForPane(paneId)?.id) },
+    ...(window.wincmuxFocusLocal?.menu(paneId) ?? []),
     { icon: "closePane", label: "Close this terminal…", danger: true, run: () => openLocalTerminalManager(groupForPane(paneId)?.id, paneId) }
   ]);
   const unreadBadgeEl = document.createElement("span");
@@ -3196,7 +3333,17 @@ function createPaneLeaf(node, hosts) {
   actionsOverflowMenu.className = "pane-overflow-menu";
   actionsOverflowWrap.append(actionsOverflowBtn);
   document.body.appendChild(actionsOverflowMenu);
-  actions.append(actionsPrimary);
+  const promptButton = document.createElement("button");
+  promptButton.className = "pane-btn open-terminal-input";
+  promptButton.type = "button";
+  promptButton.innerHTML = paneIcon.edit;
+  promptButton.setAttribute("aria-label", "Open terminal input");
+  promptButton.title = "Open terminal input (Ctrl+Alt+Enter)";
+  promptButton.onclick = () => {
+    if (state.selectedPaneId !== paneId) void selectPane(paneId, {focusTerm:false}).catch(err => setStatus(String(err), true));
+    window.wincmuxInput.open();
+  };
+  actions.append(promptButton, actionsPrimary);
   const makeBtn = (text, title, onClick, cls = "pane-btn", iconHtml = "", shortcut = "") => {
     const btn = document.createElement("button");
     btn.className = cls;
@@ -3376,6 +3523,9 @@ function createPaneLeaf(node, hosts) {
     node.addEventListener("click", action);
     return node;
   });
+  window.wincmuxInput.install(shellComposer.panel,null,()=>{
+    if(state.selectedPaneId!==paneId)void selectPane(paneId,{focusTerm:false});
+  });
   shellComposer.panel.classList.add("pane-shell-composer");
   window.wincmuxComposerTarget(shellComposer.panel, idEl);
   shellComposer.panel.hidden = true;
@@ -3523,6 +3673,55 @@ function renderPaneNode(node, paneMap, hosts) {
   return wrap;
 }
 
+function localSelectionSource(workspaceId, view = null) {
+  const workspace = selectedWorkspace();
+  if (workspace?.id !== workspaceId) return;
+  const sessionId = view?.renderedSessionId || view?.sessionId;
+  const rows = () => localGroupRows(workspaceId, null).map(window.wincmuxGroupStatus.classify);
+  const origin = view && rows().find(row => row.version === sessionId && row.id === view.paneId);
+  const fields = [["Environment", window.wincmuxI18n.t("Local")], ["Workspace", workspace.name]];
+  if (view) fields.push(
+    ["Terminal", origin?.name || state.paneMeta.get(view.paneId)?.idEl.textContent],
+    ["Agent", origin?.provider ? origin.tool : null],
+    ["Starting directory", state.sessionsById.get(sessionId)?.spawn_cwd]
+  );
+  const targets = async () => {
+    if (state.selectedWorkspaceId !== workspaceId || state.coreDisconnected) return [];
+    await loadAgentStates(true);
+    if (state.selectedWorkspaceId !== workspaceId || state.coreDisconnected) return [];
+    return rows().filter(row => row.active && row.provider && row.version !== sessionId &&
+      row.id !== view?.paneId && state.agentStates.has(row.version));
+  };
+  return {
+    fields,
+    targets,
+    async select(row, pending) {
+      const matches = item => item.version === row.version && item.provider === row.provider
+        && item.activity?.conversation_id === row.activity?.conversation_id;
+      let current = (await targets()).find(item => matches(item) && item.id === row.id);
+      if (!current || !pending()) return;
+      if (current.hidden) {
+        await onRestoreHiddenPane(current.id, "horizontal");
+        current = (await targets()).find(item => matches(item) && !item.hidden);
+        if (!current || !pending()) return;
+      }
+      if (state.selectedGroupId && state.selectedGroupId !== current.groupId) {
+        setWorkspaceSelectedGroup(current.groupId);
+        renderGroupBar();
+        renderPaneSurface(true);
+      }
+      const dest = state.paneViews.get(current.id);
+      if (!dest || dest.sessionId !== row.version || dest.detached || isLocalShellView(dest)) return;
+      await selectPane(current.id, {focusTerm:false});
+      if (!pending() || state.selectedPaneId !== current.id || state.selectedWorkspaceId !== workspaceId ||
+          dest.sessionId !== row.version || state.paneViews.get(current.id) !== dest ||
+          !rows().some(item => matches(item) && item.active && item.id === current.id)) return;
+      const input = window.wincmuxInput.current();
+      if (input?.key === JSON.stringify([workspaceId, current.id, row.version, false])) return input;
+    }
+  };
+}
+
 function createPaneView(paneId, host) {
   const workspaceId = state.selectedWorkspaceId;
   const fontSize = currentPaneFontSize(workspaceId, paneId);
@@ -3550,7 +3749,8 @@ function createPaneView(paneId, host) {
   links.attach(term);
   applyTerminalUnicodeWidth(term, state.terminal.unicode_width);
   term.open(host);
-  window.wincmuxTerminalCopy.bindDragCopy(term, text => window.wincmux.clipboardWrite(text), terminalSelectionText);
+  window.wincmuxTerminalCopy.bindDragCopy(term, text => window.wincmux.clipboardWrite(text), terminalSelectionText,
+    () => localSelectionSource(workspaceId, view));
   const search = window.wincmuxTerminalSearch(term, host);
   window.wincmuxTerminalRenderer.register(term, (message) => setStatus(String(message), true));
 
@@ -3627,7 +3827,7 @@ function createPaneView(paneId, host) {
     }
     if (isTerminalPromptShortcut(ev)) {
       ev.preventDefault();
-      $("terminalPromptExpand").click();
+      if (ev.type==="keydown" && !ev.repeat) window.wincmuxInput.open();
       return false;
     }
 
@@ -3945,6 +4145,7 @@ function renderPaneSurface(force = false) {
   }
   window.wincmuxFollowups?.reposition();
   applyPaneSelectionStyles();
+  window.wincmuxFocusLocal?.decorate();
   // Defer fit until after browser has applied layout, so xterm gets correct dimensions
   requestAnimationFrame(() => {
     fitAllPanes({ immediate: true, force: true });

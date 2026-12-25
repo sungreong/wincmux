@@ -15,11 +15,15 @@ async function run() {
   const other = path.join(temp, 'project-b', 'different');
   for (const folder of [first, second, third, other]) fs.mkdirSync(folder, { recursive: true });
   const port = await portNumber();
-  const child = spawn(path.join(root, 'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'), ['--benchmark-hidden'], {
+  const pipe = '\\\\.\\pipe\\wincmux-sidebar-' + randomUUID();
+  const child = spawn(process.env.WINCMUX_ACTIVITY_TEST_EXE || path.join(root, 'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'), ['--benchmark-hidden'], {
     windowsHide: true, stdio: 'ignore', env: {
       ...process.env,
+      ...(process.argv.includes("--codegraph-onboarding") ? {
+        [Object.keys(process.env).find(key=>key.toUpperCase()==="PATH")]:[path.dirname(process.execPath),path.join(process.env.SystemRoot,"System32"),process.env.SystemRoot].join(";")
+      } : {}),
       WINCMUX_TAURI_DATA_DIR: path.join(temp, 'data'),
-      WINCMUX_TAURI_PIPE: '\\\\.\\pipe\\wincmux-sidebar-' + randomUUID(),
+      WINCMUX_TAURI_PIPE: pipe,
       WEBVIEW2_USER_DATA_FOLDER: path.join(temp, 'webview'),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1 --disable-renderer-backgrounding --disable-background-timer-throttling`
     }
@@ -28,7 +32,52 @@ async function run() {
   try {
     cdp = await connect(port, child);
     await until(() => cdp.eval('typeof state!=="undefined" && state.bootstrapReady===true'), 'sidebar bootstrap');
+    if(process.argv.includes("--codegraph")) return await require("./codegraph-ui.cjs")(cdp,first,pipe);
+    if(process.argv.includes("--codegraph-onboarding")) return await require("./codegraph-onboarding.cjs")(cdp,first,second,temp);
+    if(process.argv.includes("--groups")) return await require("./group-status.cjs")(cdp,"local",first);
+    if(process.argv.includes("--appearance")) return await require("./workspace-appearance.cjs")(cdp,first,second);
     if(process.argv.includes("--clone")) return await require("./workspace-clone.cjs")(cdp,temp);
+    for (const mode of ['simple', 'compact', 'detail']) {
+      const layout = await cdp.eval(`(() => {
+        appGrid.style.setProperty('--left-panel-width','220px');
+        workspaceList.style.maxHeight='150px';
+        const rows=Array.from({length:10},(_,i)=>renderWorkspaceRow({
+          id:'actions-'+i,name:['WinCMux','WinCMux MCP Verification','AI Monitoring'][i] || 'Project '+i,path:'project-'+i
+        },i,new Map(), '${mode}'));
+        workspaceList.replaceChildren(...rows);
+        const row=rows[1], toggle=row.querySelector('.ws-actions-toggle');
+        toggle.click();
+        const bounds=row.getBoundingClientRect(), next=rows[2].getBoundingClientRect();
+        const buttons=[...row.querySelectorAll('.ws-actions button')];
+        const visible=buttons.every((button,index)=>{
+          const b=button.getBoundingClientRect();
+          return button.title && button.getAttribute('aria-label') && button.querySelector('svg') &&
+            b.width>=24 && b.height>=30 && b.top===buttons[0].getBoundingClientRect().top &&
+            (!index || b.left>=buttons[index-1].getBoundingClientRect().right+2) &&
+            b.top>=toggle.getBoundingClientRect().bottom &&
+            b.bottom<=bounds.bottom && b.bottom<=next.top &&
+            b.left>=bounds.left && b.right<=bounds.right &&
+            button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+        });
+        return {count:buttons.length,visible};
+      })()`);
+      assert.deepEqual(layout,{count:6,visible:true},mode);
+      if (mode==='simple') {
+        const shot=await cdp.request('Page.captureScreenshot',{format:'png',fromSurface:true});
+        fs.mkdirSync(path.join(root,'artifacts'),{recursive:true});
+        fs.writeFileSync(path.join(root,'artifacts','workspace-actions.png'),Buffer.from(shot.data,'base64'));
+      }
+      const closed = await cdp.eval(`(() => {
+        const row=workspaceList.children[1], toggle=row.querySelector('.ws-actions-toggle');
+        row.querySelector('.ws-profile-btn').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        const restored=row.querySelector('.ws-actions').hidden && toggle.getAttribute('aria-expanded')==='false' && document.activeElement===toggle;
+        workspaceList.style.removeProperty('max-height');
+        appGrid.style.removeProperty('--left-panel-width');
+        renderWorkspaces();
+        return restored;
+      })()`);
+      assert.equal(closed,true,mode+' menu closes on Escape');
+    }
     assert.equal(await cdp.eval('document.getElementById("shutdownAllBtn")'), null);
     assert.equal(await cdp.eval('document.getElementById("workspaceNotepad").hidden'), true);
     await cdp.eval('document.getElementById("workspaceNotepadToggle").click()');

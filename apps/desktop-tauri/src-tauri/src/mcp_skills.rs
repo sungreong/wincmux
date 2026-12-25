@@ -7,10 +7,14 @@ use wincmux_runtime::pipe::open_user_pipe;
 
 pub fn serve(app: AppHandle, core_pipe: &str) -> io::Result<()> {
     listen(app.clone(), format!("{core_pipe}-skills"), false)?;
+    listen(app.clone(), format!("{core_pipe}-windows"), false)?;
+    listen(app.clone(), format!("{core_pipe}-codegraph"), false)?;
     listen(app, format!("{core_pipe}-images"), true)
 }
 
 fn listen(app: AppHandle, name: String, images: bool) -> io::Result<()> {
+    let windows = name.ends_with("-windows");
+    let codegraph = name.ends_with("-codegraph");
     let limit = if images { 28 * 1024 * 1024 } else { 16384 };
     let mut server = open_user_pipe(&name, true)?;
     tauri::async_runtime::spawn(async move {
@@ -33,7 +37,11 @@ fn listen(app: AppHandle, name: String, images: bool) -> io::Result<()> {
                 }
                 let request = serde_json::from_slice::<Value>(&line);
                 let response = match request {
-                    Ok(request) => match if images {
+                    Ok(request) => match if codegraph {
+                        crate::codegraph::dispatch(&app, request).await
+                    } else if windows {
+                        crate::focus::mcp::dispatch(&app, request).await
+                    } else if images {
                         crate::mcp_images::dispatch(&app, request).await
                     } else {
                         dispatch(&app, request).await

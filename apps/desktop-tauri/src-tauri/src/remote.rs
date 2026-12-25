@@ -23,6 +23,7 @@ pub struct Remote {
     instance: Mutex<String>,
     client_id: Mutex<String>,
     pending_history: AtomicBool,
+    pub(super) ssh_mcp_reset: tokio::sync::watch::Sender<()>,
 }
 impl Remote {
     pub async fn new(
@@ -42,6 +43,7 @@ impl Remote {
             instance: Mutex::default(),
             client_id: Mutex::default(),
             pending_history: AtomicBool::new(true),
+            ssh_mcp_reset: tokio::sync::watch::channel(()).0,
         });
         remote.connect(true).await?;
         let weak = Arc::downgrade(&remote);
@@ -196,7 +198,13 @@ impl Remote {
     }
     fn event(&self, event: Value) {
         match event["method"].as_str().unwrap_or("") {
+            "mcp.settings.changed" => {
+                if event["params"]["enabled"] != true {
+                    self.ssh_mcp_reset.send_replace(());
+                }
+            }
             "runtime.disconnected" => {
+                self.ssh_mcp_reset.send_replace(());
                 let _ = self.app.emit(
                     "wincmux-core-status",
                     json!({"status":"dead","error":"코어 연결 끊김"}),
@@ -219,6 +227,7 @@ impl Remote {
                 let _ = self.app.emit("wincmux-notify", event);
             }
             _ => {
+                crate::focus::session_event(&self.app, &event);
                 let p = &event["params"];
                 self.streams.lock().unwrap().retain(|_, (f, ch)| {
                     if f["workspace_id"]

@@ -622,7 +622,10 @@ function openLocalTerminalManager(groupId, initial) {
       paneApi.refreshPaneBindings();
     },
     warning: "Closing these terminals ends any work running in them.",
-    close: rows => closeManagedLocalTerminals(ws.id, rows),
+    close: rows => {
+      if (rows.some(row => window.wincmuxFocus?.owner(row.id))) throw Error(window.wincmuxFocusLocal.busyMessage);
+      return closeManagedLocalTerminals(ws.id, rows);
+    },
     report: setStatus
   }, initial);
 }
@@ -652,22 +655,6 @@ function renderGroupBar() {
     button.removeAttribute("aria-pressed");
   };
 
-  const counts = new Map(state.paneGroups.map((group) => [group.id, { panes: 0, running: 0 }]));
-  for (const pane of leafPanes()) {
-    const groupId = groupForPane(pane.pane_id)?.id ?? defaultPaneGroup()?.id ?? null;
-    if (!groupId) {
-      continue;
-    }
-    const current = counts.get(groupId) ?? { panes: 0, running: 0 };
-    current.panes += 1;
-    const sessionId = state.paneSessions[pane.pane_id] ?? null;
-    const session = sessionId ? state.sessionsById.get(sessionId) : null;
-    if (session?.workspace_id === ws.id && session.status === "running") {
-      current.running += 1;
-    }
-    counts.set(groupId, current);
-  }
-
   const allBtn = document.createElement("button");
   allBtn.className = `group-chip${!state.selectedGroupId ? " active" : ""}`;
   allBtn.type = "button";
@@ -692,18 +679,20 @@ function renderGroupBar() {
     btn.className = `group-chip${state.selectedGroupId === group.id ? " active" : ""}`;
     btn.setAttribute("aria-pressed", String(state.selectedGroupId === group.id));
     btn.type = "button";
-    const count = counts.get(group.id) ?? { panes: 0, running: 0 };
-    btn.title = group.name === "Default"
-      ? `${group.name}: ${count.panes} pane${count.panes === 1 ? "" : "s"}, ${count.running} running`
-      : `${group.name}: ${count.panes} pane${count.panes === 1 ? "" : "s"}, ${count.running} running. Double-click to rename.`;
+    btn.title = group.name;
     btn.style.setProperty("--group-color", group.color ?? "#6b7c93");
-    btn.textContent = `${group.name} ${count.panes}`;
+    btn.textContent = group.name;
     markTab(btn, state.selectedGroupId === group.id);
     btn.dataset.activityGroup = group.id;
     const groupSummary = document.createElement("small");
-    groupSummary.className = "activity-summary";
     btn.append(groupSummary);
-    window.wincmuxActivity.renderSummary(groupSummary, localGroupStates(group.id));
+    window.wincmuxGroupStatus.bind({
+      tab:btn,badge:groupSummary,key:ws.id+"/"+group.id,name:()=>group.name,
+      rows:()=>localGroupRows(ws.id,group.id),
+      probe:()=>loadAgentStates(true).catch(console.error),
+      manage:()=>openLocalTerminalManager(group.id),
+      jump:row=>selectGroupPane(ws.id,group.id,row).catch(error=>setStatus(String(error),true))
+    });
     btn.addEventListener("click", () => {
       setWorkspaceSelectedGroup(group.id);
       renderGroupBar();
@@ -1351,7 +1340,9 @@ function setToolbarBtnLabel(btn, text) {
     text = count ? `Notifications ${count}` : "Notifications";
     btn.setAttribute("aria-expanded", String(!panelCollapsed("right")));
     btn.setAttribute("aria-pressed", String(!panelCollapsed("right")));
-    btn.title = "Toggle notifications panel (Ctrl+Shift+N)";
+    btn.title = btn.dataset.noticeSummary
+      ? window.wincmuxI18n.t("Notifications")+" (Ctrl+Shift+N)\n"+btn.dataset.noticeSummary
+      : "Toggle notifications panel (Ctrl+Shift+N)";
     btn.setAttribute("aria-label", btn.title);
     const badge = btn.querySelector(".toolbar-count");
     if (badge) { badge.textContent = count > 99 ? "99+" : String(count); badge.hidden = count === 0; }
@@ -1658,19 +1649,37 @@ function applyAgentState(row) {
   if (old && "agent_process_attached" in old && !("agent_process_attached" in row)) {
     row = { ...row, agent_process_attached: old.agent_process_attached, agent_process_provider: old.agent_process_provider };
   }
+  if (old?.wasAttached || row.agent_process_attached) row={...row,wasAttached:true};
   state.agentStates.set(row.session_id, row);
+  window.wincmuxFocus?.activity(row.session_id,row.state);
 }
 
-function localGroupStates(groupId) {
-  const rows = localTerminalRows(state.selectedWorkspaceId, groupId);
-  return rows.map(row => state.agentStates.get(row.version));
+function localGroupRows(workspaceId,groupId) {
+  return localTerminalRows(workspaceId,groupId).map(row=>{
+    const session=state.sessionsById.get(row.version);
+    const activity=state.agentStates.get(row.version);
+    const shellReady=activity?.agent_process_attached===false && !activity.hook?.active &&
+      (activity.hook?.last_event==="SessionEnd" || activity.wasAttached);
+    const fallback=activity?.agent_process_attached===false ? null : window.wincmuxProviders.find(
+      p=>row.detail?.toLowerCase().replace(/\.(cmd|exe|bat)$/,"")===p.id)?.id;
+    return {...row, activity, shellReady, fallback, exit:session?.exit_code,
+      ended:!!row.version && !row.running && (!!session || !!state.dormantPaneSessions[row.id]),
+      selected:!row.hidden && row.id===state.selectedPaneId && (!state.selectedGroupId || state.selectedGroupId===groupId)};
+  });
+}
+
+async function selectGroupPane(workspaceId,groupId,row) {
+  if (state.selectedWorkspaceId!==workspaceId || !paneGroupById(groupId)) return;
+  setWorkspaceSelectedGroup(groupId);
+  if (row.hidden) return onRestoreHiddenPane(row.id,"horizontal");
+  renderGroupBar();
+  paneApi.renderPaneSurface(true);
+  await paneApi.selectPane(row.id,{persist:true,focusTerm:true});
 }
 
 function renderAgentPaneStates() {
   window.wincmuxPaneOverview?.refresh();
-  for (const button of groupBar.querySelectorAll("[data-activity-group]")) {
-    window.wincmuxActivity.renderSummary(button.querySelector(".activity-summary"), localGroupStates(button.dataset.activityGroup));
-  }
+  window.wincmuxGroupStatus.refresh();
   window.refreshLocalActivity?.();
   for (const [paneId, meta] of state.paneMeta) {
     const row = state.agentStates.get(state.paneSessions[paneId]);
@@ -1709,6 +1718,8 @@ function agentWorkspaceSummary(workspaceId) {
   return window.wincmuxActivity.summary([...state.agentStates.values()].filter(row => row.workspace_id === workspaceId));
 }
 
+window.wincmuxAppearance.localSelection(selectedWorkspace);
+
 function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
     const unread = unreadByWorkspace.get(ws.id) ?? 0;
     const isActive = ws.id === state.selectedWorkspaceId;
@@ -1742,12 +1753,17 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
       ev.stopPropagation();
       switchWorkspace(ws.id).catch((err) => setStatus(String(err), true));
     });
-    nameEl.textContent = ws.name;
+    const titleText = document.createElement("span");
+    titleText.className = "wa-text";
+    titleText.textContent = ws.name;
+    nameEl.append(titleText);
+    window.wincmuxAppearance.bind(li, ["local",ws.id], titleRow, nameEl);
 
     const editBtn = document.createElement("button");
     editBtn.className = "ws-rename-btn";
     editBtn.title = "Rename workspace";
-    editBtn.textContent = "✎";
+    editBtn.setAttribute("aria-label", editBtn.title);
+    editBtn.innerHTML = paneIconMarkup("edit");
     editBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const input = document.createElement("input");
@@ -1769,7 +1785,8 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
             setStatus(String(err?.message ?? err), true);
           }
         }
-        nameEl.textContent = ws.name;
+        titleText.textContent = ws.name;
+        nameEl.title = ws.name;
         input.replaceWith(nameEl);
         editBtn.style.display = "";
       };
@@ -1800,7 +1817,8 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
     const infoBtn = document.createElement("button");
     infoBtn.className = "ws-info-btn";
     infoBtn.title = "Workspace info & sessions";
-    infoBtn.textContent = "ⓘ";
+    infoBtn.setAttribute("aria-label", infoBtn.title);
+    infoBtn.innerHTML = paneIconMarkup("info");
     infoBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (typeof openWsInfoPanel === "function") openWsInfoPanel(ws, li);
@@ -1811,7 +1829,7 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
     hookBtn.className = "ws-hook-btn";
     hookBtn.title = "이 워크스페이스에 Claude·Codex Hook 등록";
     hookBtn.setAttribute("aria-label", `${ws.name} Claude·Codex Hook 등록`);
-    hookBtn.textContent = "H";
+    hookBtn.innerHTML = paneIconMarkup("plug");
     hookBtn.addEventListener("click", async ev => {
       ev.stopPropagation();
       hookBtn.disabled = true;
@@ -1827,7 +1845,7 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
     deleteBtn.className = "ws-delete-btn";
     deleteBtn.title = "Delete this workspace";
     deleteBtn.setAttribute("aria-label", `Delete workspace ${ws.name}`);
-    deleteBtn.textContent = "×";
+    deleteBtn.innerHTML = paneIconMarkup("trash");
     deleteBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (typeof globalThis.deleteWorkspaceById === "function") {
@@ -1841,10 +1859,17 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
     const profileBtn = document.createElement("button");
     profileBtn.type = "button";
     profileBtn.className = "ws-profile-btn";
-    profileBtn.title = profileBtn.textContent = "기본 프로필";
+    profileBtn.title = "기본 프로필";
+    profileBtn.innerHTML = paneIconMarkup("profile");
     profileBtn.setAttribute("aria-label", ws.name + " 기본 프로필");
     profileBtn.onclick = event => { event.stopPropagation(); window.wincmuxLocalAccounts.workspace(ws.id); };
-    actions.append(editBtn, infoBtn, hookBtn, profileBtn, deleteBtn);
+    const graphBtn = document.createElement("button");
+    graphBtn.type = "button";
+    graphBtn.title = "CodeGraph";
+    graphBtn.setAttribute("aria-label", ws.name + " CodeGraph");
+    graphBtn.innerHTML = paneIconMarkup("code");
+    graphBtn.onclick = event => { event.stopPropagation(); window.wincmuxGraph.open(ws.id); };
+    actions.append(editBtn, infoBtn, hookBtn, profileBtn, graphBtn, deleteBtn);
 
     const actionToggle = document.createElement("button");
     actionToggle.type = "button";
@@ -1853,12 +1878,13 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
     actionToggle.setAttribute("aria-label", `Workspace actions: ${ws.name}`);
     actionToggle.setAttribute("aria-controls", actions.id);
     actionToggle.setAttribute("aria-expanded", "false");
-    actionToggle.textContent = "⋯";
+    actionToggle.innerHTML = paneIconMarkup("more");
     actionToggle.addEventListener("click", (ev) => {
       ev.stopPropagation();
       actions.hidden = !actions.hidden;
       actionToggle.setAttribute("aria-expanded", String(!actions.hidden));
       li.classList.toggle("ws-actions-open", !actions.hidden);
+      if (!actions.hidden) actions.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
 
     const metaRow = document.createElement("div");
@@ -1881,6 +1907,9 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
       badge.textContent = unread > 99 ? "99+" : String(unread);
       if (mode === "simple") titleRow.appendChild(badge);
       else metaRow.appendChild(badge);
+    }
+    if (window.wincmuxFocus?.shortcut) {
+      titleRow.append(window.wincmuxFocus.shortcut(ws.id, ws.name, () => window.wincmuxFocusLocal.contextFor(ws)));
     }
     titleRow.append(favoriteBtn, actionToggle);
 
@@ -2041,11 +2070,20 @@ const localNoticeActionLabel = row => notificationActionLabel(row, state.running
 const refreshNoticeTimeline = notificationTimeline(notificationList,rpc,()=>state.notifications,
   ids=>dismissNativeNotifications({ids}),row=>openNotificationById(row.id),localNoticeActionLabel);
 const localNotificationGroup = notificationGroupList();
+const updateLocalNotices=window.wincmuxNoticeSummary({
+  bell:toggleNotificationPanelBtn,list:notificationList,
+  show(){if(panelCollapsed("right"))toggleNotificationPanel();},
+  open:row=>openNotificationById(row.id),
+  resolve:normalizeNotificationTarget,
+  localRows:()=>localTerminalRows(state.selectedWorkspaceId,null).map(row=>({...row,workspaceId:state.selectedWorkspaceId})),
+  live:row=>Boolean(row.session_running || state.runningSessionIds.has(row.session_id) || state.runningSessionIds.has(row.resumed_session_id))
+});
 window.wincmuxErrors.subscribe(() => {
   setToolbarBtnLabel(toggleNotificationPanelBtn, "Notifications");
   void updateUnreadBadge(state.notifications.length);
 });
 function renderNotifications() {
+  updateLocalNotices(state.notifications);
   void refreshNoticeTimeline();
   const expanded = new Set([...notificationList.querySelectorAll("details[open]")].map(node => node.parentElement.dataset.notificationId));
   const readButton = document.getElementById("markLatestReadBtn");

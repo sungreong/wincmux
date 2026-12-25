@@ -1,0 +1,6 @@
+{
+  "identifier": "workspace-focus",
+  "description": "Receive scoped terminal changes in a focus window.",
+  "windows": ["focus-*"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

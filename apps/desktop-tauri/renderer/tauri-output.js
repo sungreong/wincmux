@@ -18,7 +18,7 @@ function wincmuxTauriRestoreOutput(view) {
 function activeTauriOutput(view, flow) {
   return Boolean(flow && view.tauriOutput === flow && view.sessionId === flow.session
     && state.useStream && !view.disposed && isPaneViewAttached(view)
-    && state.paneViews.get(view.paneId) === view);
+    && state.paneViews.get(view.paneId) === view && !window.wincmuxFocusLocal?.blocked(view.paneId));
 }
 
 async function pumpTauriOutput(view) {

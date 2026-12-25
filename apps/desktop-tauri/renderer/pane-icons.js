@@ -23,6 +23,8 @@ const paneIcon = Object.freeze({
   movePane: paneSvg(`<path d="M10 3v14M3 10h14M7.5 5.5 10 3l2.5 2.5M7.5 14.5 10 17l2.5-2.5M5.5 7.5 3 10l2.5 2.5M14.5 7.5 17 10l-2.5 2.5"/>`),
   auto: paneSvg(`<path d="M3 7V5.5A2.5 2.5 0 0 1 5.5 3H7M13 3h1.5A2.5 2.5 0 0 1 17 5.5V7M17 13v1.5a2.5 2.5 0 0 1-2.5 2.5H13M7 17H5.5A2.5 2.5 0 0 1 3 14.5V13"/><rect x="7.5" y="7.5" width="5" height="5" rx="1.2"/>`),
   expand: paneSvg(`<path d="m5.5 8 4.5 4.5L14.5 8"/>`),
+  floatInput: paneSvg(`<path d="M10 4H4v12h12v-6M9 11l7-7m-5 0h5v5"/>`),
+  dockInput: paneSvg(`<rect x="2" y="3" width="16" height="14" rx="2"/><path d="M2 12h16"/>`),
   expandInput: paneSvg(`<path d="M12 4h4v4m0-4-5 5M8 16H4v-4m0 4 5-5"/>`),
 
   // 세션 상태·정지/닫기
@@ -79,6 +81,9 @@ const paneIcon = Object.freeze({
   insert: paneSvg(`<path d="M10 3v10m-4-4 4 4 4-4M4.5 16.5h11"/>`),
   install: paneSvg(`<path d="M10 3.5v9m-3-3 3 3 3-3M4 12.5v4h12v-4"/>`),
   edit: paneSvg(`<path d="m4 16 .7-3.6 8.7-8.7a1.6 1.6 0 0 1 2.2 0l.7.7a1.6 1.6 0 0 1 0 2.2L7.6 15.3z"/><path d="m11.8 5.4 2.8 2.8"/>`),
+  info: paneSvg(`<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="6.4" r="1" ${paneFill}/><path d="M9 9.5h1v4h1"/>`),
+  plug: paneSvg(`<path d="M7 2.5v4m6-4v4m-8.5 0h11M5.5 7v2.5a4.5 4.5 0 0 0 9 0V7M10 14v3.5"/>`),
+  profile: paneSvg(`<circle cx="10" cy="6.2" r="3.3"/><path d="M3.8 17v-1.2c0-2.8 2.5-4.1 6.2-4.1s6.2 1.3 6.2 4.1V17"/>`),
   add: paneSvg(`<path d="M10 4v12M4 10h12"/>`),
   addCircle: paneSvg(`<circle cx="10" cy="10" r="7"/><path d="M10 6.8v6.4M6.8 10h6.4"/>`),
   subtract: paneSvg(`<path d="M4 10h12"/>`),

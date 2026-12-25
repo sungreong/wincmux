@@ -21,7 +21,7 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
   const unknown = randomUUID();
   const authChecks = [];
   let catalogState = 'loaded';
-  const activeAgent = { session_id: 's1', state: 'idle', terminal_ready: true };
+  const activeAgent = { work_request:'SECRET_MARKER',work_reply:'SECRET_MARKER',work_excerpt:'SECRET_MARKER',session_id: 's1', state: 'idle', terminal_ready: true };
   const screen = { lines: ['> ready'], rows: 24, cols: 80, bracketed_paste: true };
   let replaceAfterPaste = false;
   let enabled = true;
@@ -165,6 +165,37 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
     }
     assert.ok(list.result.tools.some(tool => tool.name === 'wincmux_capture_window'));
     assert.deepEqual(list.result.tools.map(tool => tool.name), require('./tools.json').map(tool => tool.name));
+    const mode=args=>call('wincmux_mode',args);
+    const directory=await mode({mode:'groups'});
+    const guide=await mode({mode:'guide'});
+    const common=fs.readFileSync(path.resolve(__dirname,'guide.ko.md'),'utf8');
+    const agents=fs.readFileSync(path.resolve(__dirname,'../../AGENTS.md'),'utf8');
+    for(const folder of ['.agents','.claude','.cursor']){
+      const local=path.resolve(__dirname,'../../',folder,'skills/wincmux-mode/SKILL.md');
+      if(fs.existsSync(local)) assert.equal(fs.readFileSync(local,'utf8').trim(),guide.instructions.trim(),folder+' skill drift');
+    }
+    for(const doc of [guide.instructions,common,agents]){
+      for(const word of ['wincmux_mode','groups','tools','describe','run','refresh']) assert.ok(doc.includes(word),word);
+    }
+    const names=new Set(['wincmux_mode']);
+    for(const {group,count} of directory.groups){
+      assert.ok(common.includes('| '+group+' |'));
+      const rows=(await mode({mode:'tools',group})).tools;
+      assert.equal(rows.length,count);
+      for(const row of rows){
+        assert.ok(row.label && row.description && row.enabled);
+        assert.ok(!names.has(row.name));
+        names.add(row.name);
+        const doc=await mode({mode:'describe',group,tool:row.name});
+        assert.equal(doc.example.name,'wincmux_mode');
+        assert.equal(doc.example.arguments.tool,row.name);
+        assert.deepEqual(doc.inputSchema,list.result.tools.find(t=>t.name===row.name).inputSchema);
+      }
+    }
+    assert.deepEqual(names,new Set(list.result.tools.map(t=>t.name)));
+    await assert.rejects(mode({mode:'run',group:'system',tool:'mode'}),/belong/);
+    await assert.rejects(mode({mode:'run',group:'windows',tool:'terminal_input'}),/belong/);
+    assert.equal((await mode({mode:'run',group:'workspaces',tool:'list_workspaces'})).workspaces[0].name,'Project');
     const help = await call('wincmux_help');
     assert.deepEqual(help.tools.map(item=>item.name),list.result.tools.map(item=>item.name));
     const upload = await call('wincmux_help',{tool:'upload_images'});
@@ -183,6 +214,7 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
     assert.ok(fs.statSync(created.workspace.path).isDirectory());
     await assert.rejects(call('wincmux_create_workspace', { name: '..' }), /folder name/);
     const terminals = await call('wincmux_list_terminals', { workspace_id: 'w1' });
+    assert.ok(!JSON.stringify(terminals).includes('SECRET_MARKER'));
     assert.deepEqual(terminals.workspaces[0].summary,{open:1,working:0,completed:0});
     assert.equal(terminals.workspaces[0].panes[0].session_id, 's1');
     assert.equal((await call('wincmux_list_terminals', { workspace: 'Project' })).workspaces[0].workspace_name, 'Project');

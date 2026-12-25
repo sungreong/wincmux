@@ -238,6 +238,10 @@ function runPaneShortcut(action) {
   if (!paneId) {
     return;
   }
+  if (window.wincmuxFocusLocal?.blocked(paneId)) {
+    setStatus(window.wincmuxFocusLocal.busyMessage, true);
+    return;
+  }
   action(paneId).catch((err) => setStatus(String(err?.message ?? err), true));
 }
 
@@ -331,6 +335,7 @@ function scheduleSessionRefresh() {
     if (hasEnded) await tryRestorePaneSessions(workspaceId);
     if (state.selectedWorkspaceId !== workspaceId) return;
     paneApi.refreshPaneBindings();
+    window.wincmuxGroupStatus.refresh();
     hiddenRefreshPanesUi();
   }, 80);
 }
@@ -376,10 +381,11 @@ function scheduleNotificationUiRefresh() {
   });
 }
 
-async function loadAgentStates() {
+async function loadAgentStates(probeAll = false) {
   const before = JSON.stringify([...state.agentStates]);
   const result = await rpc("agent.list", { include_process_presence: true,
-    process_session_id: state.paneSessions[state.selectedPaneId] });
+    process_workspace_id: state.selectedWorkspaceId,
+    process_session_id: probeAll || window.wincmuxGroupStatus.needsTools() ? undefined : state.paneSessions[state.selectedPaneId] });
   const live = new Set((result.items ?? []).map((row) => row.session_id));
   for (const sid of state.agentStates.keys()) if (!live.has(sid)) state.agentStates.delete(sid);
   for (const row of result.items ?? []) applyAgentState(row);
@@ -463,7 +469,9 @@ function handleStreamEvent(event) {
     return;
   }
   if (event.method === "session.exit") {
+    window.wincmuxFocus?.activity(params.session_id,"ended");
     state.agentStates.delete(params.session_id);
+    if(state.notifications.some(row=>row.session_id===params.session_id))void loadUnread().catch(console.error);
     renderAgentPaneStates();
     renderWorkspaces();
     window.wincmuxFollowups?.updateTarget();
@@ -483,7 +491,13 @@ function handleStreamEvent(event) {
   if (event.method === "notify.read_changed") {
     window.dispatchEvent(new Event("wincmux:task-history-changed"));
     if (Array.isArray(params.ids)) { void loadUnread().catch(err=>setStatus(String(err),true)); return; }
-    if (params.notification_id) void dismissNativeNotifications({ ids: [params.notification_id] });
+    if (params.notification_id) {
+      void dismissNativeNotifications({ ids: [params.notification_id] });
+      if(state.notifications.some(n=>n.kind==="assistant_prompt")){
+        void loadUnread().catch(error=>setStatus(String(error),true));
+        return;
+      }
+    }
     state.notifications = state.notifications.filter(row => {
       if (params.notification_id) return row.id !== params.notification_id;
       if (params.workspace_id) return row.workspace_id !== params.workspace_id;
@@ -628,6 +642,13 @@ async function openStoredNotification(notificationId) {
 
   const target = normalizeNotificationTarget(resolved);
   const workspaceId = target.workspaceId ?? resolved.workspace_id ?? null;
+  const detached = window.wincmuxFocus?.findSession(resolved.resumed_session_id || target.sessionId);
+  if (detached) {
+    await window.wincmuxFocus.reveal(detached);
+    await rpc("notify.mark_read", { notification_id: notificationId });
+    await dismissNativeNotifications({ ids: [notificationId] });
+    return loadUnread();
+  }
   if (workspaceId && workspaceId !== state.selectedWorkspaceId) {
     if (!state.workspaces.some((ws) => ws.id === workspaceId)) {
       await loadWorkspaces();
@@ -660,7 +681,8 @@ async function openStoredNotification(notificationId) {
       renderGroupBar();
       paneApi.renderPaneSurface(true);
     }
-    await paneApi.selectPane(targetPaneId, { persist: true, focusTerm: true });
+    await paneApi.selectPane(targetPaneId, { persist: true, focusTerm: true, fromNotice:true });
+    window.wincmuxNoticeHighlight(state.paneCards.get(targetPaneId));
   } else if (target.sessionId) {
     const dormant = Object.values(state.dormantPaneSessions).find(row =>
       row.workspace_id === workspaceId && row.session_id === target.sessionId);
@@ -1121,6 +1143,7 @@ async function ensureAllPaneSessionsReady(workspaceId, primaryPaneId, transition
   }
 }
 async function closeSessionForPane(paneId) {
+  if (window.wincmuxFocus?.owner(paneId)) return window.wincmuxFocus.reveal(paneId);
   const sid = state.paneSessions[paneId];
   if (!sid) {
     setStatus("No running session in selected pane.", true);
@@ -1374,7 +1397,7 @@ function confirmDuplicateWorkspace(pathValue, existing) {
   });
 }
 
-async function onCreateWorkspace() {
+async function onCreateWorkspace({ automatic = false } = {}) {
   if (workspaceCreatePending) return;
   workspaceCreatePending = true;
   const createButton = document.getElementById("createWorkspaceBtn");
@@ -1401,13 +1424,13 @@ async function onCreateWorkspace() {
     });
     rememberWorkspacePath(pathValue);
     const workspaceId = created?.workspace?.id;
-    if (workspaceId) {
+    if (workspaceId && !automatic) {
       const providers = window.wincmuxProviders.filter(p => p.hookPath && p.uiEnabled !== false).map(p => p.id);
       const missing = await Promise.all(providers.map(async provider => {
         try { return !(await rpc('workspace.hooks.status', { workspace_id: workspaceId, provider })).registered; }
         catch { return true; }
       }));
-      if (missing.some(Boolean) && window.confirm('이 워크스페이스에 Claude Code·Codex 상태 감지 Hook을 등록하시겠습니까?\n기존 Hook은 유지됩니다.')) {
+      if (missing.some(Boolean) && await window.confirm('이 워크스페이스에 Claude Code·Codex 상태 감지 Hook을 등록하시겠습니까?\n기존 Hook은 유지됩니다.')) {
         for (const [index, provider] of providers.entries()) {
           if (missing[index]) await ensureWorkspaceHook(workspaceId, provider);
         }
@@ -1428,6 +1451,7 @@ async function onCreateWorkspace() {
   }
 }
 async function deleteWorkspaceById(workspaceId) {
+  if (window.wincmuxFocus?.hasWorkspace(workspaceId)) throw Error(window.wincmuxI18n.t("Return focus windows before deleting this workspace."));
   const ws = state.workspaces.find((item) => item.id === workspaceId);
   if (!ws) {
     return;
@@ -1438,14 +1462,14 @@ async function deleteWorkspaceById(workspaceId) {
     `"${ws.name}" 워크스페이스에서 터미널 ${count}개가 실행 중입니다.\n\n정말 삭제할까요? 삭제하면 이 터미널과 하위 작업도 종료됩니다. 폴더의 파일은 삭제되지 않습니다.`,
   );
   let confirmedRunning = running.length > 0;
-  if (confirmedRunning && !confirmRunning(running.length)) return;
+  if (confirmedRunning && !await confirmRunning(running.length)) return;
   try {
     await rpc("workspace.delete", { id: ws.id, confirmed_running: confirmedRunning });
   } catch (error) {
     if (confirmedRunning || !String(error).includes("confirmation required")) throw error;
     const latest = (await rpc("session.list", { workspace_id: ws.id })).sessions
       .filter((session) => session.status === "running");
-    if (latest.length > 0 && !confirmRunning(latest.length)) return;
+    if (latest.length > 0 && !await confirmRunning(latest.length)) return;
     confirmedRunning = latest.length > 0;
     await rpc("workspace.delete", { id: ws.id, confirmed_running: confirmedRunning });
   }
@@ -1513,6 +1537,7 @@ async function onOpenInVscode() {
   setStatus(`Opened in VSCode via ${result.method}`);
 }
 async function onClosePane(paneId) {
+  if (window.wincmuxFocus?.owner(paneId)) return window.wincmuxFocus.reveal(paneId);
   const ws = selectedWorkspace();
   if (!ws) {
     return;
@@ -1526,7 +1551,7 @@ async function onClosePane(paneId) {
     return;
   }
   const sessionId = state.paneSessions[paneId];
-  if (sessionId && !window.confirm("Close this pane and end its running session?\nUse Close Session to end only the session, or Hide Pane to keep it running.")) return;
+  if (sessionId && !await window.confirm("Close this pane and end its running session?\nUse Close Session to end only the session, or Hide Pane to keep it running.")) return;
   if (sessionId) {
     await rpc("session.close", { session_id: sessionId }).catch(() => {});
     delete state.paneSessions[paneId];
@@ -1591,6 +1616,10 @@ async function splitPaneInternal(paneId, direction, options = {}) {
   }
   if (!paneId || !leafPanes().some((p) => p.pane_id === paneId)) {
     setStatus("Pane not found.", true);
+    return null;
+  }
+  if (window.wincmuxFocusLocal?.blocked(paneId)) {
+    setStatus(window.wincmuxFocusLocal.busyMessage, true);
     return null;
   }
   const previousPaneId = paneId;
@@ -1667,12 +1696,18 @@ async function prepareTerminalInGroup(groupId, preferredPaneId = state.selectedP
   const preferred = groupPanes.find(({ pane_id }) => pane_id === preferredPaneId);
   const reusable = (preferred && available(preferred) ? preferred : groupPanes.find(available))
     ?? (panes.length === 1 && available(panes[0]) ? panes[0] : null);
-  const source = preferred?.pane_id ?? groupPanes[0]?.pane_id
-    ?? (panes.some(({ pane_id }) => pane_id === state.selectedPaneId) ? state.selectedPaneId : null)
-    ?? panes[0]?.pane_id;
-  if (!source) throw new Error("No terminal pane is available.");
-  const paneId = reusable?.pane_id
-    ?? (await splitPaneInternal(source, "horizontal", { autoStartIfMissing: false }))?.second;
+  const free = ({ pane_id }) => !window.wincmuxFocusLocal?.blocked(pane_id);
+  const source = (preferred && free(preferred) ? preferred.pane_id : null) ?? groupPanes.find(free)?.pane_id
+    ?? (panes.some(pane => pane.pane_id === state.selectedPaneId && free(pane)) ? state.selectedPaneId : null)
+    ?? panes.find(free)?.pane_id;
+  let paneId = reusable?.pane_id;
+  if (!paneId && source) {
+    paneId = (await splitPaneInternal(source, "horizontal", { autoStartIfMissing: false }))?.second;
+  } else if (!paneId && panes.length) {
+    const added = await rpc("layout.append", { workspace_id: ws.id, pane_id: panes[0].pane_id, direction: "horizontal" });
+    paneId = added.pane_ids[1];
+    if (state.selectedWorkspaceId === ws.id) await loadPanes(ws.id);
+  }
   if (state.selectedWorkspaceId !== ws.id) return null;
   if (!paneId) throw new Error("Could not create terminal pane.");
   if (groupId) {
@@ -1704,6 +1739,7 @@ async function onSplit(paneId, direction) {
   await syncActiveContext();
 }
 async function onHidePane(paneId) {
+  if (window.wincmuxFocus?.owner(paneId)) return window.wincmuxFocus.reveal(paneId);
   const ws = selectedWorkspace();
   if (!ws) {
     return;
@@ -2173,6 +2209,7 @@ function localActivityRow(agent, item, workspace) {
   const provider = agent?.work_provider || agent?.agent_process_provider;
   return {
     id: item?.version ?? agent.session_id,
+    paneLabel: item?.name,
     workspaceId: workspace?.id ?? agent.workspace_id,
     workspaceName: workspace?.name,
     state: agent?.state || "unknown",
@@ -3612,7 +3649,7 @@ async function bootstrap() {
     await loadWorkspaces();
     if (state.workspaces.length === 0) {
       wsNameInput.value = "workspace-1";
-      await onCreateWorkspace();
+      await onCreateWorkspace({ automatic: true });
     } else if (state.selectedWorkspaceId) {
       await switchWorkspace(state.selectedWorkspaceId);
     }

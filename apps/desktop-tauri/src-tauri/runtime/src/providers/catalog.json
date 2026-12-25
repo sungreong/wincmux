@@ -1,7 +1,9 @@
 [
   {
     "id": "claude",
+    "usageAdapter": "claudeOauth",
     "skillProvider": "claude",
+    "quickRequest": { "folder": ".claude", "prefix": "/" },
     "label": "Claude Code",
     "account": "CLAUDE_CONFIG_DIR",
     "resume": "--resume",
@@ -21,7 +23,9 @@
   },
   {
     "id": "codex",
+    "usageAdapter": "codexOauth",
     "skillProvider": "codex",
+    "quickRequest": { "folder": ".agents", "prefix": "$" },
     "label": "Codex",
     "account": "CODEX_HOME",
     "resume": "resume",
@@ -57,8 +61,11 @@
   },
   {
     "id": "cursor-agent",
+    "usageAdapter": "cursorCli",
+    "usageDashboard": "https://cursor.com/dashboard/usage",
     "account": "CURSOR_CONFIG_DIR",
     "skillProvider": "cursor",
+    "quickRequest": { "folder": ".cursor", "prefix": "/" },
     "aliases": [
       "agent"
     ],

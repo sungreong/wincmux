@@ -6,6 +6,20 @@
     return flat.length > max ? `${flat.slice(0, max)}…` : flat;
   };
   window.wincmuxQueuePreview = shortPreview;
+  window.wincmuxQueueDisclosure = (details, summary, count, cancelled, session = "") => {
+    const total = count + cancelled;
+    const mode = total > 1 ? "multiple" : total ? "single" : "empty";
+    if (details.dataset.mode !== mode || details.dataset.session !== session) {
+      details.open = mode === "single";
+      details.dataset.mode = mode;
+      details.dataset.session = session;
+    }
+    details.hidden = !total;
+    summary.hidden = total < 2;
+    summary.textContent = cancelled
+      ? `Waiting input (${count}) · Cancelled (${cancelled})`
+      : `Waiting input (${count})`;
+  };
   window.wincmuxQueueRow = ({className, status, preview, name, send, toggle, cancel, paused}) => {
     const row = document.createElement("div");
     row.className = className + " composer-queue-row";
@@ -17,6 +31,7 @@
     function action(button, icon, title) {
       if (!button) return;
       const accessible = subject ? `${title}: ${subject}` : title;
+      button.dataset.queueIcon = icon;
       button.className = "composer-icon-button";
       button.type = "button";
       button.innerHTML = paneIcon[icon];

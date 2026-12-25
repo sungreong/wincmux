@@ -1,0 +1,98 @@
+/* Focus window file preview. Doubled class names outrank the host's generic control rules. */
+.focus-preview {
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 6px;
+  height: 100%; min-width: 0; min-height: 0; white-space: normal;
+  color: var(--text-primary); font: 13px/1.5 var(--font-ui);
+}
+.focus-preview * { box-sizing: border-box; }
+.focus-preview [hidden] { display: none !important; }
+.focus-preview .fp-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.focus-preview .fp-size { flex: none; color: var(--text-secondary); font-size: var(--type-label); font-variant-numeric: tabular-nums; }
+.focus-preview .fp-status { flex: 1 1 90px; min-width: 0; color: var(--text-secondary); font-size: var(--type-label); overflow-wrap: anywhere; }
+.focus-preview.focus-preview .fp-error { color: var(--danger); order: 1; flex-basis: 100%; }
+.focus-preview.focus-preview .fp-bar button { flex: none; width: auto; min-height: 28px; margin: 0; padding: 2px 9px; }
+.focus-preview.focus-preview .fp-primary:enabled { color: var(--accent); background: var(--accent-surface); }
+.focus-preview .fp-body { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.focus-preview .fp-conflict, .focus-preview .fp-review-tabs { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.focus-preview .fp-conflict-note { flex: 1 0 100%; min-width: 0; color: var(--text-secondary); font-size: var(--type-label); overflow-wrap: anywhere; }
+.focus-preview.focus-preview :is(.fp-conflict, .fp-review-tabs) button { flex: none; width: auto; min-height: 28px; margin: 0; padding: 2px 9px; }
+.focus-preview.focus-preview .fp-review-tabs button[aria-pressed="true"] { color: var(--accent); background: var(--accent-surface); }
+.focus-preview .fp-review {
+  position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; gap: 4px;
+  min-width: 0; min-height: 0; background: var(--surface-terminal);
+}
+.focus-preview .fp-review-area { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
+.focus-preview .fp-excerpt {
+  flex: none; margin: 2px 0 8px; padding: 6px 8px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+  border: 1px solid var(--border-default); border-radius: var(--radius-control); font: 13px/20px Consolas, "Malgun Gothic", monospace;
+}
+.focus-preview .fp-changed { background: var(--accent-surface); font-weight: 600; }
+.focus-preview.focus-preview .fp-review-text {
+  flex: 1; width: 100%; min-width: 0; min-height: 80px; max-height: none; margin: 0; padding: 4px 8px; resize: none;
+  overflow: auto; white-space: pre; color: var(--text-primary); background: var(--surface-input);
+  border: 1px solid var(--border-input); border-radius: var(--radius-control); font: 13px/20px Consolas, "Malgun Gothic", monospace;
+}
+.focus-preview .fp-message { margin: 4px 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+
+.focus-preview .fp-code, .focus-preview .fp-document { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+.focus-preview .fp-code, .focus-preview.focus-preview .fp-editor {
+  font: 13px/20px Consolas, "Malgun Gothic", monospace; tab-size: 4;
+}
+.focus-preview .fp-code { white-space: pre; }
+.focus-preview .fp-block { display: flex; width: max-content; min-width: 100%; }
+.focus-preview .fp-block code { flex: 1; font: inherit; user-select: text; }
+.focus-preview .fp-numbers {
+  position: sticky; left: 0; flex: none; width: calc(var(--fp-digits) * 1ch + 14px); padding-right: 10px;
+  color: var(--text-tertiary); background: var(--surface-terminal); text-align: right; user-select: none;
+}
+.focus-preview .fp-add { color: var(--success); background: var(--success-surface); }
+.focus-preview .fp-del { color: var(--danger); background: var(--danger-surface); }
+.focus-preview .fp-hunk { color: var(--accent); }
+.focus-preview .fp-meta { color: var(--text-secondary); }
+.focus-preview.focus-preview .fp-editor {
+  flex: 1; width: 100%; min-width: 0; min-height: 0; max-height: none; margin: 0; padding: 4px 8px;
+  resize: none; overflow: auto; white-space: pre; color: var(--text-primary);
+  background: var(--surface-input); border: 1px solid var(--border-input); border-radius: var(--radius-control);
+}
+.focus-preview .fp-editor-host {
+  display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--surface-input); border: 1px solid var(--border-input); border-radius: var(--radius-control);
+}
+.focus-preview .fp-editor-host:focus-within { border-color: var(--accent); }
+.focus-preview .fp-editor-host .cm-editor { flex: 1; min-width: 0; min-height: 0; }
+.focus-preview .fp-editor-host .cm-scroller { overflow: auto; font: 13px/20px Consolas, "Malgun Gothic", monospace; }
+/* The focus window sizes every button for its header; the search panel needs the compact toolbar size. */
+.focus-preview.focus-preview .fp-editor-host .cm-panel button { min-height: 28px; margin-block: 2px; padding: 2px 8px; }
+.focus-preview .fp-code:focus-visible, .focus-preview .fp-document:focus-visible,
+.focus-preview .fp-editor:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+.focus-preview .viewer-media-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: white; }
+.focus-preview .image-inspector { flex: 1; min-height: 0; }
+/* "Expand preview" controls the main window's file list, which does not exist here. */
+.focus-preview .image-controls > button:last-child { display: none; }
+/* The explorer limits every preview image to its width, which would block zooming. */
+.focus-preview .image-viewport img { flex: none; height: auto; margin: auto; max-width: none !important; }
+.focus-preview .image-fit .image-viewport img { max-width: 100% !important; max-height: 100%; object-fit: contain; }
+
+.focus-preview .workspace-viewer-markdown {
+  display: block; max-width: 900px; margin: 0 auto; padding: 0 6px 24px; overflow: visible;
+  background: transparent; border: 0; border-radius: 0; font: 13px/1.65 var(--font-ui); overflow-wrap: anywhere;
+}
+.focus-preview .workspace-viewer-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 1.2em 0 .5em; line-height: 1.3; }
+.focus-preview .workspace-viewer-markdown > :first-child { margin-top: 0; }
+.focus-preview .workspace-viewer-markdown :is(p, ul, ol, blockquote, pre, table) { margin: 0 0 1em; }
+.focus-preview .workspace-viewer-markdown :is(ul, ol) { padding-left: 24px; }
+.focus-preview .workspace-viewer-markdown blockquote { padding: 4px 12px; border-left: 3px solid var(--border-default); color: var(--text-secondary); }
+.focus-preview .workspace-viewer-markdown code { padding: 2px 4px; border-radius: 3px; background: var(--surface-control); font: 12px/1.5 Consolas, "Malgun Gothic", monospace; }
+.focus-preview .workspace-viewer-markdown pre { overflow: auto; padding: 10px; background: var(--surface-control); border-radius: var(--radius-control); }
+.focus-preview .workspace-viewer-markdown pre code { padding: 0; }
+.focus-preview .workspace-viewer-markdown table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
+.focus-preview .workspace-viewer-markdown :is(th, td) { padding: 5px 9px; border: 1px solid var(--border-default); text-align: left; }
+.focus-preview .workspace-viewer-markdown hr { border: 0; border-top: 1px solid var(--border-default); }
+.focus-preview.focus-preview .fp-link {
+  display: inline; width: auto; min-width: 0; min-height: 0; padding: 0; border: 0; background: transparent;
+  color: var(--accent); font: inherit; text-align: left; text-decoration: underline; white-space: normal; overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .focus-preview .fp-error { font-weight: 600; }
+}

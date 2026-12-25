@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+mod codegraph;
 mod custom_usage;
 mod desktop;
 mod git_clone;
@@ -14,6 +15,8 @@ mod remote_hooks;
 mod ssh_auth;
 mod ssh_config;
 mod ssh_credentials;
+mod ssh_mcp;
+mod ssh_mcp_channel;
 mod ssh_terminal;
 mod ssh_viewer;
 mod ssh_window;
@@ -32,6 +35,9 @@ use std::{
         Arc,
     },
 };
+mod floating_input;
+mod focus;
+mod focus_edit;
 use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
 use wincmux_runtime::{core, store, terminal};
@@ -142,6 +148,31 @@ fn isolate_preview_ipc(
     dispatch: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
 ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
     move |invoke| {
+        if invoke
+            .message
+            .webview_ref()
+            .label()
+            .starts_with(focus::PREFIX)
+            && !matches!(
+                invoke.message.command(),
+                "workspace_focus" | "plugin:event|listen" | "plugin:event|unlisten"
+            )
+        {
+            invoke
+                .resolver
+                .reject("Unavailable in workspace focus windows");
+            return true;
+        }
+        if invoke.message.webview_ref().label() == floating_input::LABEL
+            && invoke.message.command() != "input_bridge"
+            && !matches!(
+                invoke.message.command(),
+                "plugin:event|listen" | "plugin:event|unlisten"
+            )
+        {
+            invoke.resolver.reject("Unavailable in the input window");
+            return true;
+        }
         if invoke
             .message
             .webview_ref()
@@ -442,6 +473,8 @@ fn main() {
         }));
     }
     let app = builder
+        .manage(focus::Registry::default())
+        .manage(floating_input::Bridge::default())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -500,6 +533,10 @@ fn main() {
         })
         .on_menu_event(|app, event| desktop::menu_event(app, event.id().as_ref()))
         .on_window_event(move |window, event| {
+            if focus::on_event(window, event) {
+                return;
+            }
+            floating_input::window_event(window, event);
             if !hidden_test && window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
@@ -508,6 +545,8 @@ fn main() {
             }
         })
         .invoke_handler(isolate_preview_ipc(tauri::generate_handler![
+            focus::workspace_focus,
+            floating_input::input_bridge,
             rpc,
             subscribe,
             unsubscribe,
@@ -520,6 +559,7 @@ fn main() {
             web_preview::vite_preview_status,
             workspace_skills::workspace_skill_action,
             workspace_skills::workspace_skill_center,
+            codegraph::codegraph_action,
             ssh_window::open_ssh_workspace,
             ssh_window::open_docker_workspace,
             ssh_window::ssh_workspace,

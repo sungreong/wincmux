@@ -11,10 +11,14 @@ async function run() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(),"wincmux-accounts-"));
   const artifacts = path.join(root,"artifacts","account-profiles");
   fs.mkdirSync(artifacts,{recursive:true});
-  const port = await portNumber();
+  let port = await portNumber();
   const fixtureDir = path.join(temp,"bin");
   fs.mkdirSync(fixtureDir);
-  fs.writeFileSync(path.join(fixtureDir,"claude.cmd"),'@echo off\r\nif "%1"=="--session-id" (echo PROFILE_DIR=%CLAUDE_CONFIG_DIR% & exit /b 0)\r\nif "%1"=="" if exist "%CLAUDE_CONFIG_DIR%\\qa-user.txt" (node "%~dp0qa-claude.cjs" & exit /b 0)\r\nif "%2"=="status" (echo {"loggedIn":true,"email":"local@example.org"} & exit /b 0)\r\nexit /b 1\r\n');
+  fs.writeFileSync(path.join(fixtureDir,"claude.cmd"),'@echo off\r\nif "%1"=="--session-id" (echo PROFILE_DIR=%CLAUDE_CONFIG_DIR% & exit /b 0)\r\nif "%1"=="" if exist "%CLAUDE_CONFIG_DIR%\\qa-user.txt" (node "%~dp0qa-claude.cjs" & exit /b 0)\r\nif "%2"=="status" if exist "%CLAUDE_CONFIG_DIR%\\qa-user.txt" (node "%~dp0qa-status.cjs" & exit /b 0)\r\nif "%2"=="status" (echo {"loggedIn":true,"email":"local@example.org"} & exit /b 0)\r\nexit /b 1\r\n');
+  fs.writeFileSync(path.join(fixtureDir,"qa-status.cjs"),`
+    const email = require("node:fs").readFileSync(require("node:path").join(process.env.CLAUDE_CONFIG_DIR,"qa-user.txt"),"utf8");
+    console.log(JSON.stringify({loggedIn:true,email}));
+  `);
   fs.writeFileSync(path.join(fixtureDir,"qa-claude.cjs"),`
     const fs = require("node:fs"), path = require("node:path");
     const dir = process.env.CLAUDE_CONFIG_DIR;
@@ -34,27 +38,130 @@ async function run() {
   fs.writeFileSync(path.join(fixtureDir,"qa-cursor.cjs"),`
     const fs=require("node:fs"), path=require("node:path"), assert=require("node:assert/strict");
     const dir=process.env.CURSOR_CONFIG_DIR;
-    if (!dir) { console.log("Logged in as environment@example.org"); process.exit(0); }
+    if (!dir || path.basename(dir)==="default-cursor") { console.log("Logged in as environment@example.org"); process.exit(0); }
     assert.equal(process.env.APPDATA,path.join(dir,"roaming"));
     assert.equal(process.env.XDG_CONFIG_HOME,path.join(dir,"xdg"));
     assert.equal(process.env.CURSOR_API_KEY,undefined);
     assert.equal(process.env.CURSOR_AUTH_TOKEN,undefined);
     const marker=path.join(dir,"login.txt");
-    if (process.argv[2]==="login") fs.writeFileSync(marker,path.basename(dir)+"@example.org");
+    if (process.argv[2]==="--trust") {
+      assert.ok(fs.existsSync(marker));
+      process.stdin.setRawMode(true);
+      process.stdout.write("→ Plan, search, build anything");
+      let typed="";
+      process.stdin.on("data",data=>{
+        typed+=data.toString();
+        if(typed.endsWith("\\x03\\x03")) process.exit(0);
+        if(typed==="/usage")console.log("\\r\\n/usage Show plan and on-demand usage");
+        if(typed==="/usage\\r") console.log("\\r\\nUsage • Pro   Resets Dec 28\\r\\nIncluded 7% used\\r\\nAuto 8% used\\r\\nAPI 0% used\\r\\nOn-Demand Disabled\\r\\nEsc to close");
+      });
+    } else if (process.argv[2]==="login") fs.writeFileSync(marker,path.basename(dir)+"@example.org");
     else if (fs.existsSync(marker)) console.log("✓ Logged in as "+fs.readFileSync(marker,"utf8"));
     else { console.log("Not logged in"); process.exitCode=1; }
   `);
   const pipe = "\\\\.\\pipe\\wincmux-accounts-"+randomUUID();
-  const child = spawn(process.env.WINCMUX_ACTIVITY_TEST_EXE || path.join(root,"apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe"),["--benchmark-hidden"],{
-    windowsHide:true,stdio:"ignore",env:{...process.env, ...(process.argv.includes("--live-usage") ? {} : {[Object.keys(process.env).find(key => key.toUpperCase() === "PATH")]:fixtureDir+";"+process.env.PATH, CLAUDE_CONFIG_DIR:path.join(temp,"default-claude"),CODEX_HOME:path.join(temp,"default-codex"),CLAUDE_CODE_OAUTH_TOKEN:"",ANTHROPIC_API_KEY:"fixture-only",OPENAI_API_KEY:"fixture-only",CURSOR_CONFIG_DIR:"",CURSOR_API_KEY:"fixture-only",CURSOR_AUTH_TOKEN:"fixture-only"}),
+  const startTestApp = () => spawn(process.env.WINCMUX_ACTIVITY_TEST_EXE || path.join(root,"apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe"),["--benchmark-hidden"],{
+    windowsHide:true,stdio:"ignore",env:{...process.env, ...((process.argv.includes("--live-usage") || process.argv.includes("--cursor-live")) ? {} : {[Object.keys(process.env).find(key => key.toUpperCase() === "PATH")]:fixtureDir+";"+process.env.PATH, CLAUDE_CONFIG_DIR:path.join(temp,"default-claude"),CODEX_HOME:path.join(temp,"default-codex"),CLAUDE_CODE_OAUTH_TOKEN:"",ANTHROPIC_API_KEY:"fixture-only",OPENAI_API_KEY:"fixture-only",CURSOR_CONFIG_DIR:path.join(temp,"default-cursor"),CURSOR_API_KEY:"fixture-only",CURSOR_AUTH_TOKEN:"fixture-only"}),
       WINCMUX_TAURI_DATA_DIR:path.join(temp,"data"),WINCMUX_TAURI_PIPE:pipe,
       WEBVIEW2_USER_DATA_FOLDER:path.join(temp,"webview"),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port="+port+" --remote-debugging-address=127.0.0.1 --disable-background-timer-throttling"}
   });
+  let child = startTestApp();
   let cdp;
   try {
     cdp=await connect(port,child);
     const ev=code=>cdp.eval(code);
     await until(()=>ev('typeof state!=="undefined" && state.bootstrapReady && !!window.wincmuxAccounts'),"app");
+    if (process.argv.includes("--cursor-live")) {
+      await ev(`window.cursorReads=0;
+        window.showCursor=()=>wincmuxAccounts.manage({scope:"qa-cursor",workspace:"test",label:"Local QA"},()=>{},"cursor-agent",
+        async (tool,id,usage=false)=>{
+          const result=await rpc("account.status",{tool,usage,account_profiles:{[tool]:id}});
+          if(usage){cursorReads++;return result}
+          return {...result,email:result.authenticated?"demo@example.org":null};
+        });
+        showCursor()`);
+      await until(()=>ev('document.querySelector(".cursor-agent progress") && !!document.querySelector(".cursor-agent .quota-summary")'),"live Cursor usage",35000)
+        .catch(async err=>{throw Error(err.message+" "+await ev('document.querySelector(".cursor-agent .profile-usage")?.textContent'))});
+      const summary=()=>ev('document.querySelector(".account-manager[open] .quota-summary").textContent');
+      const result=await summary();
+      assert.match(result,/초기화|Resets/);
+      console.log(result,await ev('[...document.querySelectorAll(".cursor-agent progress")].map(n=>[n.ariaLabel,n.value])'));
+      const clip=await ev('(()=>{const r=document.querySelector(".account-manager[open]").getBoundingClientRect();return {x:r.left,y:r.top,width:r.width,height:r.height,scale:1}})()');
+      fs.writeFileSync(path.join(artifacts,"cursor-usage-live.png"),Buffer.from((await cdp.request("Page.captureScreenshot",{format:"png",clip})).data,"base64"));
+      await ev('document.querySelector(".account-manager[open]").close();showCursor()');
+      assert.equal(await summary(),result);
+      assert.equal(await ev("cursorReads"),1);
+      return;
+    }
+    if (process.argv.includes("--shared-defaults")) {
+      await ev(`window.sharedTest = (() => {
+        const ctx = {scope:"qa-server",workspace:"/a",label:"SSH QA · /a"};
+        const key = (...parts) => "wincmux.accounts.v1."+JSON.stringify(parts);
+        const rows = ["first","second"].map(id=>({id,name:id,identityChecked:true,loginEmail:id+"@example.org"}));
+        localStorage.setItem(key(ctx.scope,"claude"),JSON.stringify(rows));
+        localStorage.setItem(key(ctx.scope,"/b","claude"),JSON.stringify("first"));
+        const open = () => wincmuxAccounts.workspace(ctx);
+        const change = (level,value) => {
+          const select = document.querySelector(".account-defaults[open] select[data-provider=claude][data-level="+level+"]");
+          select.value=value;
+          select.dispatchEvent(new Event("change"));
+        };
+        const save = () => document.querySelector(".account-defaults[open] section button").click();
+        const get = () => ["/a","/b","/c"].map(workspace=>wincmuxAccounts.defaults({...ctx,workspace}).claude);
+        const pick = (success,remember) => {
+          wincmuxAccounts.choose(ctx,"claude","second",async()=>success);
+          const menu=document.querySelector(".account-menu[open]");
+          if (remember) menu.querySelector("input").click();
+          menu.querySelector("button[title=first]").click();
+        };
+        return {ctx,key,open,change,save,get,pick};
+      })()`);
+      const action = code => ev(`(()=>{const {ctx,key,open,change,save,get,pick}=sharedTest; ${code}})()`);
+      await action('open();change("scope","second")');
+      await until(()=>ev('document.querySelector(".account-defaults[open]")?.textContent.includes("second")'),"scope defaults");
+      const clip=await ev('(()=>{const r=document.querySelector(".account-defaults").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()');
+      fs.writeFileSync(path.join(artifacts,"shared-defaults.png"),Buffer.from((await cdp.request("Page.captureScreenshot",{format:"png",clip})).data,"base64"));
+      assert.deepEqual(await action('save();return get()'),["second","first","second"]);
+      await action('pick(false,true)');
+      await action('pick(true,false)');
+      assert.deepEqual(await action('return get()'),["second","first","second"]);
+      await action('pick(true,true)');
+      assert.deepEqual(await action('return get()'),["first","first","second"]);
+      assert.deepEqual(await action('open();change("workspace","@inherit");save();return get()'),["second","first","second"]);
+      assert.equal(await action('return wincmuxAccounts.defaults({...ctx,scope:"other"}).claude'),null);
+      assert.deepEqual(await action(`
+        localStorage.setItem(key(ctx.scope,"claude","environment"),JSON.stringify({authenticated:true,email:"second@example.org"}));
+        localStorage.setItem(key(ctx.scope,null,"claude"),"null");
+        open();
+        const field = document.querySelector(".account-defaults[open] [data-provider=claude][data-level=scope]");
+        const selected = field.value;
+        save();
+        return [selected,...get()];
+      `),["second","second","first","second"]);
+      await action('open();change("scope","second");save()');
+      await action(`window.qaRefreshes=0;
+        const trigger=document.createElement("button");
+        wincmuxAccounts.watchRenewal(()=>ctx,async(_,tool,id)=>{
+          if(tool==="claude" && id==="first") {qaRefreshes++;return {authenticated:true,email:"first@example.org"};}
+          return {state:"unavailable"};
+        },trigger)`);
+      await until(()=>ev('qaRefreshes===1'),"initial account check");
+      await action('wincmuxAccounts.cliStarted(ctx,"claude","first");wincmuxAccounts.cliStarted(ctx,"claude","first")');
+      await until(()=>ev('qaRefreshes===2'),"CLI start bypasses identity cache");
+      await ev("rpc('runtime.shutdown_all',{confirmed:true})");
+      cdp.close();
+      cdp = null;
+      const stopped = new Promise(resolve=>child.once("exit",resolve));
+      child.kill();
+      await stopped;
+      port = await portNumber();
+      child = startTestApp();
+      cdp = await connect(port,child);
+      await until(()=>ev('typeof state!=="undefined" && state.bootstrapReady && !!window.wincmuxAccounts'),"app restart");
+      assert.deepEqual(await ev('["/a","/b","/c"].map(workspace=>wincmuxAccounts.selection({scope:"qa-server",workspace}).claude)'),["second","first","second"]);
+      console.log("Shared defaults, workspace precedence, cancelled launches, opt-in, CLI refresh and app restart verified");
+      return;
+    }
     if (process.argv.includes("--profile-defaults")) {
       await ev(`window.defaultsFixture = (() => {
         const ctx = {scope:"profile-defaults",workspace:"project-a",label:"프로필 테스트"};
@@ -107,28 +214,60 @@ async function run() {
       return;
     }
     if (process.argv.includes("--overview")) {
-      await ev(`window.calls=[];
+      const initialRefresh=await ev(`window.calls=[];
         const ctx={scope:"overview",workspace:"qa",label:"로컬 Windows 사용자"};
         for(const provider of ["claude","codex"]){
           const rows=[{id:"personal",name:"기본-프로",loginEmail:"alex@example.org",expected:"alex@example.org",identityChecked:true}];
           if(provider==="claude") rows.push({id:"work",name:"업무용",loginEmail:"work@example.org",expected:"work@example.org",identityChecked:true});
           localStorage.setItem("wincmux.accounts.v1."+JSON.stringify([ctx.scope,provider]),JSON.stringify(rows));
         }
+        window.inFlight=new Set();window.peak=0;window.overlap=false;
+        window.started=performance.now();
         window.openOverview=()=>wincmuxAccounts.manage(ctx,()=>{},"all",async(tool,id,usage)=>{
           calls.push([tool,id,usage]);
+          if(usage){
+            if(inFlight.has(tool))window.overlap=true;
+            inFlight.add(tool);
+            window.peak=Math.max(peak,inFlight.size);
+            await new Promise(resolve=>setTimeout(resolve,150));
+            inFlight.delete(tool);
+            window.elapsed=performance.now()-started;
+          }
+          if(usage && tool==="cursor-agent")return {state:"ok",plan:"Pro",reset_label:"12월 28일",note:"On-Demand · Disabled",
+            windows:[{name:"Included",percent:7},{name:"Auto",percent:8},{name:"API",percent:0}]};
           if(!usage)return {authenticated:true,email:id==="work"?"work@example.org":"alex@example.org",quota_scope:"org",token:"do-not-cache"};
           return {state:"ok",windows:tool==="codex"?[{name:"seven_day",percent:27}]:[
             {name:"five_hour",percent:id==="work"?46:window.personalUsage??100,reset:1796961600},
             {name:"seven_day",percent:id==="work"?9:23,reset:1796961600}]};
-        });openOverview()`);
-      await until(()=>ev('document.querySelectorAll(".account-overview progress").length===5 && document.querySelector(".cursor-agent .profile-identity strong")?.textContent==="alex@example.org"'),"usage loaded");
-      const usageCalls = ()=>ev('calls.filter(c=>c[2]).map(c=>c.slice(0,2))');
-      const expected=[["claude","personal"],["claude","work"],["codex","personal"]];
+        });
+        (()=>{
+          openOverview();
+          // Same task as the first render: the initial lookup cannot have finished yet.
+          const refresh=document.querySelector(".account-dialog[open] .quota-refresh");
+          const disabled=refresh.disabled;
+          let clicks=0;
+          refresh.addEventListener("click",()=>clicks++);
+          refresh.click();
+          return {disabled,clicks};
+        })()`);
+      assert.deepEqual(initialRefresh,{disabled:true,clicks:0},"full refresh is blocked during the initial load");
+      await until(()=>ev('document.querySelectorAll(".account-overview progress").length===8 && document.querySelector(".cursor-agent .profile-identity strong")?.textContent==="alex@example.org"'),"usage loaded");
+      await until(()=>ev('!document.querySelector(".account-dialog[open] .quota-refresh").disabled'),"full refresh re-enabled after the initial load");
+      const checkParallel=async label=>{
+        const [peak,overlap,elapsed]=await ev("[peak,overlap,Math.round(elapsed)]");
+        console.log("Overview "+label+" (150ms per usage request) "+elapsed+" ms, peak "+peak);
+        assert.deepEqual([peak,overlap],[3,false]);
+      };
+      await checkParallel("initial load");
+      // Order across tools is not fixed; only the order and count within each tool are.
+      const usageCalls = ()=>ev('calls.filter(c=>c[2]).reduce((all,[tool,id])=>((all[tool]??=[]).push(id),all),{})');
+      const expected={claude:["personal","work"],codex:["personal"],"cursor-agent":[null]};
+      const twice=Object.fromEntries(Object.entries(expected).map(([tool,ids])=>[tool,[...ids,...ids]]));
       assert.deepEqual(await usageCalls(),expected);
       assert.equal(await ev('Object.values(localStorage).some(s=>s.includes("do-not-cache"))'),false);
       const count=await ev('calls.length');
       await ev('document.querySelector(".account-dialog[open]").close();openOverview()');
-      assert.equal(await ev('document.querySelectorAll(".account-dialog[open] progress").length'),5);
+      assert.equal(await ev('document.querySelectorAll(".account-dialog[open] progress").length'),8);
       const capture=async label=>{
         const clip=await ev('(()=>{const r=document.querySelector(".account-dialog[open]").getBoundingClientRect();return {x:r.left,y:r.top,width:r.width,height:r.height,scale:1}})()');
         fs.writeFileSync(path.join(artifacts,label+".png"),Buffer.from((await cdp.request("Page.captureScreenshot",{format:"png",clip})).data,"base64"));
@@ -148,12 +287,13 @@ async function run() {
       await capture("overview-detail");
       await ev('document.querySelector(".account-dialog[open] nav button").click()');
       assert.equal(await ev('calls.length'),count,"reopen and tab switches use cached profiles and usage");
-      await ev('document.querySelector(".quota-refresh").click()');
+      await ev('window.peak=0;window.overlap=false;window.elapsed=undefined;window.started=performance.now();document.querySelector(".quota-refresh").click()');
       await until(()=>ev('!document.querySelector(".quota-refresh").disabled'),"batch refresh");
-      assert.deepEqual(await usageCalls(),expected.concat(expected));
+      await checkParallel("full refresh");
+      assert.deepEqual(await usageCalls(),twice);
       await ev('window.personalUsage=35;document.querySelector(".claude [data-account-id=personal] .profile-icon-action").click()');
-      await until(()=>ev('document.querySelector(".claude [data-account-id=personal] progress").value===35'),"registered profile reflects refresh");
-      assert.deepEqual(await usageCalls(),[...expected,...expected,["claude","personal"]]);
+      await until(()=>ev('document.querySelector(".claude [data-account-id=personal] progress")?.value===35'),"registered profile reflects refresh");
+      assert.deepEqual(await usageCalls(),{...twice,claude:[...twice.claude,"personal"]});
 
       await ev('document.querySelector(".account-dialog[open]").close();location.reload()').catch(()=>{});
       await until(()=>ev('typeof window.openOverview==="undefined" && !!window.wincmuxAccounts && state.bootstrapReady').catch(()=>false),"reload");
@@ -161,7 +301,7 @@ async function run() {
         window.calls=[];
         wincmuxAccounts.manage({scope:"overview",workspace:"qa",label:"QA"},()=>{},"all",async(...args)=>{calls.push(args);throw Error("unexpected lookup")});
         return [document.querySelectorAll(".account-overview progress").length,document.querySelector(".claude [data-account-id=personal] progress")?.value];
-      })()`),[5,35]);
+      })()`),[8,35]);
       assert.equal(await ev('calls.length'),0);
       console.log("Compact overview, preserved details, immediate cache and one usage query per account verified");
       return;
@@ -171,47 +311,49 @@ async function run() {
       return;
     }
     if (process.argv.includes("--profile-renewal")) {
-      await ev(`window.profileTest={scope:"qa",workspace:"qa",label:"로컬 Windows 사용자"};
-        const rows=[{id:"work",name:"업무용"},{id:"personal",name:"개인 프로젝트"}];
-        localStorage.setItem("wincmux.accounts.v1."+JSON.stringify(["qa","codex"]),JSON.stringify(rows));
-        window.renewedProfile=null;
-        window.openProfiles=()=>wincmuxAccounts.manage(profileTest,async(tool,id)=>{
-          window.renewedProfile=id;
-          return {focus(){}};
-        },"codex",async(tool,id,usage)=>{
-          if(!usage) return {authenticated:true,email:(id||"default")+"@example.org"};
-          if(id==="personal" && renewedProfile!==id) return {state:"expired",windows:[]};
-          return {state:"ok",windows:[{name:18000,percent:18,reset:1796529600},{name:604800,percent:42,reset:1796961600}]};
-        });
-        openProfiles()`);
-      await until(()=>ev('document.querySelector("[data-account-id=personal] button[data-renew=true]")?.offsetWidth>0'),"expired profile offers reauthentication");
-      assert.equal(await ev('document.querySelector("[data-account-id=personal] .profile-email").textContent'),"personal@example.org");
-      assert.equal(await ev('document.querySelector("[data-account-id=work] progress").value'),18);
-      assert.match(await ev('document.querySelector("[data-account-id=personal] .profile-usage").textContent'),/인증 만료|Authorization expired/);
-      const clip=await ev('(()=>{const r=document.querySelector(".account-dialog").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()');
-      const shot=await cdp.request("Page.captureScreenshot",{format:"png",clip});
-      fs.writeFileSync(path.join(artifacts,"profile-renewal.png"),Buffer.from(shot.data,"base64"));
-      await ev('document.querySelector("[data-account-id=personal] button[data-renew=true]").click()');
-      await until(()=>ev('renewedProfile==="personal" && !document.querySelector(".account-dialog[open]")'),"correct profile login opened despite connected status");
-      await ev('openProfiles()');
-      await until(()=>ev('document.querySelector("[data-account-id=personal] progress")?.value===18'),"renewed profile automatically shows its usage");
-      await ev(`document.querySelector(".account-dialog").close();
-        window.qaProfileTrigger=document.createElement("button");
+      for (const provider of ["claude","codex"]) {
+        await ev(`(()=>{window.profileTest={scope:"qa",workspace:"qa",label:"로컬 Windows 사용자"};
+          const rows=[{id:"work",name:"업무용"},{id:"personal",name:"개인 프로젝트"}];
+          localStorage.setItem("wincmux.accounts.v1."+JSON.stringify(["qa",${JSON.stringify(provider)}]),JSON.stringify(rows));
+          window.renewedProfile=null;
+          window.openProfiles=()=>wincmuxAccounts.manage(profileTest,async(tool,id)=>{
+            window.renewedProfile=id;
+            return {focus(){}};
+          },${JSON.stringify(provider)},async(tool,id,usage)=>{
+            if(!usage) return {authenticated:true,email:(id||"default")+"@example.org"};
+            if(id==="personal" && renewedProfile!==id) return {state:"expired",windows:[]};
+            return {state:"ok",windows:[{name:tool==="claude"?"five_hour":18000,percent:18,reset:1796529600},{name:tool==="claude"?"seven_day":604800,percent:42,reset:1796961600}]};
+          });
+          openProfiles()})()`);
+        await until(()=>ev('/사용량 인증 실패|Usage access denied/.test(document.querySelector(".account-dialog[open] [data-account-id=personal] .profile-usage")?.textContent)'),"usage rejection shown separately");
+        assert.equal(await ev('document.querySelector(".account-dialog[open] [data-account-id=personal] .profile-email").textContent'),"personal@example.org");
+        assert.equal(await ev('document.querySelector(".account-dialog[open] [data-account-id=work] progress").value'),18);
+        assert.equal(await ev('document.querySelector(".account-dialog[open] [data-account-id=personal] [data-renew]").hidden'),true);
+        const clip=await ev('(()=>{const r=document.querySelector(".account-dialog[open]").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()');
+        const shot=await cdp.request("Page.captureScreenshot",{format:"png",clip});
+        fs.writeFileSync(path.join(artifacts,provider+"-profile-renewal.png"),Buffer.from(shot.data,"base64"));
+        await ev('document.querySelector(".account-dialog[open]").close(); window.renewedProfile="personal"');
+        await ev('openProfiles()');
+        await until(()=>ev('document.querySelector(".account-dialog[open] [data-account-id=personal] progress")?.value===18'),"renewed profile automatically shows its usage");
+        await ev('document.querySelector(".account-dialog[open]").close()');
+      }
+      await ev(`window.qaProfileTrigger=document.createElement("button");
         window.qaCalls=[];
         window.qaContext={scope:"qa-background",workspace:"project-a",scopeLabel:"QA"};
+        localStorage.setItem('wincmux.accounts.v1.'+JSON.stringify(["renewal","qa-background","claude",null]),
+          JSON.stringify({needed:true,verified:true,expired:true,next:Date.now()+1800000}));
         wincmuxAccounts.watchRenewal(()=>qaContext,async(ctx,tool,id,usage)=>{
           qaCalls.push([tool,id,usage]);
           if(tool==="codex") return {state:"signed_out"};
           return usage ? {state:"expired"} : {authenticated:true,email:"default@example.org"};
         },qaProfileTrigger)`);
-      await until(()=>ev('document.querySelector(".ui-toast:not([hidden])")?.textContent.includes("QA · Claude Code")'),"expired default account warning");
-      assert.equal(await ev('qaProfileTrigger.querySelector(".account-renewal-badge").textContent'),"1");
-      assert.equal(await ev('qaCalls.length'),4);
-      assert.deepEqual(await ev('qaCalls.filter(([tool])=>tool==="cursor-agent")'),[['cursor-agent',null,false]]);
+      await until(()=>ev('qaCalls.length===3'),"CLI checks complete");
+      assert.equal(await ev('qaProfileTrigger.querySelector(".account-renewal-badge").hidden'),true);
+      assert.equal(await ev('qaCalls.some(([, , usage])=>usage)'),false);
       await ev('qaContext.workspace="project-b";window.dispatchEvent(new Event("wincmux-profile-context"));window.dispatchEvent(new Event("focus"))');
       await new Promise(resolve=>setTimeout(resolve,350));
-      assert.equal(await ev('qaCalls.length'),4,"same environment does not check again on workspace switch");
-      console.log("Expired profile and default account warnings, renewal, signed-out suppression and workspace deduplication verified");
+      assert.equal(await ev('qaCalls.length'),3,"same environment does not check again on workspace switch");
+      console.log("Usage rejection, recovery, legacy badge cleanup and CLI-only polling verified");
       return;
     }
     const ws=(await ev("rpc('workspace.create',"+JSON.stringify({name:"결제 서비스",path:temp,backend:"custom"})+")")).workspace.id;
@@ -247,10 +389,22 @@ async function run() {
       }
       await open();
       await until(()=>ev('document.querySelectorAll(".quota-provider.cursor-agent [data-account-id]").length===2'),"Cursor profiles in the usage tab");
-      assert.equal(await ev('document.querySelectorAll(".quota-provider.cursor-agent progress").length'),0);
-      assert.equal(await ev('[...document.querySelectorAll(".quota-provider.cursor-agent button")].some(button=>/Cursor.*(사용량|usage)/i.test(button.textContent))'),true);
+      await until(()=>ev('document.querySelectorAll(".quota-provider.cursor-agent [data-account-id] progress").length===6'),"named Cursor usage",40000);
+      assert.ok(await ev('document.querySelector(".cursor-agent [data-action=usage-dashboard]").title'));
       assert.equal(await ev('document.querySelectorAll(".quota-provider.cursor-agent .account-environment:not([data-account-id])").length'),1);
-      console.log("Cursor account add/login, isolated credentials, and usage dashboard controls verified.");
+      const args = JSON.stringify({tool:"cursor-agent",usage:true,account_profiles:{"cursor-agent": profiles[0].id}});
+      const result = await ev(`(async()=>{
+        const order=[];
+        const usage=rpc("account.status",${args}).then(value=>{ order.push("usage");return value; });
+        await new Promise(r=>setTimeout(r,200));
+        await rpc("workspace.list",{});order.push("workspace");
+        return {value:await usage,order};
+      })()`);
+      assert.deepEqual(result.order,["workspace","usage"]);
+      assert.equal(result.value.plan,"Pro");
+      assert.equal(result.value.windows[2].percent,0);
+      assert.equal(await ev('document.querySelector(".account-manager[open] .account-environment [data-renew=true]:not([hidden])")===null'),true);
+      console.log("Cursor login, isolated credentials, usage, dashboard fallback and non-blocking RPC verified.");
       return;
     }
     if (process.argv.includes("--mcp-profiles")) {
@@ -272,6 +426,10 @@ async function run() {
         { id: blocked, name: "중복 계정", duplicate: true },
       ]);
       await until(async () => (await catalog()).default_id === pro, "default Claude profile mirrors the WebView");
+      await setStorage(["local",null,"claude"], alternate);
+      await until(async () => (await catalog()).default_id === alternate, "local shared default propagated to MCP");
+      await setStorage(["local",null,"claude"], pro);
+      await until(async () => (await catalog()).default_id === pro, "updated local shared default propagated");
       const status = await callTool("wincmux_list_account_profiles", scope);
       assert.equal(status.profiles.find(item => item.id === pro).auth_state, "signed_in");
       assert.equal(status.profiles.find(item => item.id === blocked).usable, false);
@@ -377,12 +535,12 @@ async function run() {
       await ev('document.querySelector("#localAccountManager").click()');
       await until(()=>ev('!!document.querySelector(".quota-refresh")'),"account manager");
       await ev('document.querySelector(".quota-refresh").click()');
-      await until(()=>ev('liveQuota.size===2 && [...document.querySelectorAll(".account-usage-row")].every(row=>!row.querySelector("button").disabled)'),"both live usage reads completed",90000);
+      await until(()=>ev('liveQuota.has("claude") && liveQuota.has("codex") && [...document.querySelectorAll(".account-usage-row")].every(row=>!row.querySelector("button").disabled)'),"both live usage reads completed",90000);
       for (const [index,tool] of ["claude","codex"].entries()) {
         const matches=await ev(`(async()=>{
           const {windows,state}=liveQuota.get(${JSON.stringify(tool)});
           const rows=[...document.querySelectorAll(".account-usage-row")[${index}].querySelectorAll(".quota-window")];
-          if(state==="expired") return !!document.querySelectorAll(".account-usage-row")[${index}].querySelector("button[data-renew=true]:not([hidden])") && rows.length===0;
+          if(state==="expired") return !document.querySelectorAll(".account-usage-row")[${index}].querySelector("button[data-renew=true]:not([hidden])") && rows.length===0;
           if(state!=="ok") return false;
           return rows.length===windows.length && windows.every((w,i)=>{
             const date=w.reset==null?null:new Date(typeof w.reset==="number"?w.reset*1000:w.reset);
@@ -413,7 +571,7 @@ async function run() {
       ? {state:"ok",windows:[{name:18000,percent:18,reset:1796529600},{name:604800,percent:42,reset:1796961600}]}
       : {authenticated:true,email:tool+"@example.org"})`);
     await ev('document.querySelector(".quota-refresh").click()');
-    await until(()=>ev('document.querySelectorAll(".quota-window progress").length===4'),"provider usage snapshots");
+    await until(()=>ev('document.querySelectorAll(".quota-window progress").length===6'),"provider usage snapshots");
     for (const width of [360,900]) {
       await cdp.request("Emulation.setDeviceMetricsOverride",{width,height:760,deviceScaleFactor:1,mobile:false});
       assert.ok(await ev('document.querySelector(".account-dialog").scrollWidth<=document.querySelector(".account-dialog").clientWidth+1'));
@@ -448,7 +606,7 @@ async function run() {
     assert.equal(await ev('document.querySelector(".account-row strong").textContent'),"Work");
     await ev('document.querySelector(".account-dialog").close();wincmuxAccounts.choose(qaCtx,"codex",qaIds.codex,()=>{},true,document.querySelector(".account-launch-pair .account-trigger"))');
     await measure("switch",420,640);
-    await ev('document.querySelector(".account-dialog section button:last-child").click()');
+    await ev('document.querySelector(".account-menu[open] section button[aria-pressed=true]").click()');
     await ev('document.querySelector(".account-dialog section button:last-child").click()');
     await measure("confirm",420,640);
     await ev('document.querySelector(".account-dialog").close();wincmuxAccounts.workspace(qaCtx)');
@@ -473,13 +631,13 @@ async function run() {
     await resize(1920,1080);
     assert.ok(await ev('!document.querySelector("#appGrid").classList.contains("left-collapsed") && !document.querySelector("#appGrid").classList.contains("right-collapsed")'),"wide layout restores panels");
     const check = "if ((Split-Path -Leaf $env:CLAUDE_CONFIG_DIR) -eq '"+ids.claude+"' -and (Split-Path -Leaf $env:CODEX_HOME) -eq '"+ids.codex+"' -and !$env:ANTHROPIC_API_KEY -and !$env:OPENAI_API_KEY) {Write-Output 'PROFILE_PAIR_OK'} else {Write-Output 'PROFILE_PAIR_FAIL'}; Start-Sleep 4";
-    assert.deepEqual(await ev("wincmuxLocalAccounts.selection(qaCtx.workspace)"),ids);
+    assert.deepEqual(await ev("wincmuxLocalAccounts.selection(qaCtx.workspace)"),{...ids,"cursor-agent":null});
     const sid=await ev(`startSessionForPane(state.selectedPaneId,{cmd:"powershell.exe",args:["-NoProfile","-Command",${JSON.stringify(check)}]})`);
     await until(async()=>{const out=(await ev("rpc('session.tail',{session_id:"+JSON.stringify(sid)+"})")).output;return out.includes("PROFILE_PAIR_OK")},"both profiles inherited");
     const openManager = async () => {
       await ev('document.getElementById("localAccountManager").click()');
       await until(()=>ev('!!document.querySelector(".account-dialog[open] nav")'),"profile manager");
-      await ev('document.querySelector(".account-dialog[open] nav button:last-child").click()');
+      await ev('document.querySelector(".account-dialog[open] nav button:nth-child(3)").click()');
     };
     await openManager();
     await ev('document.querySelector(".account-dialog[open] .profile-add").click()');
@@ -509,8 +667,8 @@ async function run() {
     await ev('document.querySelector(".account-dialog nav button:nth-child(2)").click()');
     await until(()=>ev('!!document.querySelector(".claude .account-environment .profile-default")'),"environment account is shown as the existing default profile");
     await ev('document.querySelector(".account-environment button").click()');
-    await until(()=>ev('document.querySelector(".account-environment .profile-identity strong").textContent==="local@example.org"'),"default CLI email");
-    assert.equal(await ev('document.querySelectorAll(".account-row").length'),0);
+    await until(()=>ev('document.querySelector(".account-environment").textContent.includes("local@example.org")'),"default CLI email");
+    assert.equal(await ev('document.querySelectorAll(".account-row:not(.account-environment)").length'),0);
     await ev('document.querySelector(".account-dialog[open] .profile-add").click()');
     await until(()=>ev('!document.querySelector(".account-dialog[open]")'),"first named profile accepted");
     await until(()=>ev('(JSON.parse(localStorage.getItem("wincmux.accounts.v1."+JSON.stringify(["local","claude"])))||[]).some(row=>row.name==="local@example.org" && !row.pending && !row.duplicate && !row.mismatch)'),"profile matching local account is available",30000);
@@ -526,9 +684,14 @@ async function run() {
     const key=parts=>"wincmux.accounts.v1."+JSON.stringify(parts);
     const listKey=JSON.stringify(key(["local","claude"]));
     const defaultKey=JSON.stringify(key(["local",ws,"claude"]));
-    await ev('localStorage.removeItem('+defaultKey+'); const rows=JSON.parse(localStorage.getItem('+listKey+'));rows.push({id:'+JSON.stringify(secondClaude)+',name:"Account B"});localStorage.setItem('+listKey+',JSON.stringify(rows))');
+    await ev('localStorage.removeItem('+defaultKey+'); const rows=JSON.parse(localStorage.getItem('+listKey+'));Object.assign(rows[0],{expected:"account-a@example.invalid",loginEmail:"account-a@example.invalid"});rows.push({id:'+JSON.stringify(secondClaude)+',name:"Account B"});localStorage.setItem('+listKey+',JSON.stringify(rows))');
     assert.equal(await ev('wincmuxLocalAccounts.selection(qaCtx.workspace).claude'),firstClaude);
-    await ev('document.getElementById("localAccountManager").click();document.querySelector(".account-dialog nav button:nth-child(2)").click()');
+    await until(()=>ev('!document.querySelector(".account-dialog[open]")'),"profile login completed");
+    await ev('document.getElementById("localAccountManager").click()');
+    await until(()=>ev('!!document.querySelector(".account-manager[open] nav")'),"reopened profile manager");
+    await ev('document.querySelector(".account-manager[open] nav button:nth-child(2)").click()');
+    await ev(`document.querySelector('[data-account-id="${secondClaude}"] [data-action="set-default"]').click()`);
+    assert.equal(await ev('wincmuxLocalAccounts.selection(qaCtx.workspace).claude'),secondClaude);
     await ev(`document.querySelector('[data-account-id="${firstClaude}"] [data-action="set-default"]').click()`);
     assert.equal(await ev('wincmuxLocalAccounts.selection(qaCtx.workspace).claude'),firstClaude);
     assert.equal(await ev('wincmuxAccounts.defaults({...qaCtx,workspace:"different-workspace"}).claude'),firstClaude);
@@ -549,7 +712,7 @@ async function run() {
       assert.equal(config.projects.fixture.hasTrustDialogAccepted,false);
     }
     await ev('localStorage.setItem('+defaultKey+',"null")');
-    assert.equal(await ev('wincmuxLocalAccounts.selection(qaCtx.workspace).claude'),null);
+    assert.equal(await ev('wincmuxLocalAccounts.selection(qaCtx.workspace).claude'),null,"distinct environment account can be selected");
     console.log("Passed profile inheritance and desktop-to-narrow WebView layout checks:",artifacts);
   } finally {
     if(cdp){await cdp.eval("rpc('runtime.shutdown_all',{confirmed:true})").catch(()=>{});cdp.close();}

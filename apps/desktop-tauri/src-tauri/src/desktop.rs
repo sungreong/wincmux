@@ -184,6 +184,7 @@ impl Desktop {
                         let size = fs::copy(source, &destination)?;
                         Ok(json!({"path":destination,"size":size}))
                     }
+                    "viewer-save-text" => crate::focus_edit::local(&path, &p),
                     "viewer-list" | "viewer-locate-path" | "viewer-search" | "viewer-preview"
                     | "viewer-copy" | "viewer-git-status" | "viewer-git-diff" | "viewer-probe" => {
                         workspace_viewer::action(action, &path, &p)

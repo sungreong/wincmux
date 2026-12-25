@@ -1,5 +1,9 @@
 # WinCMux local MCP server
 
+Use `wincmux_mode` for groups → tools → describe → run. Use refresh after changes. See the [shared skill](skills/wincmux-mode/SKILL.md) and [Korean guide](guide.ko.md). Existing names still route through the same policy. The app stores individual and group switches separately. Each call reads current settings. A connected stdio server checks tool visibility every 30 seconds and sends `notifications/tools/list_changed` on changes. Restart the client after installing new server code.
+
+For example, send `{"mode":"run","group":"windows","tool":"list_windows","arguments":{}}`. Only detached windows count. Use create_window with workspace_id and inner mode empty, new, pane or group. Pass the exact pane_id and session_id for pane. Use focus_window to select a window, move_window to merge into target_window_id, close_window to return or background panes, and close_windows with a workspace_id and explicit window_ids for batch return. Check individual results. These actions preserve sessions in local, SSH and Docker workspaces.
+
 This stdio MCP server controls the running WinCMux core over its local Windows named pipe. It does not open an HTTP port. Node.js is required to run the server. The server and screenshot helper are included in the Windows installer; the repository copy also runs directly.
 
 Use the desktop app to open SSH and Docker workspaces. They support terminal inventory, pane image uploads and workspace skills. Window capture and general session controls are local.
@@ -8,6 +12,8 @@ Open **MCP** in the WinCMux toolbar to see the installed server command, support
 The same settings panel has a development folder. When `wincmux_create_workspace` is called without `path`, it creates a folder named after the workspace under this configured location, then adds it to WinCMux. The default is `WinCMux MCP Development` inside the Windows Documents folder, including when Windows redirects Documents to another location. An explicit folder path always takes precedence. `wincmux_start_terminal` accepts an exact existing workspace name or path as `workspace`; duplicate names require the full path. It always attaches the new session to a visible pane.
 The toolbar shows ON/OFF, and the expanded panel lists recent tool calls with workspace name, time, and success, blocked, or failed status. Only workspace identity, tool names, and outcomes are recorded; terminal input and MCP arguments are omitted. The database retains the latest 200 records.
 The same panel can copy the Codex registration command, a JSON connection description, or a prompt for an agent to register the stdio server. Stdio uses no TCP port, so there is no fixed port to reserve or dynamic port to discover.
+
+Use `{"mode":"guide"}` to read the bundled workflow. Routine terminal inventory omits work_request, work_reply, work_excerpt, status_message and remote result text. Use explicit history and read tools when content is needed. Supplying window_id to a local read, write, key, follow-up schedule or close checks session ownership before the operation. A queued follow-up stays bound to its session if that session later moves.
 
 ## Connect from Codex
 

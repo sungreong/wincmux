@@ -25,8 +25,8 @@
   document.getElementById("noticeViews").append(list);
 
   function update() {
-    tab.textContent = t("Errors ({count})").replace("{count}", String(rows.length));
-    tab.title = tab.textContent;
+    tab.textContent = t("App errors")+" "+rows.length;
+    tab.title = t("App errors")+" · "+rows.length;
     tab.dataset.pending = String(rows.length > 0);
     if (!list.hidden) render();
     for (const listener of listeners) listener();

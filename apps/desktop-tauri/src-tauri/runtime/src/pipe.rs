@@ -110,6 +110,12 @@ mod windows_pipe {
         let mut read = BufReader::new(read);
         let (tx, mut rx) = mpsc::channel::<Value>(64);
         let (overflow, mut closed) = watch::channel(false);
+        // Usage probes may wait on a remote service or a private CLI. Keep the
+        // main pipe available for keystrokes, stream events and login actions.
+        let usage_slots = Arc::new(tokio::sync::Semaphore::new(3));
+        // CLI identity checks precede usage. Reserve separate capacity so slow
+        // quota requests cannot starve sign-in checks. Excess checks run inline.
+        let identity_slots = Arc::new(tokio::sync::Semaphore::new(3));
         let mut subscriptions = HashSet::new();
         let mut clients = HashSet::new();
         let mut line = Vec::new();
@@ -129,6 +135,26 @@ mod windows_pipe {
                             let method = req["method"].as_str().unwrap_or("");
                             if req["jsonrpc"] != "2.0" || method.is_empty() {
                                 error(id, -32600, "invalid request")
+                            } else if method == "account.status" && (req["params"]["usage"] == true || identity_slots.available_permits() > 0) {
+                                let slots = if req["params"]["usage"] == true { &usage_slots } else { &identity_slots };
+                                if let Ok(permit) = slots.clone().try_acquire_owned() {
+                                    let core = Arc::clone(&core);
+                                    let params = req["params"].clone();
+                                    let replies = tx.clone();
+                                    tokio::spawn(async move {
+                                        let response = match tokio::task::spawn_blocking(move || {
+                                            let _permit = permit;
+                                            core.rpc("account.status", params)
+                                        }).await {
+                                            Ok(Ok(value)) => success(id, value),
+                                            Ok(Err(err)) => error(id, -32000, &err.to_string()),
+                                            Err(err) => error(id, -32000, &err.to_string()),
+                                        };
+                                        let _ = replies.send(response).await;
+                                    });
+                                    continue;
+                                }
+                                success(id, json!({"state":"unavailable","windows":[]}))
                             } else if method == "session.stream.subscribe" {
                                 let params = if req["params"].is_null() { json!({}) } else { req["params"].clone() };
                                 match serde_json::from_value::<Filter>(params.clone()) {

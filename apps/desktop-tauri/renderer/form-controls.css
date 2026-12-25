@@ -158,7 +158,31 @@
   min-height: 100px;
   max-height: min(240px, 36vh);
 }
-.composer-queue summary { color: var(--text-secondary); font-size: var(--type-caption); cursor: pointer; }
+.composer-queue { min-width:0; }
+.composer-queue > summary:not([hidden]) {
+  box-sizing:border-box; min-height:36px; padding:8px 10px; line-height:20px;
+  border-radius:var(--radius-control); background:var(--surface-input);
+  color:var(--text-primary); font-size:var(--type-label); font-weight:600; cursor:pointer;
+}
+.composer-queue > summary:hover { background:var(--surface-hover); }
+.composer-queue > summary::marker { color:var(--accent); }
+.composer-queue > :is(.remote-composer-queue, .pane-followup-queue:not([hidden])) {
+  max-height:min(240px, 32vh); overflow-y:auto; overscroll-behavior:contain;
+}
+.composer-queue .composer-queue-row {
+  padding:3px 4px; gap:4px; line-height:1.4; border-bottom:1px solid var(--border-default);
+}
+.composer-queue .composer-queue-row > span {
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+  white-space:normal; overflow-wrap:anywhere; flex-basis:min(12ch, 100%);
+}
+.composer-queue .composer-queue-row button.composer-icon-button {
+  width:34px; height:34px; min-height:34px; padding:0; border:1px solid var(--border-default);
+}
+.composer-queue .composer-queue-row button.composer-icon-button:hover { border-color:var(--accent); }
+@container (max-width: 300px) {
+  .composer-queue .composer-queue-row > span { flex-basis:100%; }
+}
 
 .terminal-pane-frame {
   position: relative;
@@ -288,9 +312,9 @@
 .composer-target::before { content: "› "; color: var(--accent); }
 .terminal-pane-frame:not(.active, .current-pane) .composer-target { opacity: .7; }
 /* The active pane's composer carries the same accent as its frame so the input target reads at a glance. */
-.terminal-pane-frame:is(.active, .current-pane) :is(.pane-composer, .pane-shell-composer, .remote-composer):focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.terminal-pane-frame:not(.active, .current-pane) :is(.pane-composer, .pane-shell-composer, .remote-composer) { opacity: .82; }
-.terminal-pane-frame:not(.active, .current-pane) :is(.pane-composer, .pane-shell-composer, .remote-composer):focus-within { opacity: 1; }
+.terminal-pane-frame:is(.active, .current-pane) > :is(.pane-composer, .pane-shell-composer, .remote-composer):focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.terminal-pane-frame:not(.active, .current-pane) > :is(.pane-composer, .pane-shell-composer, .remote-composer) { opacity: .82; }
+.terminal-pane-frame:not(.active, .current-pane) > :is(.pane-composer, .pane-shell-composer, .remote-composer):focus-within { opacity: 1; }
 .group-chip[role="tab"]:focus-visible, #hiddenPanesPopover button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .terminal-pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .terminal-pane-header > * { min-width: 0; }

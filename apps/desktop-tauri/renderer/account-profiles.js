@@ -3,7 +3,7 @@
   const accountProviders = window.wincmuxProviders.filter(provider => provider.account && provider.uiEnabled !== false);
   const providers = accountProviders.map(provider => provider.id);
   const names = Object.fromEntries(accountProviders.map(provider => [provider.id, provider.label]));
-  const dashboard = "https://cursor.com/dashboard/usage";
+  const dashboards = Object.fromEntries(accountProviders.map(provider => [provider.id, provider.usageDashboard]));
   const key = (...parts) => "wincmux.accounts.v1." + JSON.stringify(parts);
   function read(keyName, fallback) {
     const raw = localStorage.getItem(keyName);
@@ -34,7 +34,7 @@
     const prefix = key("local").slice(0, -1) + ",";
     const defaults = Object.keys(localStorage).filter(storage => storage.startsWith(prefix)).flatMap(storage => {
       const [, workspace, tool, ...extra] = JSON.parse(storage.slice("wincmux.accounts.v1.".length));
-      return !extra.length && providers.includes(tool)
+      return workspace !== null && !extra.length && providers.includes(tool)
         ? [[workspace, tool, configuredDefault({ scope: "local", workspace }, tool, read(storage, null))]]
         : [];
     });
@@ -46,7 +46,7 @@
       const row = accountRows(ctx, tool).find(profile => profile.id === null);
       return row ? [[tool, row.name]] : [];
     }));
-    const fallback = Object.fromEntries(providers.map(tool => [tool, accountRows(ctx, tool).find(available)?.id ?? null]));
+    const fallback = Object.fromEntries(providers.map(tool => [tool, configuredDefault({...ctx,workspace:null}, tool)]));
     return { entries, defaults, environment, fallback };
   }
   const monitoring = new Set();
@@ -151,13 +151,20 @@
       if (usage && result.state === "ok") {
         result = {...result,time};
         entry.lastGood = result;
-        saveSnapshot(storage,{state:"ok",time,owner:id,windows:result.windows.map(({name,percent,reset})=>({name,percent,reset}))});
+        const {plan,reset_label,note} = result;
+        saveSnapshot(storage,{state:"ok",time,owner:id,plan,reset_label,note,
+          windows:result.windows.map(({name,percent,reset})=>({name,percent,reset}))});
       }
       if (usage && result.state === "expired") {
+        // Only the usage request was rejected. The CLI owns credential refresh.
+        // Read both again on reopen, even inside the normal cache intervals.
+        lookups.delete(key(ctx.scope,tool,id,false));
+        saveSnapshot(snapshotKey(ctx.scope,tool,id),null);
+        result = {state:"usage_unauthorized"};
         delete entry.lastGood;
         saveSnapshot(storage,null);
       }
-      entry.value = result;
+      entry.value = result.state === "usage_unauthorized" ? undefined : result;
       entry.time = time;
       return result;
     }).finally(()=>{
@@ -230,7 +237,11 @@
           const notice = dialog("로그인 계정 확인",ctx);
           notice.body.append(element("p",result.message),button("확인",()=>notice.box.close()));
         }
-        if (result?.connected) { forgetProfile(ctx.scope,tool,id); return; }
+        if (result?.connected) {
+          forgetProfile(ctx.scope,tool,id);
+          if (!result.blocked) recordRenewal(ctx,tool,{id},"ok");
+          return;
+        }
       }
     } catch { /* The manager can retry after a disconnect. */ }
     finally { monitoring.delete(token); }
@@ -245,15 +256,14 @@
   function recordRenewal(ctx, tool, row, state, delay = renewalInterval) {
     const storage = renewalKey(ctx.scope, tool, row.id);
     const prior = read(storage, {});
-    const expired = state === "expired";
-    const needed = expired || (state === "signed_out" && !!(row.id || prior.verified));
-    const verified = state === "ok" || expired || !!prior.verified;
-    localStorage.setItem(storage, JSON.stringify({ needed, verified, expired, next: Date.now() + delay }));
+    const needed = state === "signed_out" && !!(row.id || prior.verified);
+    const verified = state === "ok" || !!prior.verified;
+    localStorage.setItem(storage, JSON.stringify({ needed, verified, next: Date.now() + delay }));
     window.dispatchEvent(new Event("wincmux-profile-health"));
     if (!needed) renewalNotices.delete(storage);
-    if (!needed || (prior.needed && (!expired || prior.expired))) return;
+    if (!needed || (prior.needed && !prior.expired)) return;
     // Keep raw parts and translate when shown: the language may change between recording and display.
-    renewalNotices.set(storage, { scope: ctx.scopeLabel, tool: names[tool], profile: row.id ? row.name : null, expired });
+    renewalNotices.set(storage, { scope: ctx.scopeLabel, tool: names[tool], profile: row.id ? row.name : null });
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => {
       if (!renewalNotices.size) return;
@@ -264,13 +274,34 @@
         return;
       }
       const t = window.wincmuxI18n.t;
-      const message = [...renewalNotices.values()].map(({ scope, tool, profile, expired }) => [
+      const message = [...renewalNotices.values()].map(({ scope, tool, profile }) => [
         scope && t(scope), tool, profile ?? t("Environment account"),
-        t(expired ? "Authorization expired · sign in again" : "로그인 필요"),
+        t("로그인 필요"),
       ].filter(Boolean).join(" · ")).join("\n");
       window.wincmuxToast.show(message, "warning", host);
       renewalNotices.clear();
     }, 200);
+  }
+  function renewalStatus(storage) {
+    const saved = read(storage, {});
+    // Older versions treated a usage API 401 as a signed-out CLI.
+    return saved.expired ? {verified: saved.verified} : saved;
+  }
+  function loginState(status,row) {
+    const email = normalizeEmail(status.email);
+    if (status.state === "signed_out" || (status.authenticated && email && row.expected && email !== normalizeEmail(row.expected))) return "signed_out";
+    if (status.authenticated) return "ok";
+  }
+  const launchChecks = new Map();
+  function cliStarted(ctx, tool, id = null) {
+    if (!providers.includes(tool)) return;
+    const storage = renewalKey(ctx.scope, tool, id);
+    clearTimeout(launchChecks.get(storage));
+    launchChecks.set(storage, setTimeout(() => {
+      launchChecks.delete(storage);
+      forgetProfile(ctx.scope,tool,id);
+      window.dispatchEvent(new CustomEvent("wincmux-cli-started", {detail:{scope:ctx.scope,tool,id}}));
+    }, 2500));
   }
   function watchRenewal(context, probe, trigger) {
     const badge = element("span");
@@ -289,7 +320,7 @@
     });
     function paint() {
       const ctx = context();
-      const count = ctx ? candidates(ctx).filter(({storage}) => read(storage, {}).needed).length : 0;
+      const count = ctx ? candidates(ctx).filter(({storage}) => renewalStatus(storage).needed).length : 0;
       badge.hidden = count === 0;
       badge.textContent = count > 99 ? "99+" : String(count);
       trigger.setAttribute("aria-label", count ? t("{count} profiles need sign-in").replace("{count}", count) : t(label));
@@ -304,9 +335,9 @@
       try {
         for (const { tool, row, storage } of candidates(ctx, true)) {
           if (context()?.scope !== ctx.scope) break;
-          if (read(storage, {}).next > Date.now()) continue;
+          if (renewalStatus(storage).next > Date.now()) continue;
           await navigator.locks.request(storage, { ifAvailable: true }, async lock => {
-            const before = read(storage, {});
+            const before = renewalStatus(storage);
             if (!lock || before.next > Date.now()) return;
             let state;
             let delay = 300000;
@@ -318,27 +349,11 @@
                 localStorage.setItem(storage, JSON.stringify({ next: Date.now() + renewalInterval }));
                 return;
               }
-              const email = normalizeEmail(status.email);
-              if (status.state === "signed_out" || (status.authenticated && email && row.expected && email !== normalizeEmail(row.expected))) {
-                state = "signed_out";
-                delay = renewalInterval;
-              } else if (status.authenticated && tool === "cursor-agent") {
-                state = "ok";
-                delay = renewalInterval;
-              } else if (status.authenticated) {
-                const usage = await cachedProbe(ctx, tool, row.id, true, request, {email,quotaScope:status.quota_scope});
-                if (usage.state === "expired" || usage.state === "ok") {
-                  state = usage.state;
-                  delay = renewalInterval;
-                } else if (usage.state === "forbidden" || usage.state === "python") {
-                  delay = renewalInterval;
-                } else if (usage.until) {
-                  delay = Math.max(delay, usage.until - Date.now());
-                }
-              }
+              state = loginState(status,row);
+              if (state) delay = renewalInterval;
             } catch { /* A connection or CLI failure does not establish expiry. */ }
             if (context()?.scope !== ctx.scope || (row.id && !profiles(ctx, tool).some(item => item.id === row.id))) return;
-            if (read(storage, {}).next !== before.next) return;
+            if (renewalStatus(storage).next !== before.next) return;
             if (state) recordRenewal(ctx, tool, row, state, delay);
             else localStorage.setItem(storage, JSON.stringify({...before, next: Date.now() + delay}));
           });
@@ -349,6 +364,20 @@
       }
     }
     const refresh = () => { void check().catch(console.error); };
+    window.addEventListener("wincmux-cli-started", async ({detail:{scope,tool,id}}) => {
+      const ctx = context();
+      if (ctx?.scope !== scope) return;
+      const row = id === null ? {id} : profiles(ctx,tool).find(item => item.id === id);
+      if (!row || !available(row)) return;
+      try {
+        const status = await cachedProbe(ctx,tool,id,false,(provider,profile,usage) =>
+          probe(ctx,provider,profile,usage), {manual:true});
+        if (context()?.scope !== scope) return;
+        const state = loginState(status,row);
+        if (state) recordRenewal(ctx,tool,row,state);
+        window.dispatchEvent(new CustomEvent("wincmux-profile-refreshed",{detail:{scope,tool}}));
+      } catch { /* An unavailable CLI does not establish sign-out. */ }
+    });
     window.addEventListener("focus", refresh);
     window.addEventListener("storage", paint);
     window.addEventListener("wincmux-profile-health", paint);
@@ -358,6 +387,8 @@
     refresh();
   }
   function configuredDefault(ctx, tool, id = read(key(ctx.scope, ctx.workspace, tool), undefined)) {
+    // A null workspace stores the scope default. A null value selects the environment account.
+    if (id === undefined && ctx.workspace !== null) id = read(key(ctx.scope, null, tool), undefined);
     const rows = accountRows(ctx, tool).filter(available);
     if (rows.some(row => row.id === id)) return id;
     if (id === null) {
@@ -521,23 +552,64 @@
     if (node.selectedIndex === -1) node.selectedIndex = 0;
     return node;
   }
-  function workspace(ctx) {
-    const { box, body } = dialog("기본 프로필", ctx);
-    const fields = providers.map(tool => {
-      const label = element("label", names[tool]);
-      const select = chooser(ctx, tool, defaults(ctx)[tool]);
-      label.append(select);
-      body.append(label);
-      return [tool, select];
-    });
-    body.append(element("p", "새로 여는 터미널부터 적용됩니다."), button("저장", () => {
-      for (const [tool, select] of fields) {
-        if (!select.disabled && !select.selectedOptions[0]?.disabled && (select.value || null) !== defaults(ctx)[tool]) {
-          saveWorkspaceDefault(ctx, tool, select.value || null);
+  function workspace(ctx, onSave) {
+    const { box, body, error } = dialog("기본 프로필", ctx);
+    box.classList.add("account-defaults");
+    const scopeLabel = ctx.scope === "local" ? "Local default" : ctx.container ? "Container default" : "Server default";
+    const changes = new Map();
+    const t = window.wincmuxI18n.t;
+    for (const tool of providers) {
+      const group = element("div");
+      group.className = "profile-default-group";
+      group.append(element("strong", names[tool]));
+      const field = (workspace, title, placeholder) => {
+        const storage = key(ctx.scope, workspace, tool);
+        const saved = read(storage, undefined);
+        // A previously selected environment account can now be a named profile.
+        const effective = saved === undefined ? undefined : configuredDefault(ctx,tool,saved);
+        const select = chooser(ctx, tool, effective);
+        select.dataset.level = workspace === null ? "scope" : "workspace";
+        select.dataset.provider = tool;
+        select.setAttribute("aria-label", names[tool] + " · " + t(title));
+        if (!select.disabled) {
+          select.add(new Option(t(placeholder), "@inherit"), 0);
+          select.value = saved === undefined ? "@inherit" : (effective ?? "");
+          select.onchange = () => changes.set(storage, {tool, value:select.value});
         }
+        const label = element("label", title);
+        label.append(select);
+        group.append(label);
+        return select;
+      };
+      const shared = field(null, scopeLabel, "Automatic");
+      const override = field(ctx.workspace, "This workspace", "Use shared default");
+      if (!override.disabled) {
+        const update = () => {
+          const profile = shared.value === "@inherit" ? shared.options[1] : shared.selectedOptions[0];
+          override.options[0].text = t("Use shared default") + " · " + profile.text;
+          shared.title = shared.selectedOptions[0].text;
+          override.title = override.selectedOptions[0].text;
+        };
+        shared.addEventListener("change", update);
+        override.addEventListener("change", update);
+        update();
+      }
+      body.append(group);
+    }
+    body.append(element("p", "Workspace choices take priority. Changes apply to new terminals."), button("저장", () => {
+      for (const {tool,value} of changes.values()) {
+        if (value !== "@inherit" && !accountRows(ctx,tool).some(row => available(row) && row.id === (value || null))) {
+          error.textContent = "도구 프로필 관리에서 계정 상태를 확인하고 워크스페이스 기본 프로필을 다시 선택하세요.";
+          return;
+        }
+      }
+      for (const [storage,{value}] of changes) {
+        if (value === "@inherit") localStorage.removeItem(storage);
+        else localStorage.setItem(storage, JSON.stringify(value || null));
       }
       catalogChanged(ctx.scope);
       box.close();
+      onSave?.();
     }));
   }
   function manage(ctx, auth, initial = "claude", probe) {
@@ -551,9 +623,11 @@
       if (box.open && detail.scope===ctx.scope && (currentTab==="all" || currentTab===detail.tool) && !body.querySelector("form")) render(currentTab);
     };
     window.addEventListener("wincmux-profile-added",onAdded);
+    window.addEventListener("wincmux-profile-refreshed",onAdded);
     window.addEventListener("wincmux-environment-account",onAdded);
     box.addEventListener("close",()=>{
       window.removeEventListener("wincmux-profile-added",onAdded);
+      window.removeEventListener("wincmux-profile-refreshed",onAdded);
       window.removeEventListener("wincmux-environment-account",onAdded);
       profileActionMenu.hide();
     },{once:true});
@@ -633,6 +707,10 @@
       }
       const tools = element("div");
       tools.className = "account-manager-tools";
+      const settings = button("Default profiles", () => workspace(ctx, () => render(tool)));
+      settings.dataset.action = "defaults";
+      compactAction(settings, "settings");
+      tools.append(settings);
       toolbar.append(tabs, tools);
       body.append(toolbar);
       body.append(Object.assign(element("p", "Applies to new terminals."), { className: "account-manager-hint" }));
@@ -659,7 +737,7 @@
             if (parts.length === 3 && parts[0] === ctx.scope && parts[2] === tool && read(storageKey,null) === row.id) refs.push(storageKey);
           }
           if (refs.length) {
-            const label = element("label", "기본값을 사용하는 워크스페이스 " + refs.length + "개 · 대체 프로필");
+            const label = element("label", "Replacement for saved defaults");
             replacement = chooser(ctx,tool,configuredDefault(ctx, tool));
             Array.from(replacement.options).find(opt=>opt.value===row.id)?.remove();
             if (replacement.options.length) {
@@ -683,7 +761,10 @@
           const id = row.id;
           const next = list.filter(p => p.id !== id);
           if (!remove && row) list.find(p => p.id === id).name = name;
-          for (const ref of refs) if (read(ref,null) === id) localStorage.setItem(ref, JSON.stringify(replacement?.value || null));
+          for (const ref of refs) if (read(ref,null) === id) {
+            if (replacement?.options.length) localStorage.setItem(ref, JSON.stringify(replacement.value || null));
+            else localStorage.removeItem(ref);
+          }
           localStorage.setItem(storage, JSON.stringify(row && !remove ? list : next));
           if (remove) forgetProfile(ctx.scope,tool,id);
           catalogChanged(ctx.scope);
@@ -692,17 +773,26 @@
         body.append(form);
         input.focus();
       }
-      const readers = [];
-      const uncached = [];
+      const groups = [];
+      // Respect provider cooldowns and profile order while independent tools
+      // load in parallel. Match the local pipe's three usage slots.
+      async function loadGroups(batch) {
+        const pending = groups.values();
+        async function worker() {
+          for (const group of pending) {
+            for (const load of batch ? group.readers : group.uncached) {
+              if (!tabs.isConnected) return;
+              await load(batch);
+            }
+          }
+        }
+        await Promise.all(Array.from({length:Math.min(groups.length,3)},worker));
+      }
       const visibleQuotas = new Map();
       const refresh = button("Refresh usage", async () => {
         refresh.disabled = true;
-        const batch = new Set();
         try {
-          for (const load of readers) {
-            if (!refresh.isConnected) break;
-            await load(batch);
-          }
+          await loadGroups(new Set());
         } finally { refresh.disabled = false; }
       });
       refresh.className = "quota-refresh";
@@ -715,6 +805,9 @@
         tools.append(add);
       }
       for (const provider of tool === "all" ? providers : [tool]) {
+        const readers = [];
+        const uncached = [];
+        groups.push({readers,uncached});
         const cursor = provider === "cursor-agent";
         const heading = element("div");
         heading.className = "account-usage-heading";
@@ -789,17 +882,21 @@
           }
           applyIdentity(row.name, row.expected || "조회 중…");
           if (row.pending) details.textContent = "로그인 확인 필요";
-          const readUsage = cursor ? button("Open Cursor usage dashboard", async () => {
-            try { await window.__TAURI__.core.invoke("open_terminal_url", { url: dashboard }); }
-            catch (cause) { error.textContent = String(cause.message ?? cause); }
-          }) : button("Check usage", () => load(true));
-          if (cursor) labeledAction(readUsage, "search");
-          else if (overviewMode) compactAction(readUsage, "refresh");
-          else compactAction(readUsage, "refresh");
+          const readUsage = button("Check usage", () => load(true));
+          compactAction(readUsage, "refresh");
           const actions = element("div");
           const login = loginButton(provider, row);
           login.hidden = !row.pending;
           actions.append(readUsage, login);
+          if (dashboards[provider]) {
+            const openDashboard = button("Open usage dashboard", async () => {
+              try { await window.__TAURI__.core.invoke("open_terminal_url", { url: dashboards[provider] }); }
+              catch (cause) { error.textContent = String(cause.message ?? cause); }
+            });
+            compactAction(openDashboard, "search");
+            openDashboard.dataset.action = "usage-dashboard";
+            actions.append(openDashboard);
+          }
           if (!isDefault && available(row)) {
             const useAsDefault = button("Use as default profile", () => {
               if (!accountRows(ctx, provider).some(profile => profile.id === row.id && available(profile))) {
@@ -851,6 +948,13 @@
           function showQuota(usage,storage) {
             visibleQuotas.set(item,{storage,showQuota});
             item.dataset.quotaState = "ok";
+            const summary = [usage.plan, usage.reset_label && window.wincmuxI18n.t("Resets {date}").replace("{date}", usage.reset_label),
+              usage.note && window.wincmuxI18n.t(usage.note)].filter(Boolean);
+            if (summary.length) {
+              const meta = element("small",summary.join(" · "));
+              meta.className = "quota-summary";
+              details.append(meta);
+            }
             for (const window of usage.windows) {
               const labels = {five_hour:"5시간",seven_day:"7일",18000:"5시간",604800:"7일",86400:"1일"};
               const period = labels[window.name] || (typeof window.name === "number" ? window.name / 3600 + "h" : window.name) || "사용 한도";
@@ -861,7 +965,7 @@
               meter.setAttribute("aria-label",period);
               line.append(meter);
               const date = window.reset == null ? null : new Date(typeof window.reset === "number" ? window.reset * 1000 : window.reset);
-              line.append(element("small",date && Number.isFinite(date.getTime()) ? "초기화 · " + date.toLocaleString() : "초기화 시각 미제공"));
+              if (!usage.reset_label) line.append(element("small",date && Number.isFinite(date.getTime()) ? "초기화 · " + date.toLocaleString() : "초기화 시각 미제공"));
               details.append(line);
             }
             const checked = element("small",(usage.shared ? "동일 계정 조회값 · " : "마지막 조회 · ") + new Date(usage.time).toLocaleTimeString());
@@ -871,14 +975,10 @@
           function restore() {
             if (row.id && (!available(row) || !row.identityChecked)) return false;
             const status = snapshot(snapshotKey(ctx.scope,provider,row.id),identityTTL);
-            if (!status || read(renewalKey(ctx.scope,provider,row.id),{}).needed) return false;
+            if (!status || renewalStatus(renewalKey(ctx.scope,provider,row.id)).needed) return false;
             const address = normalizeEmail(status.email);
             if (!address || (row.expected && normalizeEmail(row.expected) !== address)) return false;
             applyIdentity(row.name, status.email);
-            if (cursor) {
-              details.textContent = overviewMode ? "" : "Plan usage is available in the Cursor dashboard.";
-              return true;
-            }
             const storage = usageKey(ctx.scope,provider,row.id,address,status.quota_scope);
             const saved = snapshot(storage,usageTTL);
             if (!saved) return false;
@@ -937,26 +1037,15 @@
                 return;
               }
               login.hidden = true;
-              if (cursor) {
-                details.textContent = overviewMode ? "" : "Plan usage is available in the Cursor dashboard.";
-                recordRenewal(ctx, provider, row, "ok");
-                return;
-              }
+              recordRenewal(ctx, provider, row, "ok");
               const address = normalizeEmail(status.email);
               const storage = usageKey(ctx.scope,provider,row.id,address,status.quota_scope);
               let usage = await cachedProbe(ctx,provider,row.id,true,probe,{manual,email:address,quotaScope:status.quota_scope});
               if (!item.isConnected) return;
-              if (!usage.shared && (usage.state === "expired" || usage.state === "ok")) recordRenewal(ctx,provider,row,usage.state);
               details.replaceChildren();
 
               if (usage.state !== "ok") {
-                login.dataset.renew = String(usage.state === "expired");
-                if (usage.state === "expired") {
-                  item.dataset.quotaState = "expired";
-                  login.hidden = false;
-                  setActionLabel(login, "Sign in again");
-                }
-                const reason = { expired:"Authorization expired", forbidden:"이 계정에는 사용량 조회 권한이 없습니다",
+                const reason = { usage_unauthorized:"Usage access denied. Open the CLI, then refresh.", forbidden:"이 계정에는 사용량 조회 권한이 없습니다",
                   limited:"조회 요청이 많습니다. 잠시 후 다시 시도하세요.", python:"사용량을 조회하려면 이 환경에 Python 3가 필요합니다" };
                 details.append(element("p",reason[usage.state] || "사용량 정보를 가져올 수 없습니다"));
                 if (usage.until) details.append(element("small","다음 조회 · " + new Date(usage.until).toLocaleTimeString()));
@@ -979,12 +1068,8 @@
         }
       }
       if (tool === "all") window.wincmuxCustomAgents({ctx,body,box,error,element,button,refresh:()=>render("all")});
-      void (async () => {
-        for (const load of uncached) {
-          if (!tabs.isConnected) break;
-          await load();
-        }
-      })();
+      refresh.disabled = true;
+      void loadGroups().finally(() => { refresh.disabled = false; });
     }
     for (const tool of providers) {
       const pending = localStorage.getItem(signInKey(ctx,tool));
@@ -995,7 +1080,19 @@
   function choose(ctx, tool, current, start, running = false, anchor = null, manager = null) {
     const { body, box } = dialog(names[tool] + " 프로필 선택", ctx);
     box.classList.add("account-menu");
-    function run(id,replace) { box.close(); start(tool,id,replace); }
+    const remember = element("input");
+    remember.type = "checkbox";
+    const label = element("label");
+    label.className = "remember-profile";
+    label.append(remember, element("span", "Remember for this workspace"));
+    async function run(id,replace) {
+      box.close();
+      const launched = await start(tool,id,replace);
+      if (launched && remember.checked && accountRows(ctx,tool).some(row => row.id === id && available(row))) {
+        saveWorkspaceDefault(ctx,tool,id);
+        catalogChanged(ctx.scope);
+      }
+    }
     function pick(id) {
       if (!running) { run(id,false); return; }
       box.classList.remove("account-menu"); box.removeAttribute("style");
@@ -1012,6 +1109,7 @@
       item.setAttribute("aria-pressed", String(row.id === (current ?? null)));
       item.title=row.name; body.append(item);
     }
+    if (rows.length) body.append(label);
     if (manager) body.append(button("도구 프로필 관리",()=>{box.close();manager(tool);}));
     const position = () => {
       if (!box.open || !box.classList.contains("account-menu")) return;
@@ -1048,5 +1146,5 @@
     button.append(provider, profile);
     button.insertAdjacentHTML("beforeend", paneIcon.expand);
   }
-  window.wincmuxAccounts = { manage, workspace, selection, defaults, choose, alias, button, watchRenewal, localCatalog, renderPaneTrigger };
+  window.wincmuxAccounts = { cliStarted, manage, workspace, selection, defaults, choose, alias, button, watchRenewal, localCatalog, renderPaneTrigger };
 })();

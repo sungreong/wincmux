@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-const SCHEMA_VERSION: u32 = 25;
+const SCHEMA_VERSION: u32 = 26;
 
 #[derive(Deserialize)]
 struct Schema {
@@ -560,23 +560,29 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
             Ok(ok)
         }
         "notify.history" => {
-            let mut items = rows(db, "SELECT n.id,n.workspace_id,w.name AS workspace_name,w.path AS workspace_path,n.created_at,n.read_at,n.kind,n.title,n.body,n.session_id,n.pane_id,n.resume_context,n.resumed_session_id,
+            let mut items = rows(db, "SELECT n.id,n.workspace_id,w.name AS workspace_name,w.path AS workspace_path,n.created_at,n.read_at,n.kind,n.title,n.body,n.session_id,n.pane_id,n.resume_context,n.resumed_session_id,n.hidden_by,
                 EXISTS(SELECT 1 FROM sessions s WHERE s.id IN (n.session_id,n.resumed_session_id) AND s.workspace_id=n.workspace_id AND s.status='running') AS session_running
                 FROM notifications n JOIN workspaces w ON w.id=n.workspace_id
-                WHERE n.hidden_by IS NULL AND (?1 IS NULL OR (w.id LIKE 'remote:%' AND w.backend=?1))
+                WHERE (n.hidden_by IS NOT NULL)=?7 AND (?1 IS NULL OR (w.id LIKE 'remote:%' AND w.backend=?1))
+                AND (?8='' OR instr(lower(w.name||' '||n.title||' '||coalesce(n.body,'')),lower(?8))>0)
                 AND (?2 IS NULL OR (n.created_at,n.id)<(?2,?3))
                 AND (?4=0 OR n.read_at IS NULL)
                 AND (?5 IS NULL OR n.created_at>?5) AND (?6 IS NULL OR n.created_at<=?6)
                 ORDER BY n.created_at DESC,n.id DESC LIMIT 51",
-                params![p["remote_backend"].as_str(),p["before_time"].as_str(),p["before_id"].as_str(),p["unread_only"].as_bool().unwrap_or(false),p["after"].as_str(),p["until"].as_str()])?;
+                params![p["remote_backend"].as_str(),p["before_time"].as_str(),p["before_id"].as_str(),p["unread_only"].as_bool().unwrap_or(false),p["after"].as_str(),p["until"].as_str(),p["hidden"].as_bool().unwrap_or(false),p["search"].as_str().unwrap_or("")])?;
             let has_more = items.len() > 50;
             items.truncate(50);
             Ok(json!({"items":items,"has_more":has_more}))
         }
         "notify.unread" => {
             let items = rows(db,"SELECT n.*,w.name AS workspace_name,w.path AS workspace_path,
+                CASE WHEN n.kind='assistant_prompt' AND n.session_id IS NOT NULL THEN EXISTS(
+                    SELECT 1 FROM notifications newer WHERE newer.workspace_id=n.workspace_id
+                    AND newer.session_id=n.session_id AND newer.kind IN ('assistant_prompt','task_done','agent_error')
+                    AND newer.rowid>n.rowid
+                ) ELSE 0 END AS superseded,
                 EXISTS(SELECT 1 FROM sessions s WHERE s.id IN (n.session_id,n.resumed_session_id) AND s.workspace_id=n.workspace_id AND s.status='running') AS session_running
-                FROM notifications n JOIN workspaces w ON w.id=n.workspace_id WHERE n.hidden_by IS NULL AND n.read_at IS NULL AND (?1 IS NULL OR n.workspace_id=?1) AND (?2 IS NULL OR (w.id LIKE 'remote:%' AND w.backend=?2)) ORDER BY n.created_at DESC",params![p["workspace_id"].as_str(),p["remote_backend"].as_str()])?;
+                FROM notifications n JOIN workspaces w ON w.id=n.workspace_id WHERE n.hidden_by IS NULL AND n.read_at IS NULL AND (?1 IS NULL OR n.workspace_id=?1) AND (?2 IS NULL OR (w.id LIKE 'remote:%' AND w.backend=?2)) ORDER BY n.created_at DESC,n.rowid DESC",params![p["workspace_id"].as_str(),p["remote_backend"].as_str()])?;
             Ok(json!({"count":items.len(),"items":items}))
         }
         "notify.read_batch" => {
@@ -639,8 +645,13 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
         "notify.restore" => {
             let count = db.execute(
                 "UPDATE notifications SET hidden_by=NULL WHERE hidden_by=?1
-                AND (?2 IS NULL OR workspace_id LIKE 'remote:'||?2||':%')",
-                params![text(p, "batch_id")?, p["remote_backend"].as_str()],
+                AND (?2 IS NULL OR workspace_id LIKE 'remote:'||?2||':%')
+                AND (?3 IS NULL OR id=?3)",
+                params![
+                    text(p, "batch_id")?,
+                    p["remote_backend"].as_str(),
+                    p["notification_id"].as_str()
+                ],
             )?;
             Ok(json!({"count":count}))
         }
@@ -674,6 +685,10 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
             let tx = db.unchecked_transaction()?;
             let result = match method {
                 "layout.list" => return Ok(json!({"panes":layout.panes().collect::<Vec<_>>()})),
+                "layout.append" => {
+                    let panes = layout.append(text(p, "pane_id")?, text(p, "direction")?)?;
+                    json!({"pane_ids":panes})
+                }
                 "layout.split" => {
                     let old = text(p, "pane_id")?;
                     let panes = layout.split(old, text(p, "direction")?)?;
@@ -683,6 +698,23 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
                         params![panes[0], ws, old],
                     )?;
                     json!({"pane_ids":panes})
+                }
+                "layout.park" => {
+                    let pane = text(p, "source_pane_id")?;
+                    let sid = text(p, "session_id")?;
+                    let focus = layout.close_many(&std::collections::HashSet::from([pane]))?;
+                    let changed = tx.execute(
+                        "DELETE FROM pane_session_bindings WHERE workspace_id=? AND pane_id=? AND session_id=?",
+                        params![ws, pane, sid],
+                    )?;
+                    if changed != 1 {
+                        return Err("Terminal binding changed".into());
+                    }
+                    dispatch(&tx, "hidden.add", p)?;
+                    if tx.changes() != 1 {
+                        return Err("Terminal is no longer running".into());
+                    }
+                    json!({"focus_pane_id":focus})
                 }
                 "layout.close" => {
                     let pane = text(p, "pane_id")?;
@@ -1043,6 +1075,12 @@ mod tests {
         }
         let hidden = dispatch(&db, "notify.hide", &json!({"workspace_id":a}))?;
         assert_eq!(hidden["count"], 1);
+        let hidden_list = dispatch(
+            &db,
+            "notify.history",
+            &json!({"hidden":true, "search":"result"}),
+        )?;
+        assert_eq!(hidden_list["items"][0]["hidden_by"], hidden["batch_id"]);
         assert_eq!(dispatch(&db, "notify.unread", &json!({}))?["count"], 1);
         assert_eq!(
             dispatch(&db, "activity.history", &json!({"workspace_id":a}))?["items"],
@@ -1228,6 +1266,38 @@ mod tests {
             .all(|r| !page.iter().any(|p| p["id"] == r["id"])));
         drop(db);
         std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn parking_last_terminal_preserves_session_and_checks_binding() -> Result<()> {
+        let db = open(Path::new(":memory:"))?;
+        let created = dispatch(
+            &db,
+            "workspace.create",
+            &json!({"name":"Park","path":std::env::current_dir()?,"backend":"custom"}),
+        )?;
+        let ws = text(&created["workspace"], "id")?;
+        let pane = text(&created, "root_pane_id")?;
+        db.execute("INSERT INTO sessions(id,workspace_id,pid,status,started_at) VALUES('s',?,1,'running','now')",[ws])?;
+        dispatch(
+            &db,
+            "pane.session.bind",
+            &json!({"workspace_id":ws,"pane_id":pane,"session_id":"s"}),
+        )?;
+        let mut args = json!({"id":"hidden","workspace_id":ws,"source_pane_id":pane,"session_id":"stale","hidden_at":"now","label":"shell"});
+        assert!(dispatch(&db, "layout.park", &args).is_err());
+        args["session_id"] = json!("s");
+        let parked = dispatch(&db, "layout.park", &args)?;
+        assert_ne!(parked["focus_pane_id"], pane);
+        assert_eq!(
+            dispatch(&db, "hidden.list", &args)?["items"][0]["session_id"],
+            "s"
+        );
+        assert_eq!(
+            dispatch(&db, "pane.session.bindings", &args)?["bindings"],
+            json!([])
+        );
         Ok(())
     }
 

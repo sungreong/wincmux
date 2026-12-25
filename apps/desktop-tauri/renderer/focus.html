@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WinCMux</title>
+<link rel="stylesheet" href="./design-tokens.css">
+<link rel="stylesheet" href="./vendor/xterm.css">
+<link rel="stylesheet" href="./focus.css">
+<link rel="stylesheet" href="./focus-explorer.css">
+<link rel="stylesheet" href="./focus-preview.css">
+</head>
+<body class="focus-window">
+<header>
+  <button id="host" title="Open workspace" aria-label="Open workspace">↖</button>
+  <span id="environment" data-i18n-ignore></span>
+  <strong id="workspaceTitle" data-i18n-ignore></strong>
+  <span id="path" data-i18n-ignore></span>
+  <button id="files" title="Workspace files" aria-label="Workspace files">▤</button>
+  <button id="add" title="New shell in this window" aria-label="New shell in this window">＋</button>
+  <button id="windowsButton" popovertarget="windowList" title="Workspace windows" aria-label="Workspace windows"></button>
+</header>
+<nav id="windowList" popover></nav>
+<div id="workarea">
+  <main id="panels"></main>
+  <aside id="explorer" hidden></aside>
+</div>
+<section id="blank" hidden>
+  <h2>Empty workspace window</h2>
+  <button id="first">New shell in this window</button>
+</section>
+<footer>
+  <span id="activeName" data-i18n-ignore></span>
+  <textarea id="message" rows="1" placeholder="Enter a message or command" aria-label="Enter a message or command"></textarea>
+  <button id="submit">Send</button>
+</footer>
+<div id="feedback" role="status" hidden></div>
+<dialog id="closing">
+  <h2>Close workspace window?</h2>
+  <p id="summary" data-i18n-ignore></p>
+  <div id="targets" data-i18n-ignore></div>
+  <div id="normalActions">
+    <button id="restore">Return panes to the original workspace</button>
+    <div id="destinations"></div>
+    <button id="keep">Keep running in the background</button>
+    <button id="end" class="danger">End tasks and remove panes…</button>
+  </div>
+  <section id="confirmEnd" hidden>
+    <p>Running commands will stop. Drafts and queued inputs may be lost. The workspace and its files will stay.</p>
+    <button id="terminate" class="danger">End these terminals</button>
+  </section>
+  <p id="closeError" role="alert"></p>
+  <button id="cancel">Cancel</button>
+</dialog>
+<script src="./i18n.catalog.js"></script>
+<script src="./i18n.js"></script>
+<script src="./terminal-defaults.js"></script>
+<script src="./input-history-output.js"></script>
+<script src="./focus-actions.js"></script>
+<script src="./focus-preview.js"></script>
+<script src="./focus-explorer.js"></script>
+<script src="./focus.js"></script>
+</body></html>

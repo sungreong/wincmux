@@ -1,0 +1,107 @@
+#workspaceFocusButton {
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;
+  flex:none; min-width:36px; width:auto; height:30px; padding:0 5px;
+  color:var(--accent); font-size:13px; white-space:nowrap;
+}
+#workspaceFocusMenu, .focus-window #windowList {
+  inset:auto; margin:0; color:var(--text-primary); background:var(--surface-panel);
+  border:1px solid var(--border-strong); border-radius:8px; box-shadow:var(--shadow-menu);
+  max-height:calc(100vh - 20px); overflow:auto; padding:6px; width:min(315px,92vw);
+}
+#workspaceFocusMenu strong, #workspaceFocusMenu button, .focus-window nav button {
+  display:block; box-sizing:border-box; font:13px var(--font-ui); text-align:left;
+  padding:8px 10px; border:none; width:100%; color:var(--text-primary);
+  background:transparent; text-overflow:ellipsis; white-space:nowrap; overflow:hidden;
+}
+#workspaceFocusMenu strong {color:var(--accent);font-weight:600}
+#workspaceFocusMenu hr {border:0;border-top:1px solid var(--border-default)}
+#workspaceFocusMenu button:enabled:hover,#workspaceFocusMenu button:focus-visible,.focus-window nav button:enabled:hover {
+  background:var(--surface-selected);
+}
+#workspaceFocusMenu button:disabled { opacity:.48 }
+.focus-away {position:relative; isolation:isolate}
+.focus-away > .focus-cover {
+  position:absolute; inset:0; z-index:80; width:100%; height:100%;
+  color:var(--accent); background:var(--surface-panel); border:1px dashed var(--border-strong);
+  cursor:pointer; overflow:hidden; text-overflow:ellipsis;
+}
+.focus-window {height:100vh;display:flex;flex-direction:column;margin:0;background:var(--surface-canvas);color:var(--text-primary);font:14px var(--font-ui)}
+.focus-window * {box-sizing:border-box}
+.focus-window [hidden]{display:none!important}
+.focus-window button,.focus-window textarea {
+  background:var(--surface-control);font:inherit;color:inherit;padding:5px 10px;min-height:32px;
+  border-radius:5px;border:1px solid var(--border-default)
+}
+.focus-window button{cursor:pointer;white-space:nowrap}
+.focus-window button:disabled{opacity:.55;cursor:default}
+.focus-window button:enabled:hover{background:var(--surface-hover)}
+.focus-window :focus-visible{outline:var(--focus-ring);outline-offset:1px}
+.focus-window>header,.focus-window>footer,.focus-window article>header {
+  display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--surface-panel);flex:none
+}
+.focus-window>header {border-bottom:1px solid var(--border-default)}
+.focus-window header :is(strong,span),.focus-window #activeName{
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0
+}
+.focus-window #environment{font:bold 12px var(--font-ui);padding:4px 7px;color:var(--accent);background:var(--accent-surface);border-radius:4px;flex:none}
+.focus-window #path {flex:1;color:var(--text-secondary);font:13px Consolas,monospace}
+.focus-window #windowList{top:46px;right:8px;max-height:calc(100vh - 54px)}
+.focus-window #panels{display:grid;gap:5px;flex:1;min-height:0;padding:6px;overflow:auto;grid-auto-rows:minmax(140px,1fr)}
+.focus-window article{display:flex;flex-direction:column;border:1px solid var(--border-default);border-radius:7px;min-width:0;min-height:0;overflow:hidden;background:var(--surface-terminal)}
+.focus-window article.current{border-color:var(--accent)}
+.focus-window article>header{padding:5px 9px;font-size:13px}
+.focus-window article>header strong{flex:1}
+.focus-window article>header span{color:var(--text-secondary)}
+.focus-window article>header button{min-height:26px;padding:2px 7px}
+.focus-window .terminal-host{flex:1;min-height:0;padding:5px 3px 2px 6px;overflow:hidden}
+.focus-window #activeName{max-width:25%;font-size:13px;color:var(--accent)}
+.focus-window textarea{resize:vertical;flex:1;min-width:40px;max-height:30vh;background:var(--surface-input)}
+.focus-window #submit,.focus-window #restore,.focus-window #first{color:var(--accent);background:var(--accent-surface)}
+.focus-window #blank{margin:auto;text-align:center}
+.focus-window dialog{background:var(--surface-panel);border:1px solid var(--border-strong);border-radius:10px;color:inherit;width:min(430px,94vw);max-height:92vh}
+.focus-window dialog::backdrop{background:var(--backdrop)}
+.focus-window h2{font-size:18px}
+.focus-window dialog button{width:100%;margin-top:6px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.focus-window #targets{max-height:22vh;overflow:auto;color:var(--text-secondary);overflow-wrap:anywhere}
+.focus-window #feedback,#focusHostError{position:fixed;bottom:60px;left:12px;background:var(--danger-surface);color:var(--danger);padding:12px;max-width:90vw;z-index:99999;overflow-wrap:anywhere;border-radius:6px}
+.focus-window .danger,.focus-window #closeError{color:var(--danger)}
+@media(max-width:620px){.focus-window #path{visibility:hidden}.focus-window #activeName{display:none}.focus-window>header{gap:4px}}
+.ws-title-row .focus-shortcut,.environment-tab .focus-shortcut {
+  background:transparent;border:0;color:var(--accent);font:13px var(--font-ui);cursor:pointer;
+  padding:0 3px;min-width:24px;min-height:24px;flex:none;white-space:nowrap;
+}
+.focus-shortcut:hover {background:var(--surface-selected)}
+.workspace-confirm {width:min(450px,90vw);padding:20px;border:1px solid var(--border-strong);color:var(--text-primary);background:var(--surface-panel);border-radius:10px;overflow-wrap:anywhere}
+.workspace-confirm button {min-width:74px;margin-right:6px}
+.workspace-confirm::backdrop {background:var(--backdrop)}
+.focus-window #workarea{display:flex;min-width:0;min-height:0;flex:1;position:relative;overflow:hidden}
+.focus-window #panels{min-width:0}
+.focus-window #explorer{min-height:0}
+.board #total{flex:1;color:var(--accent)}
+.board #inventory{overflow:auto;padding:10px}
+.board #inventory section{border-bottom:1px solid var(--border-default);padding-bottom:7px;margin-bottom:7px}
+.board #inventory button{display:flex;align-items:center;gap:12px;background:transparent;border:0;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis}
+.board #inventory button:hover{background:var(--surface-hover)}
+.board #inventory section button:first-child{display:block;font-weight:600;color:var(--accent)}
+.board #inventory span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;padding-left:10px}
+.board #inventory small{color:var(--text-secondary)}
+.board #inventory [data-state="working"] small{color:var(--success)}
+.board #inventory [data-state="blocked"] small{color:var(--warning)}
+.board #inventory [data-state="error"] small{color:var(--danger)}
+
+.board .actions,.board .pick,.board label{display:flex;align-items:center;gap:6px}
+.board .actions{padding:8px 10px;flex-wrap:wrap;border-bottom:1px solid var(--border-default)}
+.board label{cursor:pointer;min-height:32px}
+.board input{width:16px;height:16px;flex:none;accent-color:var(--accent)}
+.board #inventory{flex:1;min-height:0}
+.board #inventory .pick button{display:block;min-width:0;font-weight:600;color:var(--accent)}
+.board #targets{max-height:19vh;overflow:auto;overflow-wrap:anywhere;font-size:13px}
+.board #choices{border:none;padding:8px 0;margin:6px 0;min-width:0}
+.board #choices label:last-child{margin-top:6px;border-top:1px solid var(--border-default);padding-top:6px}
+.board select{background:var(--surface-control);color:inherit;min-height:32px;width:100%;max-width:100%}
+.board #notice:not(:empty){padding:10px;border-top:1px solid var(--border-default);overflow-wrap:anywhere;max-height:26vh;overflow:auto}
+.board #apply{font-weight:bold;background:var(--surface-selected)}
+.board #problem{overflow-wrap:anywhere}
+.board #totals{color:var(--accent)}
+.board small{color:var(--text-secondary)}
+

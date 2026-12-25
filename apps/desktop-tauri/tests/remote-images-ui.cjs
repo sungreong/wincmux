@@ -1,9 +1,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { until } = require('./benchmark.cjs');
+const { until, connect } = require('./benchmark.cjs');
 
-module.exports = async (page, mode, project, exec, container, pipe) => {
+module.exports = async (page, mode, project, exec, container, pipe, port, child) => {
   const run = text => exec(['sh', '-c', 'cd "$1" && ' + text, 'sh', project]);
   const ev = script => page.eval(script);
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -79,8 +79,33 @@ module.exports = async (page, mode, project, exec, container, pipe) => {
   await ev('document.querySelector("#remoteHookWithout").click()');
   await until(()=>ev('[...document.querySelectorAll(".remote-composer-actions button")].some(b=>b.textContent==="전송")'),mode+' agent ready',30000);
   await ev(`(()=>{
+    window.wincmuxInput.change("modal");
     window.formImage=document.querySelector('.remote-composer .terminalImageAdd').closest('form');
     window.imgEl=s=>formImage.querySelector(s);
+  })()`);
+  await until(()=>ev('!!formImage.closest(".remote-input-dialog[open]")'),mode+" agent modal");
+  const geometry=await ev(`(()=>{
+    const dialog=formImage.closest("dialog");
+    const {x,y,width,height}=dialog.getBoundingClientRect();
+    const top=imgEl("textarea").getBoundingClientRect().top-y;
+    return {clip:{x,y,width,height,scale:1},top,overflow:dialog.scrollWidth-dialog.clientWidth};
+  })()`);
+  const dir=path.resolve(__dirname,"../../../artifacts/terminal-input");
+  fs.mkdirSync(dir,{recursive:true});
+  fs.writeFileSync(path.join(dir,mode+"-agent-modal.png"),Buffer.from((await page.request("Page.captureScreenshot",{format:"png",clip:geometry.clip})).data,"base64"));
+  assert.ok(geometry.top<70 && geometry.overflow<=1,JSON.stringify(geometry));
+  assert.equal(await ev(`(()=>{
+    const d=formImage.closest("dialog");
+    d.style.width="320px";
+    try{
+      const rect=d.getBoundingClientRect();
+      return d.scrollWidth<=d.clientWidth+1 && [...formImage.querySelectorAll(".composer-toolbar button")].filter(b=>b.offsetWidth).every(b=>{
+        const r=b.getBoundingClientRect();
+        return r.left>=rect.left && r.right<=rect.right;
+      });
+    }finally{d.style.removeProperty("width");}
+  })()`),true,"narrow modal controls fit");
+  await ev(`(()=>{
     const picker=imgEl('.terminalImageFiles');
     if(!picker.multiple)throw Error('File picker must support multiple selection');
     picker.click=()=>{
@@ -119,7 +144,26 @@ module.exports = async (page, mode, project, exec, container, pipe) => {
   })+')');
   run('mkdir -p other');
   await select(project+'/other');
-  await ev('pasteImages(imgEl(".composer-entry textarea"),["third.png"])');
+  if(process.argv.includes("--floating-images")){
+    await ev('imgEl(".detach-input").click()');
+    const floating=await connect(port,child,p=>p.url.includes("floating-input.html"));
+    try{
+      await until(()=>floating.eval('document.querySelectorAll("#images img").length===2 && !document.getElementById("draft").readOnly'),mode+" modal to floating");
+      const bytes=await ev('sampleImage("third.png");expectedImages["third.png"]');
+      await floating.eval(`(()=>{
+        const picker=document.getElementById("file"),items=new DataTransfer();
+        items.items.add(new File([Uint8Array.from(atob("${bytes}"),c=>c.charCodeAt(0))],"third.png",{type:"image/png"}));
+        picker.click=()=>{picker.files=items.files;picker.dispatchEvent(new Event("change"));};
+        document.getElementById("attach").click();
+      })()`);
+      await until(()=>floating.eval('document.querySelectorAll("#images img").length===3 && !document.getElementById("draft").readOnly'),mode+" floating upload");
+      await floating.eval('document.querySelector("#images span:last-child img").click()');
+      await until(()=>floating.eval('document.getElementById("preview").open && document.getElementById("previewImage").naturalWidth===480'),mode+" floating preview");
+      await floating.eval('(()=>{document.getElementById("preview").close();const s=document.getElementById("placementChoice");s.value="modal";s.dispatchEvent(new Event("change"));})()');
+      await until(()=>ev('!!formImage.closest(".remote-input-dialog[open]")'),mode+" floating to modal");
+      console.log(mode+" modal to floating upload, preview and return passed");
+    }finally{floating.close();}
+  }else await ev('pasteImages(imgEl(".composer-entry textarea"),["third.png"])');
   await count(3);
   assert.equal(run('test ! -e other/.wincmux/input-assets && echo clean'),'clean');
   await select(project);
@@ -159,6 +203,7 @@ module.exports = async (page, mode, project, exec, container, pipe) => {
     const received=run('cat .image-receipt 2>/dev/null || true');
     return received!==prior && received.endsWith('이미지 비교 테스트');
   },mode+' two PNGs read by CLI',30000);
+  await ev('window.wincmuxInput.change("dock")');
   const receipt=run('cat .image-receipt');
   const paths=Array.from(receipt.matchAll(/"([^"]+\.webp)"/g),m=>m[1]);
   assert.equal(paths.length,2);
@@ -189,5 +234,8 @@ module.exports = async (page, mode, project, exec, container, pipe) => {
   await until(()=>ev('document.querySelector("#remoteHookDialog").open || document.querySelectorAll(".remote-composer .terminalImageAdd").length>1'),mode+' second agent');
   await ev('if(document.querySelector("#remoteHookDialog").open)document.querySelector("#remoteHookWithout").click()');
   await until(()=>ev('document.querySelectorAll(".remote-composer .terminalImageAdd").length>1'),mode+' second pane');
-  await require('./mcp-images-ui.cjs')(pipe,mode,project,png,run);
+  await require('./mcp-images-ui.cjs')(pipe,mode,project,png,run).catch(async error=>{
+    console.error(await ev('Array.from(document.querySelectorAll(".pane")).map(p=>[p.querySelector(".xterm-rows")?.innerText.slice(-450),p.querySelector(".remote-composer")?.innerText])'));
+    throw error;
+  });
 };

@@ -46,7 +46,10 @@ window.wincmuxRemoteShellComposer = (request, button) => {
     report("");
     try {
       await request(`${command}\r`);
-      if (input.value === command) input.value = "";
+      if (input.value === command) {
+        input.value = "";
+        panel.closest?.(".remote-input-dialog[open]")?.close();
+      }
     } catch (error) {
       report(String(error));
     } finally {
@@ -70,6 +73,7 @@ window.wincmuxRemoteShellComposer = (request, button) => {
   });
   return {
     panel, input,
+    floating: () => ({editor:input,shell:true,busy:pending||closed,error:message,submit:send}),
     close() { closed = true; input.disabled = submit.disabled = true; }
   };
 };

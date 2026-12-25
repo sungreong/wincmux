@@ -104,6 +104,8 @@ Use **Agent Assets** to find project instructions and configuration files and sa
 
 ## MCP
 
+Use [wincmux_mode](bridge/mcp/README.md) to discover groups → tools → describe → run, then verify the result. Use refresh after changes. The table below lists compatible tool names.
+
 Open **MCP** in the toolbar and copy the registration command into your MCP client’s setup. The local MCP server requires Node.js and a running WinCMux instance.
 
 | Goal | Tool and arguments |

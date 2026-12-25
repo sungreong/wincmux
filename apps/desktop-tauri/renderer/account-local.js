@@ -94,9 +94,16 @@
     if (!btn) return;
     btn.hidden = !tool || !view.sessionId;
     btn.dataset.provider = tool || "";
+    if (btn.hidden) delete btn.dataset.activeCli;
     if (!btn.hidden) {
       const current = JSON.parse(localStorage.getItem("wincmux.accounts.session."+view.sessionId) || "{}");
-      accounts.renderPaneTrigger(btn, context(), tool, current[tool]);
+      const ctx = context();
+      const active = JSON.stringify([view.sessionId,tool,current[tool]]);
+      if (btn.dataset.activeCli !== active) {
+        btn.dataset.activeCli = active;
+        accounts.cliStarted(ctx,tool,current[tool]);
+      }
+      accounts.renderPaneTrigger(btn, ctx, tool, current[tool]);
     }
   }
   function launchChoice(view,profile,card) {

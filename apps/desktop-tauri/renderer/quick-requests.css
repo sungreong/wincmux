@@ -1,0 +1,41 @@
+.quick-requests { box-sizing: border-box; width: min(660px, calc(100vw - 24px)); min-width: 0; max-width: none; max-height: calc(100dvh - 24px); margin: auto; padding: 14px; color: var(--text-primary); background: var(--surface-panel); border: 1px solid var(--border-strong); border-radius: var(--radius-dialog); font-size: var(--type-body); }
+.quick-requests[open] { display: flex; flex-direction: column; gap: 8px; }
+.quick-requests::backdrop { background: var(--backdrop); }
+.quick-requests-header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; }
+.quick-requests h2 { margin: 0; font-size: var(--type-subtitle); }
+.quick-requests button { min-height: 32px; padding: 0 12px; color: var(--text-primary); background: var(--surface-control); border: 1px solid var(--border-strong); border-radius: var(--form-control-radius); cursor: pointer; white-space: nowrap; }
+.quick-requests button:hover:not(:disabled) { background: var(--surface-hover); }
+.quick-requests button:disabled { opacity: .5; cursor: default; }
+.quick-requests :is(button, input, pre):focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.quick-requests .quick-requests-dismiss { display: inline-grid; place-items: center; flex: none; width: 32px; min-width: 32px; padding: 0; background: transparent; border-color: transparent; }
+.quick-requests p { flex: none; margin: 0; color: var(--text-secondary); font-size: var(--type-label); line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+.quick-requests p[hidden] { display: none; }
+.quick-requests .quick-requests-target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-requests .quick-requests-hint { color: var(--warning); }
+.quick-requests .quick-requests-error { color: var(--danger); }
+.quick-requests-body { display: grid; flex: 1 1 auto; grid-template-columns: minmax(130px, 170px) minmax(0, 1fr); gap: 10px; min-height: 0; overflow: auto; }
+.quick-requests-choices { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.quick-requests .quick-requests-choice { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0; padding: 0 8px; border-radius: var(--radius-control); cursor: pointer; }
+.quick-requests-choice:hover { background: var(--surface-hover); }
+.quick-requests-choice:has(input:checked) { background: var(--surface-selected); }
+.quick-requests-choice input { flex: none; width: 14px; height: 14px; margin: 0; padding: 0; accent-color: var(--accent); }
+.quick-requests-choice span { min-width: 0; overflow-wrap: anywhere; }
+.quick-requests .quick-requests-preview { box-sizing: border-box; min-width: 0; height: 220px; margin: 0; padding: 10px; overflow: auto; color: var(--text-primary); background: var(--surface-input); border: 1px solid var(--border-default); border-radius: var(--form-control-radius); font: var(--type-body)/1.55 var(--font-ui); white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.quick-requests-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.quick-requests .quick-requests-send { color: var(--accent-hover); background: var(--accent-surface); border-color: var(--accent); }
+@media (max-width: 480px) {
+  .quick-requests { padding: 10px; }
+  .quick-requests-body { grid-template-columns: minmax(0, 1fr); }
+  .quick-requests-choices { flex-flow: row wrap; }
+  .quick-requests .quick-requests-preview { height: 150px; }
+}
+@media (forced-colors: active) {
+  .quick-requests-choice:has(input:checked) { outline: 1px solid Highlight; outline-offset: -1px; }
+}
+/* 플로팅 입력창을 낮게 줄여도 목록과 미리보기를 스크롤해 볼 수 있고 실행 버튼은 항상 보인다. */
+@media (max-height: 300px) {
+  .quick-requests { padding-bottom: 0; }
+  .quick-requests-body { flex: none; overflow: visible; }
+  .quick-requests .quick-requests-preview { height: 110px; }
+  .quick-requests-actions { position: sticky; bottom: 0; padding: 6px 0; background: var(--surface-panel); }
+}

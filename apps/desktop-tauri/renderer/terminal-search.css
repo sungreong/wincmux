@@ -24,7 +24,13 @@
 .terminal-copy-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .terminal-copy-button:hover { color: var(--text-primary,#edf2f8); background: var(--surface-hover,#25354d); }
 .terminal-copy-button:focus-visible { outline: 2px solid var(--accent,#6ea8fe); outline-offset: 1px; }
-.terminal-selection-copy { position: fixed; inset: auto; margin: 0; padding: 5px 12px; border: 1px solid #7896ba; border-radius: 5px; background: #25354a; color: #edf4ff; box-shadow: 0 3px 12px #0006; font: 12px system-ui,sans-serif; cursor: pointer; }
+.terminal-selection-copy, .terminal-selection-transfer { position: fixed; inset: auto; margin: 0; padding: 5px 12px; border: 1px solid #7896ba; border-radius: 5px; background: #25354a; color: #edf4ff; box-shadow: 0 3px 12px #0006; font: 12px system-ui,sans-serif; cursor: pointer; }
+.selection-transfer { width:min(380px, 85vw); padding:16px; color:#edf4ff; background:#172333; border:1px solid #7896ba; border-radius:8px; }
+.selection-transfer [role=status] { margin:8px 0; color:#c5d6eb; }
+.transfer-targets { display:grid; gap:4px; max-height:50vh; overflow:auto; margin-bottom:12px; }
+.selection-transfer button { min-height:32px; margin-right:4px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.transfer-targets button { width:100%; min-width:0; }
+.selection-transfer button:focus-visible { outline:2px solid #91caff; outline-offset:-2px; }
 .terminal-copy-notice { position: absolute; z-index: 8; right: 8px; bottom: 8px; max-width: calc(100% - 16px); box-sizing: border-box; padding: 6px 9px; border: 1px solid #526b91; border-radius: 5px; background: #18212e; color: #e9f0fa; font: 12px/1.45 system-ui,sans-serif; pointer-events: none; }
 .terminal-scroll-jump:not([hidden]) {
   position: absolute;

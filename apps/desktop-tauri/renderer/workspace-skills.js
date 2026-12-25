@@ -55,11 +55,18 @@ window.wincmuxWorkspaceSkills = {
       <div class="workspace-skills-layout">
       <nav class="workspace-skills-nav" aria-label="Workspace skills">
         <button type="button" data-skill-view="installed" aria-controls="workspaceSkillsInstalled" aria-pressed="true">Installed skills</button>
+        <button type="button" data-skill-view="builtins" aria-controls="workspaceSkillsBuiltins" aria-pressed="false">Built-in skills</button>
         <button type="button" data-skill-view="library" aria-controls="workspaceSkillsLibrary" aria-pressed="false">Skill library</button>
         <button type="button" data-skill-view="groups" aria-controls="workspaceSkillsGroups" aria-pressed="false">Skill groups</button>
         <button type="button" data-skill-view="candidates" aria-controls="workspaceSkillsImport" aria-pressed="false">Import skills</button>
       </nav>
       <div class="workspace-skills-content">
+      <section id="workspaceSkillsBuiltins" data-skill-panel="builtins" hidden>
+        <p>Quick requests work without installation. Register individual shortcuts in this project if needed. Restart the agent if a shortcut is missing.</p>
+        <p>Registration writes files into the project. Other environments sharing this folder can see them.</p>
+        <label>Agent <select data-builtin-provider></select></label>
+        <div data-builtin-list></div>
+      </section>
       <section id="workspaceSkillsImport" data-skill-panel="candidates" hidden>
       <form class="workspace-skills-source">
         <label><span>Skill source</span><input data-source required maxlength="1000" autocomplete="off" spellcheck="false" aria-describedby="workspaceSkillSourceHelp" placeholder="https://github.com/owner/repo"></label>
@@ -1060,8 +1067,46 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
       expand.setAttribute("aria-controls", panel.id);
       return {expand, changes};
     }
+    let inventory;
+    const builtinProvider = get("[data-builtin-provider]");
+    const adapters = new Map();
+    for (const p of window.wincmuxProviders) {
+      if (!p.quickRequest || !p.skillProvider || p.uiEnabled === false) continue;
+      adapters.set(p.skillProvider, p.quickRequest);
+      builtinProvider.add(new Option(p.label, p.skillProvider));
+    }
+    if (adapters.has("codex")) builtinProvider.value = "codex";
+    function renderBuiltins() {
+      const list = get("[data-builtin-list]");
+      list.replaceChildren();
+      if (!inventory) return;
+      const provider = builtinProvider.value;
+      const adapter = adapters.get(provider);
+      if (!adapter) return;
+      for (const [index, item] of (window.wincmuxBuiltinSkills || []).entries()) {
+        const {name} = item;
+        const source = "builtin:" + name;
+        const existing = inventory.find(entry => entry.provider === provider && entry.skill.name === name);
+        const shortcut = adapter.prefix + name;
+        const folder = adapter.folder + "/skills/" + name;
+        const note = name === "wincmux-codegraph" ? " · " + t("Agents may use this skill automatically. CodeGraph must be enabled in this workspace.") : "";
+        const article = row(window.wincmuxI18n.language === "ko" ? item.title : item.titleEn, shortcut + " · " + folder + note);
+        const label = !existing ? "Register shortcut" : existing.skill.source === source ? "Registered" : "Name in use";
+        const action = button(label, () => work(() => importSkill({name, provider, source, share:false})));
+        action.disabled = !!existing;
+        action.dataset.registerBuiltin = name;
+        action.setAttribute("aria-label", t(label) + " · " + shortcut);
+        article.prepend(workspaceSkillNumber(index));
+        article.append(action);
+        list.append(article);
+      }
+    }
+    builtinProvider.addEventListener("change", renderBuiltins);
+    window.addEventListener("wincmux:languagechange", renderBuiltins);
     async function installed() {
       const { items } = await request({ operation: "list" });
+      inventory = items;
+      renderBuiltins();
       installedList.set(items.map(({ provider, agent, skill }) => {
         const tool = skillAgents[provider];
         const location = agent + "/skills/" + skill.name;
@@ -1207,6 +1252,9 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
       get("[data-project]").textContent = current?.title || t("Skill library");
       const installedView = get('[data-skill-view="installed"]');
       installedView.hidden = !current;
+      get('[data-skill-view="builtins"]').hidden = !current;
+      inventory = null;
+      renderBuiltins();
       destination.value = "library";
       for (const option of destination.options) option.disabled = !current && option.value !== "library";
       syncImportDestination();

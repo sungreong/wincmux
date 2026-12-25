@@ -772,7 +772,7 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
       }
       let message, failures = [], crashed = false;
       try {
-        const receipt = await center({operation:"group-apply", ...selection(), workspace_id, provider, missing_only:direct || installingHere});
+        const receipt = await center({operation:"group-apply", ...selection(), workspace_id, provider, missing_only:true});
         const failed = receipt.items.filter(item => !item.result.ok);
         message = receipt.items.length
           ? t("Skills registered") + " " + (receipt.items.length - failed.length) + " / " + receipt.items.length

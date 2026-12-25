@@ -27,7 +27,7 @@ window.workspaceImages = (() => {
     const workspaceId = ws?.id;
     function validate() {
       if (!root || selectedWorkspace()?.id !== workspaceId || selectedWorkspace()?.path !== root
-          || state.selectedPaneId !== paneId || !leafPanes().some(p => p.pane_id === paneId)
+          || (state.selectedPaneId !== paneId && !window.wincmuxInput?.pinned) || !leafPanes().some(p => p.pane_id === paneId)
           || !sessionId || state.paneViews.get(paneId) !== view || view.detached || view.sessionId !== sessionId) {
         fail("Image paste target changed. Paste again.");
       }
@@ -258,6 +258,27 @@ window.workspaceImages = (() => {
     return {
       render,
       hasImages: () => !!current()?.items.length,
+      busy: () => !!current()?.busy,
+      attachFile: file => attach([file],getTarget()),
+      list: () => (current()?.items || []).map(({id,title,thumbnail})=>({id,title,thumbnail})),
+      async preview(id) {
+        const draft=current();
+        const item=draft?.items.find(entry=>entry.id===id);
+        if(!item)fail("Image paste target changed. Paste again.");
+        draft.destination.validate();
+        const result=await adapter.read(draft.destination,id);
+        const url=await scaled(result.data_url,1600,1600);
+        draft.destination.validate();
+        if(current()!==draft || !draft.items.includes(item))fail("Image paste target changed. Paste again.");
+        return {url,name:item.name};
+      },
+      remove(id) {
+        const draft=current();
+        if (!draft || draft.busy) return;
+        draft.items=draft.items.filter(item=>item.id!==id);
+        render();
+        changed();
+      },
       prepare(question) {
         const draft = current();
         if (draft?.busy) fail("Wait for the images to finish saving.");

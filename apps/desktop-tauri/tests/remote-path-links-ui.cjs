@@ -449,7 +449,7 @@ async function run() {
       assert.equal(installed.sharing.shared,true);
       shared = fs.readFileSync(path.join(local,'.agents/skills/guard/SKILL.md'),'utf8').trim();
     }
-    for (const mode of ['docker', 'ssh']) {
+    for (const mode of (process.argv.includes('--ssh-first') ? ['ssh','docker'] : ['docker','ssh'])) {
       await main.eval('window.__TAURI__.core.invoke(' + JSON.stringify('open_' + mode + '_workspace') + ')');
       page = await connect(port, child, target => target.url.includes('ssh-workspace.html') && target.url.includes('mode=docker') === (mode === 'docker'));
       await until(() => page.eval('document.readyState === "complete" && Boolean(window.wincmuxTerminalLinks)').catch(() => false), mode + ' page');
@@ -518,7 +518,7 @@ async function run() {
       await openProject(page, mode, container, { host: '127.0.0.1', user: 'root', port: sshPort, identity }, fingerprints);
       assert.equal(await page.eval('document.querySelector(".workspace-start").getClientRects().length'),0);
       if (process.argv.includes('--images')) {
-        await require('./remote-images-ui.cjs')(page, mode, project, args => docker(['exec',container,...args]),container,pipe);
+        await require('./remote-images-ui.cjs')(page, mode, project, args => docker(['exec',container,...args]),container,pipe,port,child);
       } else if (process.argv.includes('--task-review')) {
         const current = await page.eval('window.__TAURI__.core.invoke("ssh_workspace",'+JSON.stringify({
           action:'set-target',params:{path:project,container:mode==='docker'?container:null}
@@ -688,6 +688,20 @@ async function run() {
         }
         assert.equal(docker(['exec',container,'sh','-c','test ! -d "$1/.agents/skills" && printf clean','sh',project]), 'clean');
       } else if (process.argv.includes('--notification-restore')) {
+        const live=await until(()=>page.eval('window.wincmuxActivity.noticeRows().find(r=>r.noticeWorkspace?.startsWith("remote:'+mode+':"))'),mode+" live session");
+        const push=async(title,kind)=>(await main.eval('rpc("notify.push",'+JSON.stringify({
+          workspace_id:live.noticeWorkspace, session_id:live.id,kind,title,body:"fixture",dedup_key:randomUUID()
+        })+')')).notification;
+        const read=notice=>main.eval('rpc("notify.get",{notification_id:'+JSON.stringify(notice.id)+'}).then(r=>Boolean(r.notification.read_at))');
+        const fresh=await push("Test approval","assistant_prompt");
+        await until(()=>main.eval('!document.querySelector(".nt-bar .nt-waiting").hidden'),mode+" waiting in main");
+        await main.eval('document.querySelector(".nt-bar .nt-waiting").click()');
+        await until(()=>read(fresh),mode+" routed from main",25000);
+        const failure=await push("Test failure","agent_error");
+        await until(()=>page.eval('!document.querySelector(".nt-bar .nt-error").hidden'),mode+" error available");
+        await page.eval('document.querySelector(".nt-bar .nt-error").click()');
+        await until(()=>read(failure),mode+" local error jump");
+        console.log(mode+" live alert from main and remote error jump passed");
         await verifyRemoteNotification(main, page, mode, container);
       } else {
         await verifyPaths(page, mode);

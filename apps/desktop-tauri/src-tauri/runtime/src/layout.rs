@@ -97,6 +97,31 @@ impl Layout {
         Ok([first, second])
     }
 
+    /// Insert a sibling without renaming the live leaf (its ID may be held by another window).
+    pub fn append(&mut self, id: &str, direction: &str) -> Result<[String; 2], String> {
+        if !matches!(direction, "horizontal" | "vertical") {
+            return Err("invalid split direction".into());
+        }
+        let parent = self.leaf(id)?.parent_id.clone();
+        let branch = Uuid::new_v4().to_string();
+        let sibling = Uuid::new_v4().to_string();
+        self.replace_child(parent.as_deref(), id, &branch)?;
+        self.pane_mut(id)?.parent_id = Some(branch.clone());
+        let mut node = Pane::leaf(branch.clone(), parent, false);
+        node.split = Some(Split {
+            direction: direction.into(),
+            first: id.into(),
+            second: sibling.clone(),
+            grid_weights: None,
+        });
+        self.panes.insert(branch.clone(), node);
+        self.panes.insert(
+            sibling.clone(),
+            Pane::leaf(sibling.clone(), Some(branch), false),
+        );
+        Ok([id.into(), sibling])
+    }
+
     pub fn focus(&mut self, id: &str) -> Result<(), String> {
         self.pane(id)?;
         for pane in self.panes.values_mut() {
@@ -363,6 +388,20 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn append_preserves_live_leaf_and_original_tree_on_close() {
+        let mut layout = Layout::default();
+        let id = layout.root_pane_id.clone();
+        let saved = serde_json::to_value(&layout).unwrap();
+        let [same, next] = layout.append(&id, "horizontal").unwrap();
+        assert_eq!(same, id);
+        let [_, third] = layout.append(&id, "vertical").unwrap();
+        assert!(layout.leaf(&id).unwrap().is_focused);
+        layout.close(&third).unwrap();
+        layout.close(&next).unwrap();
+        assert_eq!(saved, serde_json::to_value(&layout).unwrap());
+    }
 
     #[test]
     fn split_swap_move_and_close_preserve_leaf_ids() {

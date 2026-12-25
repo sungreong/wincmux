@@ -13,6 +13,8 @@ use std::{
 };
 use tauri::{Manager, Url};
 
+#[path = "workspace_skill_builtins.rs"]
+mod builtins;
 #[path = "workspace_skill_github.rs"]
 mod github;
 #[path = "workspace_skill_groups.rs"]
@@ -1508,19 +1510,28 @@ async fn action(
             }
         }
         Some("check" | "apply") => {
+            let built_in = p["source"]
+                .as_str()
+                .and_then(|s| s.strip_prefix("builtin:"));
             let targets = install_targets(
                 p["provider"].as_str(),
-                p["operation"] == "apply" && p["previous"].is_null(),
+                built_in.is_none() && p["operation"] == "apply" && p["previous"].is_null(),
             )?;
             let (_, agent) = targets[0];
-            if p["operation"] == "apply" && p["previous"].is_null() && library_id.is_none() {
+            if p["operation"] == "apply"
+                && p["previous"].is_null()
+                && library_id.is_none()
+                && built_in.is_none()
+            {
                 ensure_command_target(
                     p["source"].as_str().ok_or("Enter a skill source.")?,
                     &p["provider"],
                 )?;
             }
             let mut candidate = Value::Null;
-            let (spec, files) = if let Some(id) = library_id {
+            let (spec, files) = if let Some(name) = built_in {
+                builtins::select(name, agent, &p)?
+            } else if let Some(id) = library_id {
                 library::select(&library_root, id, &p)?
             } else {
                 let (spec, files, item) = selection(&p, &auth).await?;
@@ -1538,7 +1549,10 @@ async fn action(
                 result["candidate"] = candidate;
                 return Ok(result);
             }
-            let auto_share = previous.is_none() && library_id.is_none() && p["share"] != false;
+            let auto_share = built_in.is_none()
+                && previous.is_none()
+                && library_id.is_none()
+                && p["share"] != false;
             let snapshot = auto_share.then(|| (spec.clone(), files.clone()));
             let mut result = apply_skill(
                 &root,

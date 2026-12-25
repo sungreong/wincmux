@@ -64,7 +64,14 @@ async function run() {
           window.wincmuxComposerTarget(composer.panel, Object.assign(document.createElement("span"), {textContent:"Claude Code 2"}));
           pane.append(composer.panel);
           composer.update({state:"working",queue:[{id:"a",preview:prompt}]});
-          pane.querySelector("details").open = true;
+          const details = pane.querySelector(".composer-queue");
+          const two = {state:"working",queue:[{id:"a",preview:prompt},{id:"b",preview:prompt}]};
+          composer.update(two);
+          if (details.open || details.querySelector("summary").offsetHeight < 34) throw Error("queue disclosure");
+          details.querySelector("summary").click();
+          composer.update(two);
+          if (!details.open) throw Error("queue collapsed on refresh");
+          composer.update({state:"working",queue:[{id:"a",preview:prompt}]});
         }
         pane.querySelector(".composer-entry textarea").value = prompt;
         window.probePane = pane;
@@ -84,8 +91,12 @@ async function run() {
           return !b.contains(hit) || r.left < box.left || r.right > box.right + 1 || r.bottom > box.bottom + 1;
         });
         const label = pane.querySelector(".remote-composer-item span,.pane-followup-queue-row span");
-        const clipped = label && label.scrollWidth > label.clientWidth &&
-          getComputedStyle(label).textOverflow === "ellipsis" && getComputedStyle(label).whiteSpace === "nowrap";
+        const clipped = label && label.clientWidth > 0 && label.scrollHeight > label.clientHeight &&
+          getComputedStyle(label).webkitLineClamp === "2";
+        const queue = pane.querySelector(".composer-queue");
+        if (!queue.open || queue.querySelector("summary").getClientRects().length ||
+            [...queue.querySelectorAll("button")].some(b => b.offsetWidth < 32 || b.offsetHeight < 32))
+          return {width,lang,queue:"single row controls"};
         const visible = controls.filter(b=>b.getClientRects().length);
         if (bad.length || visible.length < 6 || !clipped || !label.title || form.scrollWidth > form.clientWidth+1 ||
             !pane.querySelector(".composer-submit").getClientRects().length)

@@ -57,6 +57,7 @@ struct PendingAuth {
 }
 
 struct WorkspaceTerminal {
+    mcp: Option<crate::ssh_mcp_channel::Grant>,
     project: Project,
     sender: mpsc::Sender<super::ssh_terminal::Input>,
 }
@@ -217,12 +218,26 @@ impl SshWindow {
         Ok((host, project))
     }
 
+    pub(super) async fn claim_shell(
+        &self,
+        source: &str,
+        key: &str,
+    ) -> Result<crate::ssh_mcp_channel::ShellTicket, String> {
+        let conn = self.connections.lock().await;
+        conn.terminals
+            .get(source)
+            .and_then(|pane| pane.mcp.as_ref())
+            .and_then(|grant| grant.claim(key))
+            .ok_or_else(|| "MCP request expired".into())
+    }
+
     pub(super) async fn add_terminal(
         &self,
         host: &WorkspaceHost,
         id: String,
         project: Project,
         sender: mpsc::Sender<super::ssh_terminal::Input>,
+        mcp: Option<crate::ssh_mcp_channel::Grant>,
     ) -> Result<(), String> {
         let mut conn = self.connections.lock().await;
         if !conn
@@ -234,8 +249,14 @@ impl SshWindow {
         if conn.terminals.len() >= 24 {
             return Err("원격 터미널을 최대 24개까지 열 수 있습니다.".into());
         }
-        conn.terminals
-            .insert(id, WorkspaceTerminal { project, sender });
+        conn.terminals.insert(
+            id,
+            WorkspaceTerminal {
+                project,
+                sender,
+                mcp,
+            },
+        );
         Ok(())
     }
 
@@ -655,10 +676,17 @@ pub async fn ssh_workspace(
             let (host, project) = state.project(params["source_terminal_id"].as_str()).await?;
             let prefix =
                 wincmux_runtime::account_profiles::shell_prefix(&params["account_profiles"])?;
-            if params["tool"] == "cursor-agent" {
-                if params["usage"] == true {
-                    return Ok(json!({"state":"dashboard"}));
-                }
+            let tool = params["tool"].as_str().ok_or("Unknown profile provider")?;
+            if params["usage"] == true {
+                let adapter = wincmux_runtime::providers::usage::adapter(tool)
+                    .ok_or("Unsupported usage provider")?;
+                let script = adapter.remote_script(&prefix);
+                let output = host
+                    .exec(&project.path, project.container.as_deref(), &script, 8192)
+                    .await?;
+                return Ok(adapter.decode_remote(&output));
+            }
+            if tool == "cursor-agent" {
                 let script = format!("{prefix}export PATH=\"$HOME/.local/bin:$PATH\"; if command -v cursor-agent >/dev/null 2>&1; then NO_COLOR=1 cursor-agent status 2>&1 || true; else echo wincmux-cursor-cli-missing; fi");
                 let output = host
                     .exec(&project.path, project.container.as_deref(), &script, 4096)
@@ -672,15 +700,6 @@ pub async fn ssh_workspace(
                 Some("codex") => "codex login status",
                 _ => return Err("Unknown profile provider".into()),
             };
-            let tool = params["tool"].as_str().unwrap();
-            if params["usage"].as_bool() == Some(true) {
-                let script = format!("{prefix}if command -v python3 >/dev/null; then python3 - {tool} <<'WINCMUX_USAGE'\n{}\nWINCMUX_USAGE\nelse echo '{{\"state\":\"python\",\"windows\":[]}}'; fi", include_str!("account_usage.py"));
-                let result = host
-                    .exec(&project.path, project.container.as_deref(), &script, 8192)
-                    .await?;
-                return serde_json::from_slice(&result)
-                    .map_err(|_| "사용량을 조회하지 못했습니다.".into());
-            }
             let script = format!("{prefix}export PATH=\"$HOME/.local/bin:$PATH\"; if command -v python3 >/dev/null; then python3 - {tool} <<'WINCMUX_STATUS'\n{}\nWINCMUX_STATUS\nelif {cmd} >/dev/null 2>&1; then echo '{{\"authenticated\":true}}'; else echo '{{\"authenticated\":false}}'; fi", include_str!("account_status.py"));
             let result = host
                 .exec(&project.path, project.container.as_deref(), &script, 4096)
@@ -695,6 +714,20 @@ pub async fn ssh_workspace(
                 &wincmux_runtime::account_profiles::shell_prefix(&params["account_profiles"])?,
             )
             .await
+        }
+        "mcp-decline" => {
+            let id = params["id"].as_str().ok_or("Missing terminal")?;
+            let key = params["request"].as_str().ok_or("Missing request")?;
+            drop(state.claim_shell(id, key).await?);
+            return Ok(json!({"ok":true}));
+        }
+        "mcp-revoke" => {
+            let id = params["id"].as_str().ok_or("Missing terminal")?;
+            let mut conn = state.connections.lock().await;
+            if let Some(pane) = conn.terminals.get_mut(id) {
+                pane.mcp.take();
+            }
+            return Ok(json!({"ok":true}));
         }
         "close-target" => return close_target(state, params).await,
         _ => {}
@@ -727,9 +760,9 @@ pub async fn ssh_workspace(
                 state.last_docker_project(host)
             }
             "browse" | "agent-skills" | "hooks-status" | "hooks-ensure" | "terminal-input"
-            | "terminal-resize" | "terminal-close" | "files" | "preview" | "search"
-            | "search-names" | "locate-path" | "viewer-probe" | "git-status" | "git-diff"
-            | "agent-submit" | "agent-command" | "agent-insert" | "agent-cancel"
+            | "terminal-resize" | "terminal-close" | "files" | "preview" | "save-text"
+            | "search" | "search-names" | "locate-path" | "viewer-probe" | "git-status"
+            | "git-diff" | "agent-submit" | "agent-command" | "agent-insert" | "agent-cancel"
             | "agent-toggle" | "agent-send-now" => {
                 super::ssh_terminal::action(state, &action, &params).await
             }

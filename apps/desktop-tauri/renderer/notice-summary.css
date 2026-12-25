@@ -1,0 +1,54 @@
+.nt-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline: 4px;
+}
+.nt-bar[hidden],
+.nt-btn[hidden] {
+  display: none;
+}
+.nt-btn {
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid currentColor;
+  background: transparent;
+  white-space: nowrap; font: inherit; min-height: 28px;
+  cursor: pointer;
+}
+.nt-waiting { color: var(--warning, #f1bb6c); }
+.nt-error { color: var(--danger); }
+.nt-done { color: var(--success, #72d3a4); }
+
+@media (max-width: 1230px) {
+  .nt-bar { display: none; }
+}
+
+.panel-center > .toolbar .toolbar-notifications:has(.nt-bar) {display:flex;align-items:center}
+.nt-bar {flex:none}
+.nt-bar .nt-btn {font-size:var(--type-caption);line-height:1.2}
+:is(.notice-types,.nt-bar,.notice-matches)[hidden], .notice-types button[hidden], .nt-bar button[hidden] {display:none!important}
+.notice-types {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;flex:none;margin:0 0 8px}
+.notice-types button {font:inherit;font-size:var(--type-label);padding:5px 2px;min-height:32px;min-width:0;white-space:normal;border:1px solid var(--border-default);border-radius:5px;background:var(--surface-input);cursor:pointer}
+.notice-types button:disabled {color:var(--text-secondary);opacity:.75;cursor:default}
+.notice-types .nt-other {grid-column:1/-1}
+.notice-types button[aria-pressed=true],.notice-types button:hover:not(:disabled),.nt-bar button:hover,.notice-matches button:hover {border-color:var(--accent);background:var(--surface-hover)}
+.notice-matches {overflow:auto;min-height:0;flex:1;overscroll-behavior:contain}
+.notice-matches button {display:grid;gap:5px;min-width:0;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;color:var(--text-primary);background:var(--surface-input);border:1px solid var(--border-default);padding:9px;border-radius:6px;margin:0 0 6px;cursor:pointer}
+.notice-matches small {color:var(--text-secondary);font-size:var(--type-caption);line-height:1.45;word-break:keep-all}
+.notice-matches small:last-child {color:var(--accent)}
+.notice-matches :is(strong,span) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.notice-matches span {color:var(--text-secondary)}
+.nt-bar .nt-btn:focus-visible,.notice-types button:focus-visible,.notice-matches button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+
+.nt-bar.nt-empty,.nt-bar .nt-overflow {display:none!important}
+.notice-types button {line-height:1.3;overflow-wrap:anywhere}
+
+.notice-age-filters input[type=search] {grid-column:1/-1;min-width:0;width:100%;height:30px;font-size:var(--type-label)}
+#noticeViews .history-hide-feedback {flex-wrap:wrap}
+#noticeViews .notice-age-filters [hidden] {display:none!important}
+
+#noticeViews > .notice-view-tabs:has(#noticeHidden) button {font-size:var(--type-caption)}
+
+#noticeViews > .notice-view-tabs:has(#noticeHidden) {grid-template-columns:1.65fr 1.15fr .8fr 1.22fr}
+#noticeViews > .notice-view-tabs:has(#noticeHidden) button {white-space:normal;line-height:1.2}

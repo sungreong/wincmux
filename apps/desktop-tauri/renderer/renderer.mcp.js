@@ -36,31 +36,77 @@
     renderTools(settings);
   }
   window.addEventListener('wincmux:languagechange', () => {
-    if (lastSettings) renderInstructions(lastSettings);
+    if (lastSettings) { renderInstructions(lastSettings); renderTools(lastSettings); }
   });
   function renderInstructions(settings) {
     const path = settings.server_path;
     const t = window.wincmuxI18n.t;
     command.textContent = path ? `codex mcp add wincmux -- node "${path}"` : t('설치된 WinCMux의 MCP 서버 경로를 확인할 수 없습니다.');
-    infoText = path ? JSON.stringify({ name: 'wincmux', transport: 'stdio', command: 'node', args: [path], tools: (settings.tools ?? []).map(tool => tool.name) }, null, 2) : '';
+    infoText = path ? JSON.stringify({ name: 'wincmux', transport: 'stdio', command: 'node', args: [path], entry:'wincmux_mode', workflow:['groups','tools','describe','run','refresh'], tools: (settings.tools ?? []).filter(tool=>!settings.disabled?.some(id=>id===tool.group||id===tool.name)).map(tool => tool.name) }, null, 2) : '';
     prompt.textContent = path ? [
       'WinCMux 로컬 MCP 서버를 현재 사용하는 에이전트의 MCP 설정에 등록해 줘.',
       '기존 MCP 서버 설정은 유지하고, 등록 후 wincmux_status로 연결을 확인해 줘.',
+      'wincmux_mode로 groups → tools → describe → run 순서로 사용하고 변경 후 refresh로 다시 확인해 줘.',
       '이 서버는 stdio로 실행되므로 고정 포트나 자동 배정 포트가 필요 없다.',
       '',
       'MCP 서버 정보:'
     ].map(line => t(line)).concat(infoText).join('\n') : t('설치된 MCP 서버 경로를 찾은 뒤 등록 프롬프트를 복사할 수 있습니다.');
     copy.disabled = infoCopy.disabled = promptCopy.disabled = !path;
   }
+  const titles={system:'시스템',windows:'창',workspaces:'워크스페이스',code_search:'코드 검색',history:'기록 및 계정',skills:'스킬',terminals:'터미널',followups:'후속 입력',media:'이미지 및 캡처'};
   function renderTools(settings) {
+    const open=new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.group));
+    const scroll=list.scrollTop;
+    const disabled=new Set(settings.disabled);
+    const grouped=new Map();
+    for(const tool of settings.tools??[]){
+      if(!grouped.has(tool.group))grouped.set(tool.group,[]);
+      grouped.get(tool.group).push(tool);
+    }
+    function toggle(target,label,locked=false){
+      const input=document.createElement('input');
+      input.type='checkbox';
+      input.dataset.target=target;
+      input.checked=!disabled.has(target);
+      input.disabled=locked;
+      input.setAttribute('aria-label',label);
+      input.addEventListener('change',async()=>{
+        if(busy){input.checked=!input.checked;return;}
+        busy=true;
+        try {
+          error.hidden=true;
+          render(await rpc('mcp.settings.save',{target,active:input.checked}));
+          list.querySelector('[data-target="'+target+'"]')?.focus({preventScroll:true});
+        }catch(cause){input.checked=!input.checked;showError(cause);}
+        finally{busy=false;}
+      });
+      return input;
+    }
     list.replaceChildren();
-    for (const tool of settings.tools ?? []) {
-      const item = document.createElement('li');
-      const name = document.createElement('code'); name.textContent = tool.name;
-      const description = document.createElement('span'); description.textContent = `${tool.label} · ${tool.description}`;
-      item.append(name, description);
+    for(const [group,items] of grouped){
+      const item=document.createElement('li');
+      const details=document.createElement('details');
+      details.dataset.group=group;
+      details.open=open.has(group);
+      const summary=document.createElement('summary');
+      const count=disabled.has(group)?0:items.filter(t=>!disabled.has(t.name)).length;
+      summary.textContent=(document.documentElement.lang==='en'?group:(titles[group]||group)+' · '+group)+'   '+count+'/'+items.length;
+      details.append(summary);
+      if(group!=='system') item.append(toggle(group,titles[group]||group));
+      for(const tool of items){
+        const row=document.createElement('label');
+        const name=document.createElement('code');
+        name.textContent=tool.name;
+        const description=document.createElement('span');
+        description.textContent=tool.label+' · '+tool.description;
+        if(group!=='system')row.append(toggle(tool.name,tool.name,disabled.has(group)));
+        row.append(name,description);
+        details.append(row);
+      }
+      item.append(details);
       list.append(item);
     }
+    list.scrollTop=scroll;
   }
   async function refresh() {
     error.hidden = true;

@@ -1,0 +1,4 @@
+interface:
+  display_name: "WinCMux MCP"
+  short_description: "Discover grouped WinCMux tools and verify actions"
+  default_prompt: "Use $wincmux-mode to check the current workspace windows and their panes."

@@ -259,6 +259,7 @@ fn list(root: &Path, p: &Value) -> Result<Value> {
         return Err("not a folder".into());
     }
     let extensions = selected_extensions(p)?;
+    let page = p["page"].as_u64().unwrap_or_default().min(500) as usize;
     let mut entries = fs::read_dir(&dir)?
         .filter(|entry| {
             entry.as_ref().map_or(true, |item| {
@@ -266,6 +267,7 @@ fn list(root: &Path, p: &Value) -> Result<Value> {
                     || extension_allowed(&item.path(), &extensions)
             })
         })
+        .skip(page * MAX_ENTRIES)
         .take(MAX_ENTRIES + 1)
         .collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by(|a, b| {
@@ -302,7 +304,9 @@ fn list(root: &Path, p: &Value) -> Result<Value> {
             }
         }
     }
-    Ok(json!({"items": items, "truncated": truncated}))
+    Ok(
+        json!({"items": items, "truncated": truncated, "page":page, "hasMore":truncated && page<500}),
+    )
 }
 
 fn search(root: &Path, p: &Value) -> Result<Value> {

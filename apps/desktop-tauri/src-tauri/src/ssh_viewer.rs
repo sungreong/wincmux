@@ -112,6 +112,10 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
     {
         return Err("원격 폴더 안의 경로를 선택하세요.".into());
     }
+    if action == "save-text" {
+        let _user = UserFile::enter(&state.user_files);
+        return crate::focus_edit::remote(state, &host, root, container, item, params).await;
+    }
     if action == "viewer-probe" {
         let paths = probe_paths(params)?;
         return probe_exec(state, &host, root, container, &paths).await;
@@ -219,15 +223,27 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
     }
     let script = match action {
         "copy-file" => {
-            let destination = params["destination"].as_str().ok_or("대상 폴더를 선택하세요.")?;
-            if item.is_empty() || item.chars().any(char::is_control) || destination.len() > 4096
-                || destination.starts_with('/') || destination.chars().any(char::is_control)
-                || destination.split('/').any(|part| matches!(part, "." | ".."))
+            let destination = params["destination"]
+                .as_str()
+                .ok_or("대상 폴더를 선택하세요.")?;
+            if item.is_empty()
+                || item.chars().any(char::is_control)
+                || destination.len() > 4096
+                || destination.starts_with('/')
+                || destination.chars().any(char::is_control)
+                || destination
+                    .split('/')
+                    .any(|part| matches!(part, "." | ".."))
             {
                 return Err("원격 폴더 안의 경로를 선택하세요.".into());
             }
-            let dest = quote(if destination.is_empty() { "." } else { destination });
-            format!(r#"{safe_path} test -f "$item" && dest=$(readlink -f -- {dest}) && test -d "$dest" && case "$dest" in "$base"|"${{base%/}}"/*) ;; *) exit 19;; esac || exit 19
+            let dest = quote(if destination.is_empty() {
+                "."
+            } else {
+                destination
+            });
+            format!(
+                r#"{safe_path} test -f "$item" && dest=$(readlink -f -- {dest}) && test -d "$dest" && case "$dest" in "$base"|"${{base%/}}"/*) ;; *) exit 19;; esac || exit 19
 name=${{item##*/}}
 tmp=$(mktemp "$dest/.wincmux-copy.XXXXXXXX") || exit 1
 trap 'rm -f -- "$tmp"' EXIT
@@ -241,10 +257,13 @@ while ! ln -T -- "$tmp" "$dest/$out" 2>/dev/null; do
   if [ "$i" -eq 1 ]; then out="$stem (copy)$ext"; else out="$stem (copy $i)$ext"; fi
   i=$((i+1))
 done
-printf '%s' "$out""#)
+printf '%s' "$out""#
+            )
         }
         "agent-skills" => {
-            let provider = params["provider"].as_str().ok_or("에이전트를 선택하세요.")?;
+            let provider = params["provider"]
+                .as_str()
+                .ok_or("에이전트를 선택하세요.")?;
             let roots = match provider {
                 "claude" => ".claude/skills .claude/commands",
                 "codex" => ".agents/skills .codex/skills",
@@ -252,16 +271,42 @@ printf '%s' "$out""#)
             };
             format!("for dir in {roots}; do [ -d \"$dir\" ] || continue; find \"$dir\" -type f \\( -name SKILL.md -o -name '*.md' \\) -exec sh -c 'for file do description=$(sed -n \"2,40p\" \"$file\" | sed -n \"s/^description:[[:space:]]*//p\" | head -n 1); printf \"%s\\\\0%s\\\\0\" \"$file\" \"$description\"; done' sh {{}} +; done")
         }
-        "files" => format!("{safe_path} cd \"$item\" && ( {} )", list_entries(false, first, last, if extension_case.is_empty() { None } else { Some(&extension_case) })),
-        "preview" => format!("{safe_path} test -f \"$item\" && head -c {} -- \"$item\"", if media_mime(item).is_some() || is_html(item) { media_limit + 1 } else { PREVIEW + 1 }),
+        "files" => format!(
+            "{safe_path} cd \"$item\" && ( {} )",
+            list_entries(
+                false,
+                first,
+                last,
+                if extension_case.is_empty() {
+                    None
+                } else {
+                    Some(&extension_case)
+                }
+            )
+        ),
+        "preview" => format!(
+            "{safe_path} test -f \"$item\" && head -c {} -- \"$item\"",
+            if media_mime(item).is_some() || is_html(item) {
+                media_limit + 1
+            } else {
+                PREVIEW + 1
+            }
+        ),
         "search" => {
             let query = params["query"].as_str().unwrap_or("");
             if query.trim().is_empty() || query.len() > 300 || query.chars().any(char::is_control) {
                 return Err("한 줄 검색어를 1~300자로 입력하세요.".into());
             }
-            let (dirs, files) = search_excludes(params["exclude"].as_str().unwrap_or(""), params["includeExcluded"] == true)?;
+            let (dirs, files) = search_excludes(
+                params["exclude"].as_str().unwrap_or(""),
+                params["includeExcluded"] == true,
+            )?;
             let dir_checks = dirs.join(" -o ");
-            let file_checks = if files.is_empty() { String::new() } else { format!(" \\( {} \\)", files.join(" -a ")) };
+            let file_checks = if files.is_empty() {
+                String::new()
+            } else {
+                format!(" \\( {} \\)", files.join(" -a "))
+            };
             let name_check = name_filter(params["pattern"].as_str().unwrap_or(""))?;
             format!("{safe_path} cd \"$item\" && find . {rule_prune}-type d \\( {dir_checks} \\) -prune -o -type f{file_checks}{extension_find}{name_check} -size -257k -exec grep -FIHinZ -m 6 -- {} {{}} + | cut -c1-1600 | head -n 151", quote(query))
         }
@@ -270,16 +315,37 @@ printf '%s' "$out""#)
             if query.is_empty() {
                 return Err("파일 이름 검색어를 1~200자로 입력하세요.".into());
             }
-            let (dirs, files) = search_excludes(params["exclude"].as_str().unwrap_or(""), params["includeExcluded"] == true)?;
-            let file_checks = if files.is_empty() { String::new() } else { format!(" \\( {} \\)", files.join(" -a ")) };
+            let (dirs, files) = search_excludes(
+                params["exclude"].as_str().unwrap_or(""),
+                params["includeExcluded"] == true,
+            )?;
+            let file_checks = if files.is_empty() {
+                String::new()
+            } else {
+                format!(" \\( {} \\)", files.join(" -a "))
+            };
             let name_check = name_filter(query)?;
             format!("{safe_path} cd \"$item\" && find . {rule_prune}-type d \\( {} \\) -prune -o -type f{file_checks}{extension_find}{name_check} -print0 | head -c {}", dirs.join(" -o "), PREVIEW)
         }
         "git-status" => format!(
-            "git rev-parse --show-prefix && git -c core.quotepath=false status --porcelain=v1 -z --no-renames --untracked-files=all -- . | sed -z -n '{first},{last}p;{last}q'"
+            r#"git rev-parse --show-prefix && git -c core.quotepath=false status --porcelain=v1 -z --no-renames --untracked-files=all -- . |
+if sed -z -n '' </dev/null 2>/dev/null; then
+    sed -z -n '{first},{last}p;{last}q'
+else
+    n=0
+    while IFS= read -r -d '' entry; do
+        n=$((n+1))
+        [ "$n" -lt {first} ] && continue
+        printf '%s\000' "$entry"
+        [ "$n" -ge {last} ] && break
+    done
+    true
+fi"#
         ),
         "git-diff" => {
-            if item.is_empty() { return Err("변경 파일을 선택하세요.".into()); }
+            if item.is_empty() {
+                return Err("변경 파일을 선택하세요.".into());
+            }
             let staged = params["staged"] == true;
             let untracked = params["untracked"] == true;
             if untracked {

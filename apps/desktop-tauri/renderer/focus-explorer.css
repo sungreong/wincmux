@@ -1,0 +1,88 @@
+.focus-explorer {
+  position: relative; display: flex; flex-direction: column; flex: none; min-width: 0; min-height: 0;
+  width: 320px; max-width: calc(100% - 160px); overflow: hidden;
+  background: var(--surface-panel); color: var(--text-primary); font: 13px var(--font-ui);
+  border-left: 1px solid var(--border-default);
+}
+.focus-explorer[hidden] { display: none !important; }
+.focus-explorer[data-side="left"] { order: -1; border-left: 0; border-right: 1px solid var(--border-default); }
+.focus-explorer.fx-overlay {
+  position: fixed; z-index: 70; width: min(360px, calc(100vw - 24px)); max-width: none;
+  box-shadow: var(--shadow-menu); border: 1px solid var(--border-strong);
+}
+.focus-explorer.fx-dragging { user-select: none; }
+
+.focus-explorer .fx-handle {
+  position: absolute; top: 0; bottom: 0; left: -3px; z-index: 2; width: 7px; cursor: col-resize; touch-action: none;
+}
+.focus-explorer[data-side="left"] .fx-handle { left: auto; right: -3px; }
+.focus-explorer .fx-handle:hover, .focus-explorer .fx-handle:focus-visible,
+.focus-explorer.fx-dragging .fx-handle { background: var(--accent); opacity: .55; outline: none; }
+
+.focus-explorer .fx-head, .focus-explorer .fx-nav {
+  display: flex; align-items: center; gap: 3px; flex: none; min-width: 0; padding: 4px 6px;
+  border-bottom: 1px solid var(--border-default);
+}
+.focus-explorer .fx-tabs { display: flex; gap: 2px; flex: 1; min-width: 0; }
+.focus-explorer button {
+  min-height: 28px; min-width: 28px; padding: 2px 7px; margin: 0; width: auto;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.focus-explorer .fx-tabs [role="tab"] { flex: 0 1 auto; min-width: 0; background: transparent; border-color: transparent; }
+.focus-explorer .fx-tabs [aria-selected="true"] { color: var(--accent); background: var(--accent-surface); border-color: var(--border-default); }
+.focus-explorer .fx-location {
+  flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  color: var(--text-secondary); font: 12px Consolas, monospace;
+}
+.focus-explorer .fx-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.focus-explorer.focus-explorer #listing, .focus-explorer.focus-explorer #preview {
+  flex: 1; min-height: 0; height: auto; margin: 0; padding: 4px 0; overflow: auto; background: var(--surface-terminal);
+}
+.focus-explorer.focus-explorer #preview { padding: 8px 10px; font: 13px/1.5 Consolas, "Malgun Gothic", monospace; }
+.focus-explorer #preview:focus { outline: none; }
+.focus-explorer #preview:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.focus-explorer #preview pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.focus-explorer #preview img { max-width: 100%; height: auto; }
+
+.focus-explorer .fx-row { display: flex; align-items: center; min-width: 0; }
+.focus-explorer .fx-row[draggable="true"] { cursor: grab; }
+.focus-explorer.focus-explorer #listing .fx-open {
+  display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; width: auto;
+  text-align: left; background: transparent; border: 0; border-radius: 0; padding: 3px 8px;
+}
+.focus-explorer.focus-explorer #listing .fx-row:hover, .focus-explorer.focus-explorer #listing .fx-row:focus-within {
+  background: var(--surface-selected);
+}
+.focus-explorer .fx-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus-explorer .fx-folder .fx-name { color: var(--accent); }
+.focus-explorer .fx-badge {
+  flex: none; min-width: 16px; text-align: center; color: var(--text-secondary); font: 12px Consolas, monospace;
+}
+.focus-explorer .fx-row[data-state="added"] .fx-badge { color: var(--success); }
+.focus-explorer .fx-row[data-state="modified"] .fx-badge { color: var(--warning); }
+.focus-explorer .fx-row[data-state="deleted"] .fx-badge, .focus-explorer .fx-row[data-state="deleted"] .fx-name {
+  color: var(--danger);
+}
+.focus-explorer.focus-explorer #listing .fx-attach {
+  flex: none; visibility: hidden; background: transparent; border: 0; padding: 0; width: 28px;
+}
+.focus-explorer.focus-explorer #listing .fx-row:is(:hover, :focus-within) .fx-attach { visibility: visible; }
+.focus-explorer .fx-pager { display: flex; gap: 4px; justify-content: center; padding: 6px; }
+.focus-explorer .fx-empty { padding: 10px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.focus-explorer .fx-error { color: var(--danger); }
+.focus-explorer .fx-retry { margin: 0 10px; }
+.focus-explorer .fx-status:not(:empty) {
+  flex: none; padding: 4px 8px; color: var(--text-secondary); border-top: 1px solid var(--border-default);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.focus-explorer .fx-diff span.add { color: var(--success); }
+.focus-explorer .fx-diff span.del { color: var(--danger); }
+.focus-explorer .fx-diff span.hunk { color: var(--accent); }
+
+@media (forced-colors: active) {
+  .focus-explorer .fx-tabs [aria-selected="true"] { border-color: Highlight; }
+  .focus-explorer .fx-handle:focus-visible { background: Highlight; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .focus-explorer .fx-handle { transition: background-color .12s; }
+}

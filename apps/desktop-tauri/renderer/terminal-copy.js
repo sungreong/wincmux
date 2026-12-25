@@ -55,53 +55,140 @@ window.wincmuxTerminalCopy = (() => {
     };
     return btn;
   }
-  function bindDragCopy(term, write, selection = term => term.getSelection()) {
+  function chooseTarget(source, raw, copy) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "selection-transfer";
+    dialog.setAttribute("data-i18n-ignore", "");
+    const title = tr("Add selection to an agent draft");
+    dialog.setAttribute("aria-label", title);
+    const heading = document.createElement("strong");
+    heading.textContent = title;
+    const status = document.createElement("div");
+    status.setAttribute("role", "status");
+    status.textContent = tr("Checking running agents…");
+    const list = document.createElement("div");
+    list.className = "transfer-targets";
+    function action(label, run) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = button.title = label;
+      button.onclick = run;
+      return button;
+    }
+    const cancel = action(tr("Cancel"), () => dialog.close());
+    dialog.append(heading, status, list, action(tr("Copy"), () => copy(raw)), cancel);
+    document.body.append(dialog);
+    dialog.onclose = () => dialog.remove();
+    dialog.showModal();
+    const failed = () => {
+      status.textContent = tr("Target unavailable or changed. Your selection is still available to copy.");
+    };
+    async function load() {
+      const rows = await source.targets();
+      if (!dialog.open) return;
+      status.textContent = rows.length ? tr("Review and edit before sending.") : tr("No other running agent in this workspace.");
+      rows.forEach((row, index) => {
+        const button = action([index+1, row.group, row.name, row.tool].filter(Boolean).join(" · "), async () => {
+          for (const item of list.children) item.disabled = true;
+          try {
+            const input = await source.select(row, () => dialog.open);
+            if (!dialog.open) return;
+            const editor = input?.editor;
+            if (!editor?.isConnected || editor.disabled || editor.readOnly || input.busy || input.shell
+              || input.attachments?.busy()) return failed();
+            const header = source.fields.filter(([,value]) => value)
+              .map(([label,value]) => tr(label) + ": " + value).join("\n");
+            dialog.close();
+            if (input.commands?.mode() === "command") input.commands.modeBar.querySelector('[value="message"]').click();
+            editor.value += (editor.value ? "\n\n" : "") + header + "\n\n" + raw;
+            editor.dispatchEvent(new Event("input", {bubbles:true}));
+            editor.setSelectionRange(editor.value.length, editor.value.length);
+            if (window.wincmuxInput.mode === "dock") editor.focus();
+            else window.wincmuxInput.open();
+            window.wincmuxInput.sync(true);
+          } catch { failed(); }
+          finally { for (const item of list.children) item.disabled = false; }
+        });
+        list.append(button);
+      });
+      if (document.activeElement === dialog.querySelector("button")) list.firstChild?.focus();
+    }
+    void load().catch(failed);
+  }
+  function bindDragCopy(term, write, selection = term => term.getSelection(), capture) {
     const host = term.element;
     const screen = host.querySelector(".xterm-screen");
     const popup = document.createElement("button");
     popup.type = "button";
     popup.popover = "manual";
     popup.className = "terminal-selection-copy";
-    popup.textContent = "복사";
+    popup.textContent = tr("Copy");
+    const transfer = document.createElement("button");
+    transfer.type = "button";
+    transfer.popover = "manual";
+    transfer.className = "terminal-selection-transfer";
+    transfer.textContent = tr("Transfer");
+    transfer.setAttribute("aria-haspopup", "dialog");
     let selected = "";
     let drag;
     let dismiss;
     function close() {
       dismiss?.abort();
       popup.remove();
+      transfer.remove();
       selected = "";
       if (closeActiveCopy === close) closeActiveCopy = null;
     }
-    function show(text, end) {
+    function show(text, end, raw, source) {
       closeActiveCopy?.();
       selected = text;
       closeActiveCopy = close;
       document.body.append(popup);
       popup.showPopover();
-      popup.style.left = Math.max(0, Math.min(end.clientX+6, innerWidth-popup.offsetWidth))+"px";
+      if (source) {
+        document.body.append(transfer);
+        transfer.showPopover();
+        transfer.onclick = () => { close(); chooseTarget(source, raw, copy); };
+      }
+      const left = Math.max(0, Math.min(end.clientX+6, innerWidth-popup.offsetWidth-transfer.offsetWidth-3));
+      popup.style.left = left+"px";
       popup.style.top = Math.max(0, end.clientY+8+popup.offsetHeight < innerHeight
         ? end.clientY+8 : end.clientY-popup.offsetHeight-6)+"px";
+      transfer.style.left = left+popup.offsetWidth+3+"px";
+      transfer.style.top = popup.style.top;
       dismiss = new AbortController();
       const options = {capture:true, signal:dismiss.signal};
       document.addEventListener("pointerdown", event => {
-        if (!popup.contains(event.target)) close();
+        if (!popup.contains(event.target) && !transfer.contains(event.target)) close();
       }, options);
       document.addEventListener("keydown", event => {
+        if (event.key === "Tab" && source) {
+          event.preventDefault();
+          event.stopPropagation();
+          (document.activeElement === popup ? transfer : document.activeElement === transfer ? popup
+            : event.shiftKey ? transfer : popup).focus();
+          return;
+        }
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
         close();
+        term.focus();
       }, options);
     }
     // Keep focus in xterm so pressing the button doesn't clear its selection.
     popup.addEventListener("mousedown", event => { event.preventDefault(); event.stopPropagation(); });
-    popup.onclick = async event => {
-      event.stopPropagation();
-      const text = selected;
-      close();
+    transfer.onmousedown = event => event.preventDefault();
+    async function copy(text) {
       if (!text) return;
       try { await write(text); notice(term, "선택한 글자를 복사했습니다."); }
       catch (error) { notice(term, String(error?.message ?? error)); }
+    }
+    popup.onclick = event => {
+      event.stopPropagation();
+      const text = selected;
+      close();
+      void copy(text);
     };
     function offset(event) {
       const rect = screen.getBoundingClientRect();
@@ -133,10 +220,12 @@ window.wincmuxTerminalCopy = (() => {
           }
         }
         const snapshot = selection(term);
+        const raw = term.getSelection();
+        const source = capture?.();
         // xterm can finalize the selection on mouseup or clear it on fresh output.
         setTimeout(() => {
           const text = snapshot || selection(term);
-          if (host.isConnected && text) show(text, end);
+          if (host.isConnected && text) show(text, end, raw || term.getSelection(), source);
         }, 0);
       };
       window.addEventListener("pointerup", up, {capture:true, signal});
@@ -144,5 +233,5 @@ window.wincmuxTerminalCopy = (() => {
       window.addEventListener("blur", () => drag.abort(), {signal});
     }, true);
   }
-  return {button, bindDragCopy};
+  return {button, bindDragCopy, chooseTarget};
 })();

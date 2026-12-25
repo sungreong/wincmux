@@ -84,7 +84,10 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
       }
       await request(commandMode ? "agent-command" : action, { text, due_at });
       attachments?.clear();
-      if (input.value === draft) input.value = "";
+      if (input.value === draft) {
+        input.value = "";
+        panel.closest?.(".remote-input-dialog[open]")?.close();
+      }
       due.value = "";
       due.hidden = true;
     } catch (error) {
@@ -98,19 +101,48 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
       syncMode();
     }
   }
+  // 입력창의 초안·첨부와 별개인 메시지 하나를 보낸다. 영수증을 요구해 셸로 돌아간 터미널은 오류로 거부된다.
+  // One owner per terminal, shared by dock, modal and floating views.
+  let epoch = 0;
+  const unresolved = new Map();
+  async function requestStandalone(text, { queue: allowQueue, confirm, intent }) {
+    if (handedOff || pending) throw Error("Terminal input is in progress. Try again.");
+    const immediate = ready === true && !items.length;
+    if (intent && intent.epoch !== epoch) return {status:"changed"};
+    const previous = intent && unresolved.get(intent.name);
+    if (previous && !intent.lookup && intent.replace !== previous.id) return {status:"unknown", intent:previous};
+    if (!intent?.lookup && !immediate && !allowQueue) return { status:"not-ready" };
+    if (!intent?.lookup && items.length >= 32) throw Error("대기 입력은 최대 32개입니다.");
+    confirm();
+    pending = true;
+    try {
+      const payload = {receipt:true};
+      if (!intent?.lookup) payload.text = text;
+      if (intent) {
+        if (!intent.lookup) unresolved.set(intent.name, intent);
+        Object.assign(payload, {requestId:intent.id, epoch, lookup:!!intent.lookup});
+      }
+      const receipt = await request("agent-submit", payload);
+      if (intent && ["pending","changed","full"].includes(receipt?.status) && unresolved.get(intent.name)?.id === intent.id) {
+        unresolved.delete(intent.name);
+      }
+      if (intent && ["unknown","changed","full"].includes(receipt?.status)) return {status:receipt.status};
+      if (intent?.lookup && receipt?.status === "pending") return {status:"accepted"};
+      if (receipt?.status !== "pending") throw Error("대기열 작업 결과를 확인하지 못했습니다. 터미널과 대기열을 확인하세요.");
+      return { status: immediate ? "sent" : "queued" };
+    } finally { pending = false; }
+  }
+  const standalone = window.wincmuxProviders.some(p => p.id === provider && p.uiEnabled !== false && p.quickRequest)
+    ? { ready: () => ready === true && !items.length, request: requestStandalone, unresolved: () => [...unresolved.values()] } : null;
   function renderQueue() {
     const active = document.activeElement;
     const focus = queue.contains?.(active) ? active.dataset : null;
     let nextFocus;
     queue.replaceChildren();
-    queueDetails.hidden = !items.length && !cancelled.count;
-    if (queueDetails.hidden) queueDetails.open = false;
-    queueSummary.textContent = cancelled.count
-      ? `Waiting input (${items.length}) · Cancelled (${cancelled.count})`
-      : `Waiting input (${items.length})`;
+    window.wincmuxQueueDisclosure(queueDetails, queueSummary, items.length, cancelled.count);
     for (const item of items) {
       const when = item.due_at ? ` · ${new Date(item.due_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}` : "";
-      const delivery = item.submitting ? "전송 중" : item.pasted ? "초안 확인" : item.paused ? "일시 정지" : "대기";
+      const delivery = item.stale ? "이전 대화 · 보류" : item.submitting ? "전송 중" : item.pasted ? "초안 확인" : item.paused ? "일시 정지" : "대기";
       const action = (label, method, applyReceipt, params = {}) => {
         const control = button(label, async () => {
           if (queueBusy.has(item.id)) return;
@@ -132,12 +164,12 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
         if (focus?.queueItem === control.dataset.queueItem && focus.queueAction === method && !control.disabled) nextFocus = control;
         return control;
       };
-      const send = !item.pasted && action("↑ 지금 보내기", "agent-send-now", receipt => {
+      const send = !item.stale && !item.pasted && action("↑ 지금 보내기", "agent-send-now", receipt => {
         if (receipt?.status !== "submitted") throw Error("대기열 작업 결과를 확인하지 못했습니다. 터미널과 대기열을 확인하세요.");
         items = items.filter(entry => entry.id !== item.id);
         report("대기 입력을 터미널에 제출했습니다. 에이전트 수신은 확인되지 않았습니다.");
       });
-      const toggle = !item.pasted && action(item.paused ? "재개" : "일시 정지", "agent-toggle", receipt => {
+      const toggle = !item.stale && !item.pasted && action(item.paused ? "재개" : "일시 정지", "agent-toggle", receipt => {
         if (typeof receipt?.paused !== "boolean") throw Error("대기열 작업 결과를 확인하지 못했습니다. 터미널과 대기열을 확인하세요.");
         items = items.map(entry => entry.id === item.id ? {...entry, paused:receipt.paused} : entry);
         report(receipt.paused ? "대기 입력을 일시 정지했습니다." : "대기 입력을 재개했습니다.");
@@ -153,7 +185,7 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
       }));
     }
     queue.append(...cancelled.rows(button));
-    if (focus?.queueAction) (nextFocus ?? (queueDetails.hidden ? input : queueSummary)).focus();
+    if (focus?.queueAction) (nextFocus ?? (queueSummary.hidden ? input : queueSummary)).focus();
   }
   const toggle = icon(button("후속 예약", () => {
     options.hidePopover();
@@ -180,7 +212,7 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
     expand.setAttribute("aria-label", expand.title);
     input.focus();
   }), "expandInput");
-  expand.className = "composer-icon-button";
+  expand.className = "composer-icon-button composer-expand";
   expand.title = "Expand input";
   expand.setAttribute("aria-label", expand.title);
   expand.setAttribute("aria-pressed", "false");
@@ -220,13 +252,23 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
   }
   panel.addEventListener("submit", event => event.preventDefault());
   input.addEventListener("keydown", event => {
-    if (!event.isComposing && event.keyCode !== 229 && event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    if (!event.altKey && !event.isComposing && event.keyCode !== 229 && event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       send("agent-submit");
     }
   });
   return {
-    panel, state,
+    panel, state, options,
+    floating: () => ({editor:input,commands,attachments,queue,error:message,label:submitLabel,busy:pending||handedOff,standalone,
+      schedule: async time=>{
+        const previous=due.value, hidden=due.hidden;
+        const date=new Date(time);
+        due.value=new Date(time-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+        due.hidden=false;
+        try { await send("agent-submit"); }
+        finally { if(input.value) {due.value=previous;due.hidden=hidden;syncMode();} }
+      },
+      submit: action => send(action==="insert"?"agent-insert":"agent-submit")}),
     handoff() {
       handedOff = true;
       state.remove();
@@ -251,6 +293,10 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
       state.title = value.hook?.received
         ? `${window.wincmuxProviders.find(p => p.id === value.hook.provider)?.label ?? value.hook.provider} 훅 수신 · ${value.hook.count}회 · 최근 ${value.hook.last_event}`
         : value.source === "pattern" && value.state === "done" ? "터미널에서 작업 완료를 감지했습니다." : "훅 수신 전 · 터미널 출력으로 상태를 감지합니다.";
+      if (value.request_epoch != null && value.request_epoch !== epoch) {
+        epoch = value.request_epoch;
+        unresolved.clear();
+      }
       items = value.queue ?? [];
       ready = value.terminal_ready === true && value.terminal_prompt_empty === true;
       syncMode();

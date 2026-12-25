@@ -100,7 +100,9 @@
   async function refreshQueue(options = {}) {
     const target = queue();
     const sessionId = target?.dataset.sessionId;
+    const details = document.getElementById("localQueueDetails");
     const request = ++queueRequest;
+    if (details && details.dataset.session !== sessionId) details.hidden = true;
     if (!sessionId) { if (target) { target.hidden = true; target.replaceChildren(); } return; }
     try {
       const { items = [] } = await rpc('followup.list', { session_id: sessionId, queue_only: true });
@@ -133,6 +135,7 @@
       const cancelled = cancelledFor(sessionId);
       target.replaceChildren();
       target.hidden = !visible.length && !cancelled.count;
+      if (details) window.wincmuxQueueDisclosure(details, details.querySelector("summary"), visible.length, cancelled.count, sessionId);
       for (const item of visible) {
         const status = document.createElement('strong'); status.textContent = `${statuses[item.status] ?? item.status} · ${item.delivery_mode === 'at_time' ? dueLabel(item) : modeLabel(item)}`;
         if (item.delivery_mode === 'at_time') status.title = `예약 시각: ${dueLabel(item)}`;
@@ -155,6 +158,7 @@
           cancel: action('followup.cancel'), paused
         } : {};
         const row = window.wincmuxQueueRow({ className: 'pane-followup-queue-row', status, preview: item.prompt, name: item.prompt, ...actions });
+        row.dataset.queueId = item.id;
         if (item.result) {
           const detail = document.createElement('small'); detail.textContent = item.result;
           row.append(detail);
@@ -181,12 +185,18 @@
         const control = document.createElement('button'); control.textContent = label; control.addEventListener('click', click); return control;
       }));
     } catch (err) {
-      if (request === queueRequest) { target.hidden = false; target.textContent = `예약 목록을 읽지 못했습니다: ${err.message ?? err}`; }
+      if (request === queueRequest) {
+        if (details) window.wincmuxQueueDisclosure(details, details.querySelector("summary"), 1, 0, sessionId);
+        target.hidden = false;
+        target.textContent = `예약 목록을 읽지 못했습니다: ${err.message ?? err}`;
+      }
     }
   }
   function bindComposer(paneId, sessionId) {
     const target = queue();
     if (!target || (target.dataset.paneId === paneId && target.dataset.sessionId === sessionId)) return;
+    target.replaceChildren();
+    target.hidden = true;
     delete target.dataset.whenReady;
     target.dataset.paneId = paneId ?? '';
     target.dataset.sessionId = sessionId ?? '';

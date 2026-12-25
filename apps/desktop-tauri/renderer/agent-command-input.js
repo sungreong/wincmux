@@ -385,6 +385,7 @@
     refresh();
     return {
       panel, modeBar,
+      choices: () => Array.from(saved.options).filter(o=>o.value).map(o=>({value:o.value,label:o.textContent,group:o.parentElement.label})),
       mode: () => active ? mode.value : "message",
       provider: () => provider.value,
       reload: () => refresh(saved.value),

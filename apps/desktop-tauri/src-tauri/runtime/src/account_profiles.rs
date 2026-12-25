@@ -104,3 +104,27 @@ pub fn shell_prefix(value: &Value) -> Result<String, String> {
     }
     Ok(script)
 }
+
+pub(crate) fn run_probe(mut probe: std::process::Command) -> crate::store::Result<Value> {
+    probe
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .stdin(std::process::Stdio::null());
+    let mut child = probe.spawn()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if !status.success() {
+                return Err("로그인 상태를 확인하지 못했습니다.".into());
+            }
+            let output = child.wait_with_output()?;
+            return Ok(serde_json::from_slice(&output.stdout)?);
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("로그인 상태 확인 시간이 초과되었습니다.".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+}

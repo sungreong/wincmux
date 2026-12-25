@@ -53,7 +53,7 @@ module.exports = async function annotate(page, mode) {
       await hidden();
     }
   }
-  const preview="dialog[open]:has(.image-preview-head)";
+  const preview="dialog[open]:has(> .image-preview-head)";
   await checkLayout(preview,"preview");
   const bilingual=require("./image-language-ui.cjs");
   await bilingual(page,preview,["Crop","Compress","Draw on image","Close"],async()=>{

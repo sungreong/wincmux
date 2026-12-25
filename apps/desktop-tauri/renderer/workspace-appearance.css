@@ -1,0 +1,89 @@
+.wa-form {display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.wa-form :is(button,select,input) {font:inherit;min-width:0;max-width:100%}
+.wa-form :is(button,select,input:not([type=text])) {cursor:pointer}
+.wa-scope,.wa-actions,.wa-colors,.wa-override,.wa-fields label {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.wa-scope,.wa-actions {justify-content:space-between}
+.wa-form :is(select,input[type=text],.wa-actions button) {min-height:32px;background:var(--surface-control);border:1px solid var(--border-strong);border-radius:5px;color:var(--text-primary);padding:4px 10px}
+.wa-form .wa-actions button[type=submit] {background:var(--accent);border-color:transparent;color:var(--text-on-accent);font-weight:600;padding-inline:18px}
+.wa-form .wa-actions button:hover {filter:brightness(1.14)}
+.wa-form fieldset {display:grid;gap:14px;margin:0;min-width:0;border:0;padding:0}
+.wa-form fieldset:disabled {opacity:.5}
+.wa-form legend {font-size:12px;color:var(--text-secondary);margin-bottom:7px;padding:0}
+.wa-preview {background:var(--surface-input);padding:7px;border:1px solid var(--border-default);border-radius:8px}
+.wa-sample {display:flex;align-items:center;padding:4px 10px;gap:7px;min-width:0;min-height:32px;text-align:left}
+.wa-sample .wa-name {margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wa-options {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#terminalRendererDialog .wa-option {
+  background:var(--surface-control);color:var(--text-secondary);padding:6px 8px;display:grid;
+  grid-template-columns:auto minmax(0,1fr);align-items:center;gap:3px 6px;text-align:left;
+  border:1px solid var(--border-default);border-radius:6px;font-size:12px;line-height:16px;
+}
+#terminalRendererDialog .wa-option:hover {border-color:var(--border-strong)}
+#terminalRendererDialog .wa-option[aria-pressed=true] {border-color:var(--accent);color:var(--text-primary);background:var(--accent-surface)}
+#terminalRendererDialog .wa-option[value=classic] {grid-column:1/-1;grid-template-columns:auto minmax(0,1fr) minmax(82px,31%)}
+.wa-option b {color:var(--accent)}
+.wa-option .wa-sample {grid-column:1/-1;min-height:21px;padding:2px 7px;font-size:11px;color:var(--text-primary);pointer-events:none}
+.wa-option[value=classic] .wa-sample {grid-column:3}
+.wa-option .wa-sample svg {width:13px;height:13px}
+.wa-style-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wa-colors {gap:7px}
+.wa-swatches {display:flex;flex-wrap:wrap;gap:3px}
+#terminalRendererDialog button.wa-swatch {background:var(--swatch);padding:0;border:3px solid var(--surface-panel);border-radius:50%;width:25px;height:25px;min-height:0;min-width:0}
+#terminalRendererDialog button.wa-swatch[aria-pressed=true] {box-shadow:0 0 0 1px var(--text-primary)}
+.wa-form input[type=color] {width:32px;height:32px;padding:0;border:0;background:transparent}
+.wa-form input[type=text] {width:88px;padding:4px 6px;font:13px Consolas,monospace}
+.wa-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px}
+.wa-fields input[type=range] {flex:1;width:55px}
+.wa-fields output {color:var(--text-secondary);font-variant-numeric:tabular-nums;min-width:34px}
+.wa-fields select {margin-left:auto}
+.wa-form input {accent-color:var(--accent)}
+.wa-form input[type=checkbox] {width:16px;height:16px}
+.wa-feedback {font-size:12px;color:var(--accent)}
+.wa-feedback:empty {display:none}
+.wa-actions {border-top:1px solid var(--border-default);padding:10px 0;position:sticky;bottom:-20px;background:var(--surface-panel);z-index:1}
+@media(max-width:680px){
+  .wa-actions {bottom:-14px;gap:6px}
+  .wa-actions button {flex:1}
+  .wa-fields {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:460px){.wa-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* A shared selection treatment for actual rows and the settings previews. */
+.wa-folder {color:var(--text-secondary);align-items:center;flex:none;pointer-events:none}
+#workspaceList .wa-folder,.wa-sample .wa-folder {display:none}
+#workspaceList .wa-row[data-folders=true] .wa-folder,.wa-sample[data-folders=true] .wa-folder {display:inline-flex}
+#environmentTabs .wa-row[data-folders=false] .wa-folder {display:none}
+.wa-sample[data-look=classic] {background:var(--surface-selected);box-shadow:inset 2px 0 var(--accent);border-radius:7px}
+:is(#workspaceList,#environmentTabs,.wa-form) .wa-row:not([data-look=classic]):is(.active,:has(>button:first-child[aria-pressed=true])) {
+  --wa-fill:color-mix(in srgb,var(--wa-color) var(--wa-strength),transparent);
+  position:relative;border-radius:var(--wa-radius);background:var(--wa-bg,transparent);box-shadow:var(--wa-shadow,none);
+}
+:is(#workspaceList,#environmentTabs,.wa-form) .wa-row:not([data-look=classic]):is(.active,:has(>button:first-child[aria-pressed=true]))::before {content:none}
+:is(#workspaceList,#environmentTabs,.wa-form) .wa-row:is(.active,:has(>button:first-child[aria-pressed=true])) .wa-name {
+  font-weight:var(--wa-weight);color:var(--wa-title,var(--text-primary));
+}
+.wa-row[data-look=A] {--wa-bg:var(--wa-fill);--wa-title:var(--wa-ink)}
+:is(#workspaceList,#environmentTabs,.wa-form) .wa-row[data-look=B]:is(.active,:has(>button:first-child[aria-pressed=true]))::before {content:"";position:absolute;top:50%;left:0;transform:translateY(-50%);height:16px;width:3px;border-radius:2px;background:var(--wa-ink)}
+.wa-row[data-look=C],.wa-row[data-look=G] {--wa-bg:var(--wa-fill)}
+.wa-row[data-look=C]:is(.active,:has(>button:first-child[aria-pressed=true])) .wa-name::before {content:"✓";color:var(--wa-ink);margin-inline-end:6px}
+.wa-row[data-look=D] {--wa-bg:linear-gradient(90deg,var(--wa-fill),transparent);--wa-title:var(--wa-ink)}
+.wa-row[data-look=D]:is(.active,:has(>button:first-child[aria-pressed=true])) .wa-name::before {content:"";display:inline-block;width:6px;height:6px;vertical-align:middle;border-radius:50%;background:var(--wa-color);margin-right:6px}
+.wa-row[data-look=E] {--wa-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wa-color) calc(48% + var(--wa-strength)),transparent);--wa-bg:color-mix(in srgb,var(--wa-color) calc(var(--wa-strength)*.4),transparent)}
+.wa-row[data-look=F] {--wa-title:var(--wa-ink)}
+.wa-row[data-look=F]:is(.active,:has(>button:first-child[aria-pressed=true])) .wa-name {text-decoration:underline;text-decoration-color:var(--wa-color);text-underline-offset:2px}
+:is(#workspaceList,#environmentTabs,.wa-form) .wa-row[data-look=G]:is(.active,:has(>button:first-child[aria-pressed=true])) :is(.wa-folder svg,svg.wa-folder) {color:var(--wa-ink);fill:currentColor}
+.wa-row[data-look=H] {--wa-title:var(--wa-ink)}
+.wa-row[data-look=H]:is(.active,:has(>button:first-child[aria-pressed=true])) :is(.wa-text,.environment-label) {background:var(--wa-fill);padding:2px 5px;border-radius:min(var(--wa-radius),5px)}
+.wa-row[data-look=I] {--wa-bg:color-mix(in srgb,var(--wa-light) calc(64% + var(--wa-strength)),white);--wa-title:#101923}
+:is(#workspaceList,#environmentTabs) .wa-row[data-look=I]:is(.active,:has(>button:first-child[aria-pressed=true])) :is(.ws-path,.environment-location,.ws-index,.ws-favorite-btn,.ws-actions-toggle,.icon-control,.wa-folder) {color:#303945}
+@media(forced-colors:active){.wa-row.active,.wa-row:has(>button:first-child[aria-pressed=true]),.wa-option[aria-pressed=true],.wa-swatch[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}}
+
+:is(#workspaceList,#environmentTabs,.wa-form) .wa-row[data-custom-classic]:is(.active,:has(>button:first-child[aria-pressed=true])) {
+  background:color-mix(in srgb,var(--wa-color) var(--wa-strength),var(--surface-panel));
+  border-radius:var(--wa-radius);
+  box-shadow:inset 3px 0 var(--wa-color);
+}
+:is(#workspaceList,#environmentTabs) .wa-row[data-custom-classic]:is(.active,:has(>button:first-child[aria-pressed=true]))::before {content:none}
+.wa-actions .wa-reset[hidden]+button {margin-left:auto}
+.wa-form input:invalid {border-color:#f29a92}
+.wa-form input[type=range] {min-height:26px}

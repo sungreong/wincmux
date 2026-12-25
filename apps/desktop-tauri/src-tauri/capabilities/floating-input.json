@@ -1,0 +1,6 @@
+{
+  "identifier": "floating-input",
+  "description": "Receive targeted input state and submit receipts.",
+  "windows": ["floating-input"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

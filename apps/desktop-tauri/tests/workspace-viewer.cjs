@@ -370,7 +370,7 @@ ${action}
 async function verifyProfileRenewal(cdp) {
   await cdp.eval(`(() => {
     const key = (...parts) => "wincmux.accounts.v1." + JSON.stringify(parts);
-    window.renewalTest = { ctx: {scope:"renewal-fixture", workspace:"first"}, calls:0, usage:{state:"ok"}, offset:0 };
+    window.renewalTest = { ctx: {scope:"renewal-fixture", workspace:"first"}, calls:0, signedOut:false, offset:0 };
     const fixture = window.renewalTest;
     const realNow = Date.now;
     Date.now = () => realNow() + fixture.offset;
@@ -382,20 +382,18 @@ async function verifyProfileRenewal(cdp) {
       {id:"demo",name:"Work",expected:"profile@example.test",identityChecked:true}
     ]));
     window.wincmuxAccounts.watchRenewal(() => fixture.ctx, (_ctx, tool, id, usage) => {
+      if (tool !== "claude" || id !== "demo") return {state:"signed_out"};
       fixture.calls++;
-      return usage ? fixture.usage : {authenticated:true,email:"profile@example.test"};
+      return fixture.signedOut ? {state:"signed_out"} : {authenticated:true,email:"profile@example.test"};
     }, fixture.trigger);
   })()`);
   const read = code => cdp.eval(`(() => {const f=renewalTest;return (${code})})()`);
   const trigger = code => cdp.eval(`(() => {const f=renewalTest;${code};window.dispatchEvent(new Event("wincmux-profile-context"))})()`);
-  await until(() => read('f.calls === 2 && localStorage.getItem(f.record)'), 'first profile check with manager closed');
+  await until(() => read('f.calls === 1 && localStorage.getItem(f.record)'), 'first profile check with manager closed');
   await trigger('f.ctx.workspace="second"');
   await sleep(100);
-  assert.equal(await read('f.calls'), 2, 'a project switch in the same account scope does not recheck');
-  await trigger('f.offset+=1800001; f.usage={state:"limited",retry_after:600}');
-  await until(() => read('f.calls === 4 && JSON.parse(localStorage.getItem(f.record)).next - Date.now() > 550000'), 'rate limit respects Retry-After');
-  assert.equal(await read('f.trigger.querySelector(".account-renewal-badge").hidden'), true);
-  await trigger('f.offset+=600001; f.usage={state:"expired"}');
+  assert.equal(await read('f.calls'), 1, 'a project switch in the same account scope does not recheck');
+  await trigger('f.offset+=1800001; f.signedOut=true');
   await until(() => read('!f.trigger.querySelector(".account-renewal-badge").hidden && document.querySelector(".ui-toast[data-severity=warning]:popover-open")?.textContent.includes("Work")'), 'confirmed expiry opens warning and updates badge');
   if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
     const screenshot = await cdp.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
@@ -403,11 +401,11 @@ async function verifyProfileRenewal(cdp) {
   }
   await cdp.eval('document.querySelector(".ui-toast button").click()');
   await trigger('f.offset+=1800001');
-  await until(() => read('f.calls === 8'), 'expiry rechecked on schedule');
+  await until(() => read('f.calls === 3'), 'expiry rechecked on schedule');
   assert.equal(await read('Boolean(document.querySelector(".ui-toast:popover-open"))'), false, 'known expiry does not repeat its toast');
-  await trigger('f.offset+=1800001; f.usage={state:"ok"}');
+  await trigger('f.offset+=1800001; f.signedOut=false');
   await until(() => read('f.trigger.querySelector(".account-renewal-badge").hidden'), 'healthy profile clears badge');
-  console.log('Profile polling deduplicated project switches, honored rate limiting, and notified only on confirmed expiry.');
+  console.log('Profile polling deduplicated project switches, and notified only on confirmed sign-out.');
 }
 
 async function run() {
@@ -500,6 +498,10 @@ async function run() {
     console.log('viewer test: bootstrap');
     const ws = await cdp.eval(`rpc('workspace.create',${JSON.stringify({ name: 'Viewer test', path: project, backend: 'custom' })})`);
     await cdp.eval(`loadWorkspaces().then(()=>switchWorkspace(${JSON.stringify(ws.workspace.id)}))`);
+    if (process.argv.includes('--profile-renewal')) {
+      await verifyProfileRenewal(cdp);
+      return;
+    }
     if (process.argv.includes('--web-preview')) {
       await verifyProfileRenewal(cdp);
       await verifyWebPreview(cdp, project, port, child);

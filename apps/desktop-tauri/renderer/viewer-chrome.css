@@ -3,6 +3,23 @@
 .workspace-viewer-find span { min-width: 40px; text-align: right; color: var(--text-secondary); font-size: 11px; }
 
 .workspace-viewer-find[hidden] {display:none;}
+#viewerEditFile[hidden] { display: none; }
+#viewerEditFile { flex: none; min-height: 28px; padding: 2px 8px; color: var(--accent); }
+dialog.viewer-editor-dialog {
+  width: min(940px, 94vw); height: min(800px, 90vh); box-sizing: border-box;
+  margin: auto; padding: 12px; border-radius: 8px; border: 1px solid var(--border-strong);
+  background: var(--surface-panel); color: var(--text-primary);
+}
+dialog.viewer-editor-dialog[open] { display: flex; flex-direction: column; gap: 8px; }
+.viewer-editor-dialog::backdrop { background: rgb(0 0 0 / 52%); }
+.viewer-editor-dialog > strong {
+  flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font: 13px/22px var(--font-mono, monospace); user-select: text;
+}
+.viewer-editor-dialog > div { flex: 1; min-height: 0; }
+.viewer-selection-actions:not([hidden]) { display:flex; gap:4px; }
+.viewer-selection-actions button { padding-inline:8px; white-space:nowrap; }
+.viewer-selection-actions button:last-child { color:var(--accent); }
 /* File viewer chrome (local, SSH, Docker): top tabs, toolbars, search and preview header.
    Quiet macOS-style hierarchy: hairline dividers, neutral controls, one strong selection and focus. Tree rows and file icons live elsewhere. */
 .workspace-viewer, .viewer { --chrome-h: 28px; --chrome-radius: 6px; }

@@ -46,6 +46,10 @@ async function connect(port, child, matches = () => true) {
   const requests = new Map();
   socket.addEventListener("message", ({ data }) => {
     const packet = JSON.parse(data);
+    if (process.env.WINCMUX_TEST_TRACE && packet.method === "Runtime.exceptionThrown") {
+      const details = packet.params.exceptionDetails;
+      console.error(details.exception?.description || details.exception?.value || details.text, details.stackTrace?.callFrames?.slice(0,5));
+    }
     requests.get(packet.id)?.(packet);
   });
   async function request(method, params, timeoutMs = 20000) {

@@ -96,7 +96,30 @@ async function run() {
     await until(() => cdp.eval('!document.getElementById("terminalPromptFollowup").disabled'), 'composer follow-up button');
     assert.equal(await cdp.eval(`state.paneCards.get(${JSON.stringify(pane)}).querySelector('.pane-header .pane-followup-btn')`), null);
     assert.equal(await cdp.eval('document.getElementById("terminalPromptFollowup").closest(".pane-composer")?.parentElement.dataset.paneId'), pane);
-    await cdp.request('Emulation.setDeviceMetricsOverride', { width: 1178, height: 760, deviceScaleFactor: 1, mobile: false });
+    assert.equal(await cdp.eval(`(() => {
+      const toggle = document.getElementById("inputPlacement");
+      const card = state.paneCards.get(state.selectedPaneId);
+      const host = card.querySelector(".pane-terminal-host");
+      const height = host.offsetHeight;
+      toggle.value="modal"; toggle.dispatchEvent(new Event("change"));
+      const button = card.querySelector(".open-terminal-input");
+      const taller = host.offsetHeight > height && button.offsetWidth >= 30;
+      button.click();
+      const editor = document.getElementById("terminalPromptText");
+      editor.value = "보관할 초안";
+      editor.dispatchEvent(new Event("input"));
+      return taller && editor.closest("dialog")?.open && document.activeElement === editor;
+    })()`), true, "undocking frees terminal space and opens a focused modal");
+    await cdp.eval('document.getElementById("terminalPromptClose").click()');
+    await until(() => cdp.eval('document.activeElement?.classList.contains("xterm-helper-textarea")'), "terminal focus after closing modal");
+    assert.equal(await cdp.eval(`(() => {
+      window.wincmuxInput.change("dock");
+      const editor = document.getElementById("terminalPromptText");
+      const restored = editor.value === "보관할 초안" && editor.offsetHeight > 0;
+      editor.value = "";
+      editor.dispatchEvent(new Event("input"));
+      return restored;
+    })()`), true, "draft survives re-docking");
     const toolbarMetrics = await cdp.eval('(() => { const t=document.querySelector(".toolbar"); return {height:t.getBoundingClientRect().height,width:t.clientWidth,scrollWidth:t.scrollWidth,wrap:getComputedStyle(t).flexWrap}; })()');
     assert(toolbarMetrics.scrollWidth <= toolbarMetrics.width + 1, `toolbar stays within the viewport: ${JSON.stringify(toolbarMetrics)}`);
     assert.equal(await cdp.eval('document.getElementById("terminalPromptBtn")'), null, 'toolbar has no duplicate input button');
@@ -122,6 +145,23 @@ async function run() {
     await until(() => cdp.eval(`rpc('followup.list',{session_id:${JSON.stringify(sid)}}).then(r=>r.items.length===1 && r.items[0].status==='pending')`), 'UI reservation without hook');
     await until(() => cdp.eval(`${panel}.hidden && document.querySelector('#terminalFollowupQueue:not([hidden]) .pane-followup-queue-row')?.textContent.includes('UI no-hook reservation')`), 'inline queue after panel closes');
     assert.equal(await cdp.eval('document.getElementById("terminalFollowupQueue").getBoundingClientRect().height <= 62'), true, 'queue strip has a bounded height');
+    await cdp.eval('window.wincmuxInput.change("float")');
+    const floating=await connect(port,child,p=>p.url.includes("floating-input.html"));
+    try {
+      await until(()=>floating.eval('!!document.querySelector("#queue .row button")'),"floating queue");
+      await floating.eval('document.querySelector("#queue .row button:nth-of-type(2)").click()');
+      await until(()=>cdp.eval(`rpc("followup.list",{session_id:${JSON.stringify(sid)}}).then(r=>r.items[0]?.status==="paused")`),"pause from floating");
+      await until(()=>floating.eval('document.querySelector("#queue .row button:nth-of-type(2)")?.title.includes("재개")'),"resume available");
+      await floating.eval('document.querySelector("#queue .row button:nth-of-type(2)").click()');
+      await until(()=>cdp.eval(`rpc("followup.list",{session_id:${JSON.stringify(sid)}}).then(r=>r.items[0]?.status==="pending")`),"resume from floating");
+      await floating.eval('document.querySelector("#mode").click()');
+      await until(()=>floating.eval('!document.querySelector("#choices").hidden && document.querySelector("#choices").options.length>1'),"quick commands");
+      await floating.eval('document.querySelector("#mode").click()');
+      await until(()=>floating.eval('document.querySelector("#choices").hidden'),"message mode");
+      fs.writeFileSync(path.join(root,"artifacts","terminal-input","floating-queue.png"),Buffer.from((await floating.request("Page.captureScreenshot",{format:"png"})).data,"base64"));
+      await floating.eval('document.querySelector("#dock").click()');
+      await until(()=>cdp.eval('document.getElementById("terminalPromptText").offsetHeight>0'),"dock with queue");
+    }finally{floating.close();}
     await cdp.eval(`rpc('session.write',{session_id:${JSON.stringify(sid)},data:'#finish#'})`);
     await until(() => cdp.eval(`state.agentStates.get(${JSON.stringify(sid)})?.terminal_completed_count > 0`), 'rendered completion').catch(async error => {
       throw Error(`${error.message}; agent=${JSON.stringify(await cdp.eval(`rpc('agent.list')`))}; tail=${JSON.stringify(await cdp.eval(`rpc('session.tail',{session_id:${JSON.stringify(sid)}})`))}; ui=${JSON.stringify(await cdp.eval(`state.agentStates.get(${JSON.stringify(sid)})`))}`);
@@ -168,7 +208,7 @@ async function run() {
     await until(() => cdp.eval(`rpc('followup.list',{session_id:${JSON.stringify(sid)}}).then(r=>r.items.find(i=>i.prompt==='Timed UI reservation')?.status==='sent')`), 'timed follow-up sent now');
     await until(() => cdp.eval(`rpc('session.tail',{session_id:${JSON.stringify(sid)}}).then(r=>r.output.includes(${JSON.stringify('RECEIVED:' + Buffer.from('Timed UI reservation').toString('base64'))}))`), 'forced follow-up input reached terminal');
     await cdp.eval('document.getElementById("mcpSettingsBtn").click()');
-    await until(() => cdp.eval('document.querySelectorAll("#mcpSettingsTools li").length>=13'), 'MCP tool list');
+    await until(() => cdp.eval('document.querySelectorAll("#mcpSettingsTools details label").length>=13'), 'MCP tool list');
     assert.equal(path.basename(await cdp.eval('document.getElementById("mcpDevelopmentFolder").value')), 'WinCMux MCP Development');
     assert.match(await cdp.eval('document.getElementById("mcpNodeRequirement").textContent'), /Node\.js.*node --version/);
     await cdp.eval(`(()=>{document.getElementById('mcpDevelopmentFolder').value=${JSON.stringify(root)};document.getElementById('mcpDevelopmentSave').click()})()`);
@@ -209,7 +249,7 @@ async function run() {
       force: true, cmd: 'powershell.exe', args: ['-NoLogo', '-NoProfile'], cwd: temp, focusTerm: false
     })})`);
     const quote = value => "'" + value.replaceAll("'", "''") + "'";
-    const launch = `& ${quote(claude)} ${quote(path.join(__dirname, 'terminal-followup-fixture.cjs'))} --startup-claude --defer-startup\r`;
+    const launch = `& ${quote(claude)} ${quote(path.join(__dirname, 'terminal-followup-fixture.cjs'))} --startup-claude --defer-startup --slow-paste\r`;
     const claudeCall = (method, params = {}) => cdp.eval(`rpc(${JSON.stringify(method)},${JSON.stringify({ session_id: claudeSid, ...params })})`);
     const claudeState = async () => (await claudeCall('agent.list')).items.find(item => item.session_id === claudeSid);
     const claudeOutput = async () => (await claudeCall('session.tail')).output;
@@ -236,7 +276,7 @@ async function run() {
       'pending', 'explicit completion reservation keeps waiting');
     const codexSid = await cdp.eval(`startSessionForPane(${JSON.stringify(pane)},${JSON.stringify({
       force: true, hookPromptChecked: true, cmd: agent,
-      args: [path.join(__dirname, 'terminal-followup-fixture.cjs'), '--osc-codex', '--no-shortcut-footer'], cwd: temp, focusTerm: false
+      args: [path.join(__dirname, 'terminal-followup-fixture.cjs'), '--osc-codex', '--no-shortcut-footer', '--slow-paste'], cwd: temp, focusTerm: false
     })})`);
     const codexCall = (method, params = {}) => cdp.eval(`rpc(${JSON.stringify(method)},${JSON.stringify({ session_id: codexSid, ...params })})`);
     const codexReceipt = async prompt => (await codexCall('session.tail')).output.includes('RECEIVED:' + Buffer.from(prompt).toString('base64'));
@@ -261,12 +301,19 @@ async function run() {
     const dismissible = await codexCall('followup.schedule', { prompt:'Recoverable draft failure', delivery_mode:'when_ready' });
     assert.equal((await codexCall('followup.send_now', {id:dismissible.id})).status, 'failed');
     await until(() => cdp.eval(`document.getElementById('terminalFollowupQueue').textContent.includes('Recoverable draft failure')`), 'failed item is recoverable');
+    await until(() => cdp.eval(`[...document.querySelectorAll('#terminalFollowupQueue button')].some(button=>button.textContent==='지우기')`), 'failed row actions rendered');
     await cdp.eval(`[...document.querySelectorAll('#terminalFollowupQueue button')].find(button=>button.textContent==='지우기').click()`);
     await until(async () => !(await codexCall('followup.list', {queue_only:true})).items.length, 'failed item dismissed explicitly');
+    await codexCall('session.write', {data:'#finish#'});
+    const interrupted = await codexCall('followup.schedule', {prompt:'Codex UI second interrupted', delivery_mode:'when_ready'});
+    const interruptedState = async () => (await codexCall('followup.list')).items.find(item => item.id === interrupted.id)?.status;
+    await until(async () => await interruptedState() === 'claimed', 'queued paste started');
+    await codexCall('session.write', {data:'manual edit'});
+    await until(async () => await interruptedState() === 'failed', 'manual typing cancels automatic Enter');
+    assert.equal((await codexCall('session.tail')).output.includes('RECEIVED:' + Buffer.from('Codex UI second interruptedmanual edit').toString('base64')), false);
     console.log('Per-pane follow-up panel, session binding, both delivery modes, and hook-free scheduling UI passed.');
   } finally {
     if (cdp) {
-      await cdp.request('Emulation.clearDeviceMetricsOverride').catch(() => {});
       await cdp.eval("rpc('runtime.shutdown_all',{confirmed:true})").catch(() => {});
       cdp.close();
     }

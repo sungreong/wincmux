@@ -60,6 +60,8 @@ struct LiveSession {
     history_acks: SubmissionAcks,
     /// PTY output offset just before the latest Enter, for hook-observed prompts.
     last_enter: Option<(usize, Instant)>,
+    // While waiting for a queued paste, direct keyboard input revokes auto-Enter.
+    paste_interrupted: Option<bool>,
 }
 
 #[derive(Default)]
@@ -285,6 +287,12 @@ impl Core {
                 };
                 let tools: Value =
                     serde_json::from_str(include_str!("../../../../../bridge/mcp/tools.json"))?;
+                let disabled = {
+                    let db = self.db.lock().unwrap();
+                    let mut stmt = db.prepare("SELECT target FROM mcp_disabled ORDER BY target")?;
+                    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+                    rows.collect::<rusqlite::Result<Vec<_>>>()?
+                };
                 let server_path = std::env::current_exe()?
                     .parent()
                     .map(|dir| dir.join("mcp/server.cjs"))
@@ -296,10 +304,26 @@ impl Core {
                     })
                     .map(|path| path.to_string_lossy().into_owned());
                 Ok(
-                    json!({"enabled":enabled,"transport":"stdio","tools":tools,"server_path":server_path,"development_folder":development_folder}),
+                    json!({"enabled":enabled,"transport":"stdio","tools":tools,"disabled":disabled,"server_path":server_path,"development_folder":development_folder}),
                 )
             }
             "mcp.settings.save" => {
+                if let Some(target) = p["target"].as_str() {
+                    let active = p["active"].as_bool().ok_or("active is required")?;
+                    let tools: Vec<Value> =
+                        serde_json::from_str(include_str!("../../../../../bridge/mcp/tools.json"))?;
+                    if !tools.iter().any(|t| {
+                        t["group"] != "system" && (t["name"] == target || t["group"] == target)
+                    }) {
+                        return Err("Unknown or reserved MCP target".into());
+                    }
+                    let sql = if active {
+                        "DELETE FROM mcp_disabled WHERE target=?1"
+                    } else {
+                        "INSERT OR IGNORE INTO mcp_disabled(target) VALUES(?1)"
+                    };
+                    self.db.lock().unwrap().execute(sql, [target])?;
+                }
                 if let Some(enabled) = p["enabled"].as_bool() {
                     self.db
                         .lock()
@@ -317,7 +341,10 @@ impl Core {
                         [configured],
                     )?;
                 }
-                if p["enabled"].as_bool().is_none() && p["development_folder"].as_str().is_none() {
+                if p["target"].as_str().is_none()
+                    && p["enabled"].as_bool().is_none()
+                    && p["development_folder"].as_str().is_none()
+                {
                     return Err("enabled or development_folder is required".into());
                 }
                 let result = self.rpc("mcp.settings.get", json!({}))?;
@@ -501,6 +528,9 @@ impl Core {
                         state["workspace_id"] = json!(live.terminal.workspace);
                         state["account_profiles"] = live.account_profiles.clone();
                         if check_process
+                            && p["process_workspace_id"]
+                                .as_str()
+                                .is_none_or(|id| id == live.terminal.workspace.as_str())
                             && p["process_session_id"]
                                 .as_str()
                                 .is_none_or(|id| id == sid.as_str())
@@ -892,21 +922,8 @@ impl Core {
                 {
                     return Err("Unknown profile provider".into());
                 }
-                if tool == "cursor-agent" && p["usage"] == true {
-                    return Ok(json!({"state":"dashboard"}));
-                }
                 let mut probe = crate::terminal::hidden_command("powershell.exe");
-                probe.args([
-                    "-NoLogo",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    if p["usage"].as_bool() == Some(true) {
-                        include_str!("account_usage.ps1")
-                    } else {
-                        include_str!("account_status.ps1")
-                    },
-                ]);
+                probe.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
                 let mut selected_profile = None;
                 for (key, path) in crate::account_profiles::local(&p["account_profiles"])? {
                     if key == "CURSOR_CONFIG_DIR" && tool != "cursor-agent" {
@@ -932,37 +949,23 @@ impl Core {
                         ))?,
                     );
                 }
-                probe
-                    .env("WINCMUX_PROBE_TOOL", tool)
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::null())
-                    .stdin(std::process::Stdio::null());
-                let mut child = probe.spawn()?;
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
-                loop {
-                    if let Some(status) = child.try_wait()? {
-                        if !status.success() {
-                            return Err("로그인 상태를 확인하지 못했습니다.".into());
-                        }
-                        let output = child.wait_with_output()?;
-                        let mut result: Value = serde_json::from_slice(&output.stdout)?;
-                        if let Some(status) = result["cursor_status"].as_str() {
-                            result = crate::providers::cursor::account_status(status);
-                        }
-                        if result["authenticated"] == true {
-                            if let Some((key, dir)) = &selected_profile {
-                                crate::providers::prepare_session(key, dir)?;
-                            }
-                        }
-                        break Ok(result);
-                    }
-                    if std::time::Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err("로그인 상태 확인 시간이 초과되었습니다.".into());
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(60));
+                probe.env("WINCMUX_PROBE_TOOL", tool);
+                if p["usage"] == true {
+                    let adapter = crate::providers::usage::adapter(tool)
+                        .ok_or("Unsupported usage provider")?;
+                    return Ok(adapter.local(probe));
                 }
+                probe.arg(include_str!("account_status.ps1"));
+                let mut result = crate::account_profiles::run_probe(probe)?;
+                if let Some(status) = result["cursor_status"].as_str() {
+                    result = crate::providers::cursor::account_status(status);
+                }
+                if result["authenticated"] == true {
+                    if let Some((key, dir)) = &selected_profile {
+                        crate::providers::prepare_session(key, dir)?;
+                    }
+                }
+                Ok(result)
             }
             "session.run" => self.start_session(&p),
             "session.write" => {
@@ -999,6 +1002,11 @@ impl Core {
                             ) {
                                 history["profile_id"] = profile;
                             }
+                        }
+                    }
+                    if let Some(interrupted) = &mut current.paste_interrupted {
+                        if !matches!(input, "\x1b[I" | "\x1b[O") {
+                            *interrupted = true;
                         }
                     }
                     current.detector.input(input);
@@ -1231,7 +1239,8 @@ impl Core {
                 Ok(result)
             }
             "group.create" | "group.rename" | "group.delete" | "session.group.set"
-            | "layout.split" | "layout.focus" | "layout.arrange" | "pane.session.bind" => {
+            | "layout.split" | "layout.append" | "layout.park" | "layout.focus"
+            | "layout.arrange" | "pane.session.bind" => {
                 let _change = self.changes.lock().unwrap();
                 let workspace_id = if method == "group.rename" || method == "group.delete" {
                     self.db.lock().unwrap().query_row(
@@ -1326,6 +1335,7 @@ impl Core {
                 hook_anchor: None,
                 history_acks: SubmissionAcks::default(),
                 last_enter: None,
+                paste_interrupted: None,
             },
         );
         self.emit(
@@ -1850,6 +1860,9 @@ impl Core {
             )?;
             return Ok(());
         };
+        if live.paste_interrupted.is_some() {
+            return Ok(());
+        }
         let bound = if terminal_mode {
             crate::platform::terminal_agent_anchor(live.terminal.pid) == Some(anchor)
                 && !live.detector.snapshot()["hook"]["active"]
@@ -1904,14 +1917,16 @@ impl Core {
         if !force && !ready {
             return Ok(());
         }
-        if !force && terminal_mode && delivery_mode == "when_ready" {
+        // A Stop hook can arrive while the user is typing directly into the CLI.
+        let wait_for_empty = !force && delivery_mode == "when_ready";
+        if wait_for_empty {
             let state = live
                 .terminal
                 .history
                 .lock()
                 .unwrap()
                 .agent_prompt_state(live.prompt_agent);
-            if !state.visible || !state.empty {
+            if !can_paste_queued_prompt(state) {
                 return Ok(());
             }
         }
@@ -1953,7 +1968,7 @@ impl Core {
                 .agent_prompt_state(prompt_agent)
         };
         let state = prompt_state();
-        let has_draft = terminal_mode && state.visible && !state.empty;
+        let has_draft = !wait_for_empty && terminal_mode && state.visible && !state.empty;
         let clear_key = if has_draft {
             Some(prompt_agent.clear_draft())
         } else {
@@ -1987,22 +2002,63 @@ impl Core {
         let mut enter_offset = None;
         let outcome = if let Err(err) = cleared {
             Err(err)
-        } else if !alive() || (terminal_mode && (!force || has_draft) && !prompt_state().empty) {
+        } else if !alive()
+            || (wait_for_empty && !can_paste_queued_prompt(prompt_state()))
+            || (!wait_for_empty && terminal_mode && (!force || has_draft) && !prompt_state().empty)
+        {
             Err("agent prompt was not empty before paste".into())
         } else if let Err(err) = terminal.write(&format!("\x1b[200~{prompt}\x1b[201~")) {
             Err(format!("paste failed: {err}"))
         } else {
             let image_prompt = prompt.contains(r".wincmux\input-assets\images\")
                 || prompt.contains(".wincmux/input-assets/images/");
-            // Match the local composer delay for Codex's paste handling on ConPTY.
-            let delay = if image_prompt && prompt_agent == PromptAgent::Codex {
+            let minimum = if image_prompt && prompt_agent == PromptAgent::Codex {
                 800
             } else {
-                70
+                350
             };
-            std::thread::sleep(Duration::from_millis(delay));
+            let needs_echo = prompt_agent.needs_draft_echo();
+            // Let other terminals and the user's keyboard proceed during slow redraws.
+            if let Some(live) = self.sessions.lock().unwrap().running.get_mut(sid) {
+                live.paste_interrupted = Some(false);
+            }
+            drop(_change);
+            let started = Instant::now();
+            let mut echo = crate::screen::DraftEcho::default();
+            let settled = loop {
+                thread::sleep(Duration::from_millis(40));
+                if !self
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .running
+                    .get(sid)
+                    .is_some_and(|live| {
+                        Arc::ptr_eq(&live.terminal, &terminal)
+                            && live.paste_interrupted == Some(false)
+                    })
+                {
+                    break false;
+                }
+                let ready = !needs_echo || echo.settled(prompt_state(), Instant::now());
+                if ready && started.elapsed() >= Duration::from_millis(minimum) {
+                    break true;
+                }
+                if started.elapsed() >= Duration::from_secs(5) {
+                    break false;
+                }
+            };
+            let _change = self.changes.lock().unwrap();
             let mut sessions = self.sessions.lock().unwrap();
-            let valid = alive()
+            let interrupted = sessions
+                .running
+                .get_mut(sid)
+                .filter(|live| Arc::ptr_eq(&live.terminal, &terminal))
+                .and_then(|live| live.paste_interrupted.take());
+            let valid = settled
+                && interrupted == Some(false)
+                && alive()
+                && (!needs_echo || echo.settled(prompt_state(), Instant::now()))
                 && sessions.running.get(sid).is_some_and(|live| {
                     Arc::ptr_eq(&live.terminal, &terminal)
                         && (if terminal_mode {
@@ -2022,7 +2078,11 @@ impl Core {
                             }) > completion_after)
                         && live.terminal.history.lock().unwrap().bracketed_paste()
                 });
-            if !valid {
+            if interrupted == Some(true) {
+                Err("input interrupted the paste; check the terminal before retrying".into())
+            } else if interrupted.is_some() && !settled {
+                Err("draft echo not confirmed; check the terminal before retrying".into())
+            } else if !valid {
                 Err("terminal state changed after paste; check its draft before retrying".into())
             } else {
                 enter_offset = Some(terminal.history.lock().unwrap().mark_input());
@@ -2287,10 +2347,27 @@ pub fn git_info(path: &Path) -> Value {
     json!({"branch":branch_text,"dirty_files":lines(&["status","--short"]),"recent_commits":lines(&["log","--oneline","-8"]),"debug_error":null})
 }
 
+fn can_paste_queued_prompt(state: crate::screen::PromptState) -> bool {
+    state.visible && state.empty
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn queued_paste_rechecks_cli_draft_after_readiness() {
+        let mut screen = crate::screen::Screen::default();
+        let can_send = |s: &crate::screen::Screen| {
+            can_paste_queued_prompt(s.agent_prompt_state(PromptAgent::Claude))
+        };
+        assert!(!can_send(&screen));
+        screen.process("\x1b[?2004hClaude Code v2.1.326\x1b[10;1H────────────────────\x1b[11;1H❯ \x1b[12;1H────────────────────\x1b[11;3H");
+        assert!(can_send(&screen));
+        screen.process("existing draft");
+        assert!(!can_send(&screen));
+    }
 
     #[test]
     fn emit_delivers_in_order_prunes_dead_and_ignores_no_listeners() -> Result<()> {

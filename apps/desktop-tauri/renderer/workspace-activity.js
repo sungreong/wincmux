@@ -221,6 +221,8 @@
         }
       }, report, changed: render
     });
+    window.wincmuxActivity.noticeRows = () => directory.rows();
+    directory.request();
     if (teamInventory) team = window.wincmuxTeamView({ directory, inventory: teamInventory, refreshInventory: refreshTeamInventory, scope: teamScope, annotate, report, historyLoad, sendTeamMessage });
     scope.onclick = () => {
       all = !all;
@@ -235,6 +237,7 @@
       render();
     }
     function render() {
+      window.dispatchEvent(new Event("wincmux:notice-targets"));
       team?.update();
       controls.hidden = !active;
 

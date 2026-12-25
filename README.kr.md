@@ -104,6 +104,8 @@ WinCMux는 **여러 터미널과 AI 에이전트를 한곳에서 관리하는 Wi
 
 ## MCP
 
+[공통 가이드](bridge/mcp/guide.ko.md)에 따라 `wincmux_mode`에서 groups → tools → describe → run 순으로 사용합니다. 설정이 바뀌면 refresh로 다시 확인합니다. 아래 표는 기존 호출 이름입니다.
+
 상단 **MCP**에서 연결 명령을 복사해 MCP 클라이언트에 등록하세요. 로컬 MCP 서버는 Node.js로 실행되며 WinCMux가 실행 중이어야 합니다.
 
 | 목적 | 도구와 인자 |

@@ -5,7 +5,10 @@ window.wincmuxViewerFind = (viewer, revealSource) => {
   const paintCode = (code, text, tokens, active) => window.wincmuxViewerHighlighter.paint(code, text, tokens, active);
 
   // A match keeps its line entry, so tokens that arrive later are used without remapping every match.
-  const clearFindMark = (match) => { if (match) paintCode(match.entry.code, match.entry.text, match.entry.tokens); };
+  // Painting the next match rewrites its whole line, so the old mark only needs clearing on another line.
+  const clearFindMark = (match, next) => {
+    if (match && match.entry !== next?.entry) paintCode(match.entry.code, match.entry.text, match.entry.tokens);
+  };
 
   function showFindMatch(scroll = true) {
     const { findMatches, findIndex } = viewer;
@@ -19,11 +22,15 @@ window.wincmuxViewerFind = (viewer, revealSource) => {
 
   // options.start keeps the same match on a live refresh; options.scroll=false leaves the view where it is.
   function findInPreview(preferredLine, options = {}) {
-    clearFindMark(viewer.findMatches[viewer.findIndex]);
+    const previous = viewer.findMatches[viewer.findIndex];
     viewer.findMatches = [];
     viewer.findIndex = -1;
     const needle = $v("viewerFindInput").value.toLocaleLowerCase();
-    if (!needle) { $v("viewerFindCount").textContent = "0/0"; return; }
+    if (!needle) {
+      clearFindMark(previous);
+      $v("viewerFindCount").textContent = "0/0";
+      return;
+    }
     const matches = viewer.findMatches;
     for (const entry of viewer.codeLines) {
       const lower = entry.lower ??= entry.text.toLocaleLowerCase();
@@ -41,19 +48,33 @@ window.wincmuxViewerFind = (viewer, revealSource) => {
       const same = options.start == null ? -1 : matches.findIndex((match) => match.line === preferredLine && match.start === options.start);
       viewer.findIndex = same >= 0 ? same : Math.max(0, matches.findIndex((match) => match.line >= (preferredLine || 1)));
     }
+    clearFindMark(previous, matches[viewer.findIndex]);
     showFindMatch(options.scroll !== false);
   }
 
   function moveFind(delta) {
-    clearFindMark(viewer.findMatches[viewer.findIndex]);
-    if (!viewer.findMatches.length) return;
-    viewer.findIndex = (viewer.findIndex + delta + viewer.findMatches.length) % viewer.findMatches.length;
+    // A long file may still be waiting for the typing pause; moving through the old results would jump
+    // to a match of the previous text, so finish the pending search and show its first match instead.
+    if (findTimer) {
+      cancelPending();
+      findInPreview();
+      return;
+    }
+    const { findMatches } = viewer;
+    if (!findMatches.length) return;
+    const previous = findMatches[viewer.findIndex];
+    viewer.findIndex = (viewer.findIndex + delta + findMatches.length) % findMatches.length;
+    clearFindMark(previous, findMatches[viewer.findIndex]);
     showFindMatch();
   }
 
-  let findTimer;
-  $v("viewerFindInput").addEventListener("input", () => {
+  let findTimer = null;
+  function cancelPending() {
     clearTimeout(findTimer);
+    findTimer = null;
+  }
+  $v("viewerFindInput").addEventListener("input", () => {
+    cancelPending();
     if (revealSource?.()) return;
     // Long files wait for a short typing pause instead of rescanning on every key.
     if (viewer.codeLines.length > 1500) findTimer = setTimeout(() => { findTimer = null; findInPreview(); }, 90);
@@ -63,7 +84,6 @@ window.wincmuxViewerFind = (viewer, revealSource) => {
     event.stopPropagation();
     if (event.key === "Enter") {
       event.preventDefault();
-      if (findTimer) { clearTimeout(findTimer); findTimer = null; findInPreview(); return; }
       moveFind(event.shiftKey ? -1 : 1);
     }
   });

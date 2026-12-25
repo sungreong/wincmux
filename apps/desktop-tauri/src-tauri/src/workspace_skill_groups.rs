@@ -254,6 +254,36 @@ mod inventory_tests {
     }
 
     #[test]
+    fn group_apply_preserves_unmanaged_skills_and_installs_missing_provider() -> Result<()> {
+        let workspace = tempfile::tempdir()?;
+        let library = tempfile::tempdir()?;
+        let root = workspace.path();
+        let lib = library.path();
+        let skill = root.join(".claude/skills/sample");
+        fs::create_dir_all(&skill)?;
+        fs::write(skill.join("SKILL.md"), "# Shared")?;
+        share_local(root, lib, ".claude", "sample", &Value::Null)?;
+        let group = save(lib, &json!({"name":"Demo"}), vec!["sample".into()])?;
+        let request = json!({
+            "group_id":group["id"], "group_revision":list(lib)?["items"][0]["revision"],
+            "provider":"both", "compare_skipped":true
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+        let run = || runtime.block_on(apply(root, lib, None, &request));
+        let first = run()?;
+        assert_eq!(first["ok"], true);
+        assert_eq!(first["skipped"][0]["matches_library"], true);
+        assert!(root.join(".agents/skills/sample/SKILL.md").is_file());
+        fs::write(skill.join("SKILL.md"), "# Edited")?;
+        let second = run()?;
+        assert_eq!(second["items"], json!([]));
+        assert_eq!(second["skipped"][0]["matches_library"], false);
+        assert_eq!(fs::read_to_string(skill.join("SKILL.md"))?, "# Edited");
+        assert!(!skill.join(META).exists());
+        Ok(())
+    }
+
+    #[test]
     fn same_name_only_matches_if_every_file_has_the_library_content() -> Result<()> {
         let workspace = tempfile::tempdir()?;
         let skill = workspace.path().join(".claude/skills/sample");
@@ -418,7 +448,7 @@ pub(super) async fn apply(
 ) -> Result<Value> {
     let targets = install_targets(p["provider"].as_str(), true)?;
     let group = get(library, p)?;
-    let installed = if p["missing_only"] == true {
+    let installed = if p["missing_only"] != false {
         let listed = match remote {
             Some(remote) => remote.list().await?,
             None => {
@@ -431,17 +461,34 @@ pub(super) async fn apply(
         Vec::new()
     };
     let mut items = Vec::new();
+    let mut skipped = Vec::new();
     for name in group.skills {
-        let targets = targets
-            .iter()
-            .copied()
-            .filter(|(provider, _)| {
-                !installed
-                    .iter()
-                    .any(|item| item["provider"] == *provider && item["skill"]["name"] == name)
-            })
-            .collect::<Vec<_>>();
-        if targets.is_empty() {
+        let mut missing = Vec::new();
+        for &(provider, agent) in &targets {
+            let Some(existing) = installed
+                .iter()
+                .find(|item| item["provider"] == provider && item["skill"]["name"] == name)
+            else {
+                missing.push((provider, agent));
+                continue;
+            };
+            let agent = existing["agent"]
+                .as_str()
+                .filter(|a| known_agent(a))
+                .unwrap_or(agent);
+            let mut entry =
+                json!({"name":name,"provider":provider,"agent":agent,"reason":"already_installed"});
+            if p["compare_skipped"] == true {
+                if let Ok(hashes) = library::fingerprints(library, &name) {
+                    entry["matches_library"] = json!(match remote {
+                        Some(target) => target.matches_skill(agent, &name, &hashes).await,
+                        None => matches_local(root, agent, &name, &hashes),
+                    });
+                }
+            }
+            skipped.push(entry);
+        }
+        if missing.is_empty() {
             continue;
         }
         let result = async {
@@ -449,14 +496,16 @@ pub(super) async fn apply(
             let (spec, files) = library::select(library, &name, &json!({
                 "operation":"apply", "revision":preview["release"]["revision"], "name":name, "folder":""
             }))?;
-            apply_skill(root, remote, &targets, None, spec, files, true).await
+            apply_skill(root, remote, &missing, None, spec, files, true).await
         }.await;
         items.push(match result {
             Ok(result) => json!({"name":name,"result":result}),
             Err(error) => json!({"name":name,"result":{"ok":false,"error":error.to_string()}}),
         });
     }
-    Ok(json!({"ok":items.iter().all(|item| item["result"]["ok"] == true),"items":items}))
+    Ok(
+        json!({"ok":items.iter().all(|item| item["result"]["ok"] == true),"items":items,"skipped":skipped}),
+    )
 }
 
 pub(super) async fn import(root: &Path, p: &Value, auth: &GithubAuth) -> Result<Value> {

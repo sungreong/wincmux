@@ -191,7 +191,26 @@ impl Launch {
         self.agent_command(CONTAINER_SHELL, id, picker)
     }
 
+    pub(super) fn container_mcp(self, arguments: &str) -> String {
+        self.agent_script(CONTAINER_SHELL, None, false, Some(arguments))
+    }
+
+    pub(super) fn ssh_mcp(self, path: &str, arguments: &str) -> String {
+        let script = self.agent_script(SSH_SHELL, None, false, Some(arguments));
+        self.login_command(path, &script)
+    }
+
     fn agent_command(self, fallback: &str, id: Option<&str>, picker: bool) -> String {
+        self.agent_script(fallback, id, picker, None)
+    }
+
+    fn agent_script(
+        self,
+        fallback: &str,
+        id: Option<&str>,
+        picker: bool,
+        session_args: Option<&str>,
+    ) -> String {
         let agent = self.program().expect("agent command requires a CLI");
         let flag = wincmux_runtime::providers::get(agent).and_then(|p| p.resume);
         let command = match (flag, id, picker) {
@@ -199,13 +218,22 @@ impl Launch {
             (Some(flag), None, true) => format!("\"$executable\" {flag}"),
             _ => "\"$executable\"".into(),
         };
+        let command = match session_args {
+            Some(args) => format!("{command} {args}"),
+            None => command,
+        };
         let run = if matches!(self, Self::Codex) {
             let command = command.replacen(
                 "\"$executable\"",
                 "\"$executable\" ${wincmux_daemon_arg:-}",
                 1,
             );
-            format!("wincmux_daemon_arg=; if \"$executable\" --help 2>/dev/null | grep -q -- '--no-daemon'; then wincmux_daemon_arg=--no-daemon; fi; if [ -n \"${{OPENAI_API_KEY:-}}${{CODEX_ACCESS_TOKEN:-}}${{OPENAI_IDENTITY_TOKEN_FILE:-}}\" ] || \"$executable\" login status >/dev/null 2>&1 || \"$executable\" login --device-auth; then {command}; else printf '%s\\n' 'Codex 기기 코드 로그인이 완료되지 않았습니다. 계정에서 기기 코드 로그인을 허용한 뒤 다시 실행하세요.' >&2; fi")
+            let daemon = if session_args.is_some() {
+                "wincmux_daemon_arg=--no-daemon;"
+            } else {
+                r#"wincmux_daemon_arg=; if "$executable" --help 2>/dev/null | grep -q -- '--no-daemon'; then wincmux_daemon_arg=--no-daemon; fi;"#
+            };
+            format!("{daemon} if [ -n \"${{OPENAI_API_KEY:-}}${{CODEX_ACCESS_TOKEN:-}}${{OPENAI_IDENTITY_TOKEN_FILE:-}}\" ] || \"$executable\" login status >/dev/null 2>&1 || \"$executable\" login --device-auth; then {command}; else printf '%s\\n' 'Codex 기기 코드 로그인이 완료되지 않았습니다. 계정에서 기기 코드 로그인을 허용한 뒤 다시 실행하세요.' >&2; fi")
         } else {
             command
         };
@@ -322,11 +350,22 @@ impl Launch {
 }
 
 pub enum Composer {
-    Add { text: String, due_at: Option<u64> },
+    Quick {
+        id: uuid::Uuid,
+        epoch: u64,
+        text: Option<String>,
+    },
+    Add {
+        text: String,
+        due_at: Option<u64>,
+    },
     Insert(String),
     SendNow(u64),
     Cancel(u64),
-    Toggle { id: u64, paused: Option<bool> },
+    Toggle {
+        id: u64,
+        paused: Option<bool>,
+    },
 }
 
 impl Composer {
@@ -342,6 +381,28 @@ impl Composer {
                 _ => Self::SendNow(id),
             });
         }
+        let quick = if action == "agent-submit"
+            && (params.get("requestId").is_some() || params.get("lookup").is_some())
+        {
+            if params["receipt"] != true {
+                return Err("접수 확인이 필요합니다.".into());
+            }
+            let id = params["requestId"]
+                .as_str()
+                .and_then(|s| uuid::Uuid::parse_str(s).ok())
+                .ok_or("요청 ID를 확인하세요.")?;
+            let epoch = params["epoch"].as_u64().ok_or("대상 대화를 확인하세요.")?;
+            if params["lookup"] == true {
+                return Ok(Self::Quick {
+                    id,
+                    epoch,
+                    text: None,
+                });
+            }
+            Some((id, epoch))
+        } else {
+            None
+        };
         let text = params["text"]
             .as_str()
             .unwrap_or_default()
@@ -358,6 +419,13 @@ impl Composer {
         if action == "agent-insert" {
             return Ok(Self::Insert(text));
         }
+        if let Some((id, epoch)) = quick {
+            return Ok(Self::Quick {
+                id,
+                epoch,
+                text: Some(text),
+            });
+        }
         Ok(Self::Add {
             text,
             due_at: params["due_at"].as_u64(),
@@ -373,6 +441,7 @@ pub(super) fn now_ms() -> i64 {
 }
 
 struct Queued {
+    epoch: u64,
     id: u64,
     text: String,
     due_at: Option<u64>,
@@ -400,11 +469,16 @@ pub struct AgentSession {
     decoder: Utf8Decoder,
     last: Value,
     queue: VecDeque<Queued>,
+    epoch: u64,
+    session_seen: bool,
+    conversation: Option<String>,
+    receipts: std::collections::HashMap<uuid::Uuid, (u64, u64)>,
     next_id: u64,
     written_next: Option<(Queued, bool)>,
     history_acks: SubmissionAcks,
     history_sink: Option<HistorySink>,
     draft_submit: Option<DraftSubmit>,
+    draft_echo: wincmux_runtime::screen::DraftEcho,
     error: Option<&'static str>,
     /// Exact raw bytes received from the remote stream, as seen by the frontend.
     raw_bytes: u64,
@@ -437,11 +511,16 @@ impl AgentSession {
             decoder: Utf8Decoder::default(),
             last: Value::Null,
             queue: VecDeque::new(),
+            epoch: 0,
+            session_seen: false,
+            conversation: None,
+            receipts: Default::default(),
             next_id: 0,
             written_next: None,
             history_acks: SubmissionAcks::default(),
             history_sink: None,
             draft_submit: None,
+            draft_echo: Default::default(),
             error: None,
             raw_bytes: 0,
             anchors: Vec::new(),
@@ -534,6 +613,30 @@ impl AgentSession {
         if let Some(hooks) = &mut self.hooks {
             let provider = hooks.provider().to_owned();
             for (event, excerpt, id, prompt_truncated) in hooks.feed(data) {
+                // A replacement SessionStart can be rejected by the activity detector
+                // while the previous hook is active. Invalidate its queue first.
+                let changed = self
+                    .conversation
+                    .as_ref()
+                    .zip(id.as_ref())
+                    .is_some_and(|(a, b)| a != b);
+                if event == "SessionEnd"
+                    || (event == "SessionStart" && self.session_seen)
+                    || changed
+                {
+                    self.epoch += 1;
+                    self.draft_submit = None;
+                    if !self.queue.is_empty() {
+                        self.error = Some("대화가 바뀌어 이전 요청을 보류했습니다. 취소하면 미전송 문구를 복구할 수 있습니다.");
+                    }
+                    for item in &mut self.queue {
+                        item.paused = true;
+                    }
+                }
+                self.session_seen = true;
+                if id.is_some() || event == "SessionStart" || event == "SessionEnd" {
+                    self.conversation = id.clone();
+                }
                 if let Ok(notice) = self.detector.reporting_hook(
                     &provider,
                     &event,
@@ -570,10 +673,20 @@ impl AgentSession {
         }
         let text = self.decoder.push(data);
         if !text.is_empty() {
+            let awaiting_paste = matches!(self.draft_submit, Some(DraftSubmit::AwaitingEcho(_)))
+                && self.screen.bracketed_paste();
             self.screen.process(&text);
+            if awaiting_paste && !self.screen.bracketed_paste() {
+                self.draft_submit = None;
+                self.error =
+                    Some("터미널 입력 모드가 바뀌어 자동 전송을 멈췄습니다. 초안을 확인하세요.");
+            }
             self.quota.output(&text, Instant::now());
             let (notice, _) = self.detector.output(&text);
             let prompt = self.screen.agent_prompt_state(self.prompt_agent);
+            if matches!(self.draft_submit, Some(DraftSubmit::AwaitingEcho(_))) {
+                self.draft_echo.settled(prompt, Instant::now());
+            }
             if prompt.visible && prompt.empty {
                 self.confirm_manual_submit();
             }
@@ -746,6 +859,9 @@ impl AgentSession {
             .iter_mut()
             .find(|item| item.id == id && !item.pasted)
             .ok_or("대기 입력을 찾을 수 없습니다.")?;
+        if item.epoch != self.epoch {
+            return Err("대화가 바뀌어 이전 요청을 보류했습니다.");
+        }
         item.paused = paused.unwrap_or(!item.paused);
         Ok(item.paused)
     }
@@ -759,13 +875,23 @@ impl AgentSession {
             .iter()
             .position(|item| item.id == id && !item.pasted)
             .ok_or("대기 입력을 찾을 수 없습니다.")?;
+        if self.queue[index].epoch != self.epoch {
+            return Err("대화가 바뀌어 이전 요청을 보류했습니다.");
+        }
+        let prompt = self.screen.agent_prompt_state(self.prompt_agent);
+        if !prompt.visible
+            || !prompt.empty
+            || !prompt.agent_composer
+            || self.detector.snapshot()["state"] == "blocked"
+        {
+            return Err("지금 보낼 수 없습니다. 터미널의 초안이나 승인 화면을 확인하세요.");
+        }
         let text = self.queue[index].text.clone();
         let mut data = self
             .paste(&text)
             .ok_or("여러 줄 입력을 즉시 보내려면 에이전트의 붙여넣기 모드가 필요합니다.")?;
         data.push(b'\r');
-        let prompt = self.screen.agent_prompt_state(self.prompt_agent);
-        let ready = self.detector.remote_ready() && prompt.empty;
+        let ready = self.detector.remote_ready();
         self.written_next = self.queue.remove(index).map(|item| (item, ready));
         self.quota.input(&format!("{text}\n"));
         self.detector.scheduled_remote_input();
@@ -776,8 +902,33 @@ impl AgentSession {
         &mut self,
         operation: Composer,
     ) -> Result<(Value, Option<Vec<u8>>), String> {
-        self.error = None;
+        if !matches!(operation, Composer::Quick { .. }) {
+            self.error = None;
+        }
         match operation {
+            Composer::Quick { id, epoch, text } => {
+                // One terminal actor serializes lookup and insertion, including late RPCs.
+                if let Some(&(original, item)) = self.receipts.get(&id) {
+                    let receipt = if original == epoch {
+                        json!({"status":"pending","id":item})
+                    } else {
+                        json!({"status":"changed"})
+                    };
+                    return Ok((receipt, None));
+                }
+                if epoch != self.epoch {
+                    return Ok((json!({"status":"changed"}), None));
+                }
+                let Some(text) = text else {
+                    return Ok((json!({"status":"unknown"}), None));
+                };
+                if self.queue.len() >= 32 {
+                    return Ok((json!({"status":"full"}), None));
+                }
+                let result = self.queue_action(Composer::Add { text, due_at: None })?;
+                self.receipts.insert(id, (epoch, self.next_id));
+                Ok(result)
+            }
             Composer::Add { .. } => {
                 self.apply(operation);
                 if let Some(error) = self.error.take() {
@@ -807,17 +958,28 @@ impl AgentSession {
     pub fn apply(&mut self, operation: Composer) -> Option<Vec<u8>> {
         self.error = None;
         match operation {
+            Composer::Quick { .. } => self.error = Some("접수 확인이 필요합니다."),
             Composer::Add { text, due_at } if self.queue.len() < 32 => {
                 self.next_id += 1;
-                self.queue.push_back(Queued {
-                    id: self.next_id,
-                    text,
-                    due_at,
-                    queued_at: now_ms(),
-                    paused: false,
-                    pasted: false,
-                    edited: false,
-                });
+                // Held requests remain recoverable without blocking the new conversation.
+                let at = self
+                    .queue
+                    .iter()
+                    .position(|q| q.epoch != self.epoch)
+                    .unwrap_or(self.queue.len());
+                self.queue.insert(
+                    at,
+                    Queued {
+                        epoch: self.epoch,
+                        id: self.next_id,
+                        text,
+                        due_at,
+                        queued_at: now_ms(),
+                        paused: false,
+                        pasted: false,
+                        edited: false,
+                    },
+                );
             }
             Composer::Add { .. } => self.error = Some("터미널당 대기 입력은 32개까지 가능합니다."),
             Composer::Cancel(id) => {
@@ -852,13 +1014,19 @@ impl AgentSession {
             }
         }
         let item = self.queue.front()?;
+        if item.epoch != self.epoch {
+            return None;
+        }
         let prompt = self.screen.agent_prompt_state(self.prompt_agent);
         if let Some(DraftSubmit::AwaitingEcho(since)) = self.draft_submit {
+            let stable = !self.prompt_agent.needs_draft_echo()
+                || self.draft_echo.settled(prompt, Instant::now());
             if since.elapsed() >= Duration::from_secs(5) {
                 self.draft_submit = None;
                 self.error =
                     Some("초안 확인이 필요합니다. 내용을 확인하고 터미널에서 직접 제출하세요.");
-            } else if since.elapsed() >= Duration::from_millis(350)
+            } else if stable
+                && since.elapsed() >= Duration::from_millis(350)
                 && prompt.visible
                 && !prompt.empty
                 && self.detector.remote_echo_can_submit()
@@ -888,6 +1056,7 @@ impl AgentSession {
         };
         self.error = None;
         self.queue.front_mut().unwrap().pasted = true;
+        self.draft_echo = Default::default();
         self.draft_submit = Some(DraftSubmit::AwaitingEcho(Instant::now()));
         Some(data)
     }
@@ -902,6 +1071,7 @@ impl AgentSession {
     pub fn notify(&mut self, stream: &Channel<Value>) {
         self.drain_anchors(stream);
         let mut state = self.detector.snapshot();
+        state["request_epoch"] = json!(self.epoch);
         state["terminal_ready"] = json!(self.detector.remote_ready());
         state["followup_ready"] = state["terminal_ready"].clone();
         if state["terminal_ready"] == true && state["state"] == "unknown" {
@@ -918,7 +1088,7 @@ impl AgentSession {
             .iter()
             .map(|item| json!({
                 "id":item.id,"preview":item.text.chars().take(100).collect::<String>(),
-                "paused":item.paused,"pasted":item.pasted,"due_at":item.due_at,
+                "stale":item.epoch!=self.epoch,"paused":item.paused,"pasted":item.pasted,"due_at":item.due_at,
                 "submitting":item.pasted && submitting
             }))
             .collect::<Vec<_>>());
@@ -935,6 +1105,100 @@ mod tests {
     use super::*;
 
     const READY: &str = "\x1b[2J\x1b[1;1HOpenAI Codex\x1b[10;1H› Ask Codex to do anything\x1b[14;1H? for shortcuts\x1b[10;3H\x1b[?2004h";
+
+    #[test]
+    fn quick_receipt_is_idempotent_after_dequeue_and_lookup_never_writes() {
+        let mut agent = AgentSession::new(Launch::Codex, 100, 24).unwrap();
+        let id = uuid::Uuid::new_v4();
+        let quick = |id: uuid::Uuid, lookup| {
+            Composer::parse("agent-submit", &json!({
+            "requestId":id.to_string(), "receipt":true, "epoch":0, "lookup":lookup, "text":"test"
+        })).unwrap()
+        };
+        assert_eq!(
+            agent.queue_action(quick(id, true)).unwrap().0["status"],
+            "unknown"
+        );
+        assert!(agent.queue.is_empty());
+        let first = agent.queue_action(quick(id, false)).unwrap();
+        assert_eq!(first.0["status"], "pending");
+        assert_eq!(agent.queue_action(quick(id, false)).unwrap(), first);
+        assert_eq!(agent.pending_count(), 1);
+        agent.output(READY.as_bytes());
+        assert!(agent.prepare_send_now(1).is_ok());
+        assert_eq!(agent.queue_action(quick(id, true)).unwrap(), first);
+        assert_eq!(agent.queue_action(quick(id, false)).unwrap(), first);
+        assert_eq!(agent.pending_count(), 0);
+        agent.epoch += 1;
+        assert_eq!(agent.queue_action(quick(id, true)).unwrap(), first);
+        assert_eq!(agent.queue_action(quick(id, false)).unwrap(), first);
+        assert_eq!(agent.pending_count(), 0);
+        agent
+            .queue_action(Composer::Quick {
+                id: uuid::Uuid::new_v4(),
+                epoch: 1,
+                text: Some("test".into()),
+            })
+            .unwrap();
+        assert_eq!(agent.pending_count(), 1);
+    }
+
+    #[test]
+    fn session_change_blocks_old_paste_enter_and_late_requests() {
+        for launch in [Launch::Claude, Launch::Codex, Launch::Cursor] {
+            let mut agent = AgentSession::new(launch, 100, 24).unwrap();
+            let provider = launch.program().unwrap();
+            let start = if provider == "cursor-agent" {
+                "sessionStart"
+            } else {
+                "SessionStart"
+            };
+            let frame = format!("\x1b]7502;t;{provider};{start}\x07");
+            agent.bind_hook("t".into(), provider.into());
+            agent.output(frame.as_bytes());
+            agent.apply(Composer::Add {
+                text: "before".into(),
+                due_at: None,
+            });
+            assert_eq!(agent.epoch, 0);
+            agent.draft_submit = Some(DraftSubmit::AwaitingEcho(Instant::now()));
+            agent.output(frame.as_bytes());
+            assert_eq!(agent.epoch, 1, "{provider}");
+            assert!(agent.draft_submit.is_none());
+            assert!(agent.queue[0].paused);
+            assert!(agent.tick().is_none());
+            assert!(agent.prepare_send_now(1).is_err());
+            assert!(agent.toggle_queued(1, Some(false)).is_err());
+            let late = Composer::Quick {
+                id: uuid::Uuid::new_v4(),
+                epoch: 0,
+                text: Some("late".into()),
+            };
+            assert_eq!(agent.queue_action(late).unwrap().0["status"], "changed");
+            agent.apply(Composer::Add {
+                text: "after".into(),
+                due_at: None,
+            });
+            assert_eq!(agent.queue[0].text, "after");
+            assert_eq!(agent.cancel(1).unwrap().unwrap(), "before");
+        }
+    }
+
+    #[test]
+    fn send_now_preserves_queue_on_unknown_draft_or_approval() {
+        let mut agent = AgentSession::new(Launch::Codex, 100, 24).unwrap();
+        agent.apply(Composer::Add {
+            text: "hello".into(),
+            due_at: None,
+        });
+        assert!(agent.prepare_send_now(1).is_err());
+        agent.output(READY.as_bytes());
+        agent.output(b"\x1b[10;3Hmy draft\x1b[K");
+        assert!(agent.prepare_send_now(1).is_err());
+        agent.output(b"\x1b[2J\x1b[1;1HWaiting for approval");
+        assert!(agent.prepare_send_now(1).is_err());
+        assert_eq!(agent.cancel(1).unwrap().unwrap(), "hello");
+    }
 
     #[test]
     fn remote_hook_queue_waits_for_completion_and_submits_once() {
@@ -974,6 +1238,8 @@ mod tests {
                 agent.draft_submit = Some(DraftSubmit::AwaitingEcho(
                     Instant::now() - Duration::from_secs(1),
                 ));
+                assert!(agent.tick().is_none(), "do not submit during a redraw");
+                std::thread::sleep(Duration::from_millis(170));
                 assert_eq!(agent.tick(), Some(vec![b'\r']));
                 agent.output(b"\x1b]7502;t;codex;Stop\x07");
                 assert!(!agent.detector.remote_echo_can_submit());
@@ -1176,6 +1442,8 @@ mod tests {
         agent.draft_submit = Some(DraftSubmit::AwaitingEcho(
             Instant::now() - Duration::from_millis(500),
         ));
+        assert!(agent.tick().is_none(), "do not submit during a redraw");
+        std::thread::sleep(Duration::from_millis(170));
         assert_eq!(agent.tick(), Some(vec![b'\r']));
         assert!(agent.queue.is_empty());
     }
@@ -1259,6 +1527,8 @@ mod tests {
             "wait for the agent to render the draft"
         );
         agent.output("\x1b[10;1H\x1b[2K› first".as_bytes());
+        assert!(agent.tick().is_none(), "do not submit during a redraw");
+        std::thread::sleep(Duration::from_millis(170));
         assert_eq!(agent.tick(), Some(vec![b'\r']));
         agent.output(b"\x1b[2J\x1b[1;1HWorking");
         assert!(agent.tick().is_none(), "keep the second input waiting");
@@ -1301,6 +1571,8 @@ mod tests {
         agent.draft_submit = Some(DraftSubmit::AwaitingEcho(
             Instant::now() - Duration::from_millis(500),
         ));
+        assert!(agent.tick().is_none(), "do not submit during a redraw");
+        std::thread::sleep(Duration::from_millis(170));
         assert_eq!(agent.tick(), Some(vec![b'\r']));
         assert_eq!(agent.pending_count(), 0);
     }
@@ -1334,6 +1606,27 @@ mod tests {
     }
 
     #[test]
+    fn leaving_paste_mode_does_not_submit_or_replay_an_unconfirmed_draft() {
+        let mut agent = AgentSession::new(Launch::Codex, 100, 24).unwrap();
+        agent.output(READY.as_bytes());
+        agent.apply(Composer::Add {
+            text: "answer".into(),
+            due_at: None,
+        });
+        agent.queue.front_mut().unwrap().pasted = true;
+        agent.draft_submit = Some(DraftSubmit::AwaitingEcho(
+            Instant::now() - Duration::from_millis(500),
+        ));
+        agent.output("\x1b[10;1H› answer\x1b[K\x1b[?2004l".as_bytes());
+        agent.output(b"\x1b[?2004h");
+        assert!(agent.tick().is_none());
+        std::thread::sleep(Duration::from_millis(170));
+        assert!(agent.tick().is_none());
+        assert_eq!(agent.pending_count(), 1);
+        assert!(agent.error.is_some());
+    }
+
+    #[test]
     fn focus_reports_do_not_interrupt_pending_submission() {
         let mut agent = AgentSession::new(Launch::Codex, 100, 24).unwrap();
         agent.apply(Composer::Add {
@@ -1347,6 +1640,8 @@ mod tests {
         ));
         agent.manual(b"\x1b[I");
         agent.manual(b"\x1b[O");
+        assert!(agent.tick().is_none(), "do not submit during a redraw");
+        std::thread::sleep(Duration::from_millis(170));
         assert_eq!(agent.tick(), Some(vec![b'\r']));
         assert_eq!(agent.pending_count(), 0);
     }
@@ -1427,6 +1722,7 @@ mod tests {
             text: prompt.into(),
             due_at: None,
         });
+        agent.output("\x1b[?2004h\x1b[8;1HClaude Code\x1b[10;1H────────────────────\x1b[11;1H❯ \x1b[12;1H────────────────────\x1b[13;1H  ⏵⏵ auto mode on (shift+tab to cycle)\x1b[11;3H".as_bytes());
         assert!(agent.apply(Composer::SendNow(1)).is_some());
         assert!(events.try_recv().is_err(), "write has not yet succeeded");
         agent.confirm_write();

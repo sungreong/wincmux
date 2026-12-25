@@ -80,14 +80,13 @@ async fn run() -> Result<()> {
                     .await
                     {
                         let field = wincmux_runtime::providers::excerpt_field(event);
-                        let prompt = (signal == "UserPromptSubmit")
+                        let reporting = args.iter().any(|a| a == "--work-report");
+                        let prompt = (reporting && signal == "UserPromptSubmit")
                             .then(|| field.and_then(|name| payload[name].as_str()))
                             .flatten()
                             .filter(|prompt| !prompt.trim().is_empty())
                             .map(wincmux_runtime::input_history::bounded_prompt);
-                        let excerpt = args
-                            .iter()
-                            .any(|a| a == "--work-report")
+                        let excerpt = reporting
                             .then(|| field.and_then(|name| payload[name].as_str()))
                             .flatten()
                             .map(|text| {

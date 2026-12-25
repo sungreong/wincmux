@@ -167,7 +167,16 @@ pub struct Terminal {
 // Keep the probe and PTY on the same PATH, including Windows registry updates.
 fn shell_builder(cmd: &str, named_profile: bool) -> CommandBuilder {
     let mut command = CommandBuilder::new(cmd);
-    if cfg!(windows) && named_profile {
+    // Isolated WebView runs must resolve their own CLI fixtures before the
+    // user's registry PATH, including when probing the environment account.
+    let isolated = [
+        "WINCMUX_TAURI_DATA_DIR",
+        "WINCMUX_TAURI_PIPE",
+        "WEBVIEW2_USER_DATA_FOLDER",
+    ]
+    .iter()
+    .all(|key| std::env::var_os(key).is_some());
+    if cfg!(windows) && (named_profile || isolated) {
         if let Some(path) = std::env::var_os("PATH") {
             command.env("PATH", path);
         }

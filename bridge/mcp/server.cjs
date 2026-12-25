@@ -7,7 +7,7 @@ const readline = require('node:readline');
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 
-let version = '0.2.294';
+let version = '0.2.310';
 try { version = require('../../package.json').version; } catch { /* Bundled resource has no package.json. */ }
 const pipe = process.env.WINCMUX_TAURI_PIPE || '\\\\.\\pipe\\wincmux-tauri-rpc';
 const catalog = require(fs.existsSync(path.join(__dirname, 'catalog.json'))
@@ -37,6 +37,8 @@ const OBJECT = { type: 'object', additionalProperties: false };
 const required = (properties, names) => ({ ...OBJECT, properties, required: names });
 const sid = { type: 'string', description: 'session_id returned by wincmux_list_terminals' };
 const wid = { type: 'string', description: 'Workspace ID returned by wincmux_list_workspaces' };
+const windowId = { type:'string', description:'Exact detached window_id from list_windows. For session tools, reject if the session is outside this window.' };
+const generation = { type:'integer', minimum:0, description:'Optional generation from list_windows to reject stale window changes.' };
 const workspaceText = { type: 'string', description: 'Exact workspace name or folder path supplied by the user; duplicate names are rejected' };
 const workspaceSelector = { workspace_id: wid, workspace: workspaceText };
 const conversationId = { type: 'string', format: 'uuid', description: 'Resume a conversation from wincmux_list_conversations with the same agent and profile. Omit for a new chat.' };
@@ -57,11 +59,34 @@ const skillLookup = {
   skill_name:{type:'string',description:'Exact skill name. Returns the SKILL.md instructions. Without a workspace, searches the shared library.'},
   agent:{type:'string',enum:skillFolders}
 };
+const registry = require('./tools.json');
+const groups = [...new Set(registry.map(row=>row.group))];
 const tools = [
+  tool('wincmux_mode','Central WinCMux entry. Discover groups, list tools in a group, inspect one schema, then run it with arguments. For code symbols, callers or impact, first call groups, then tools in code_search, then describe, then run. Never skip discovery. Only run executes a tool. Pass mode=guide for the shared skill. Refresh after changes.',
+    required({mode:{type:'string',enum:['groups','tools','describe','run','refresh','guide']},group:{type:'string',enum:groups},tool:{type:'string'},arguments:{type:'object',additionalProperties:true}},['mode']),false),
   tool('wincmux_status', 'Show the running WinCMux core version and instance status.', OBJECT, true),
   tool('wincmux_help','List MCP tools, pass tool for its schema and example, or pass skill_name for the full installed or library skill document.',
     required({...skillLookup,tool:{type:'string',description:'Tool name with or without wincmux_ prefix, or an exact skill name.'}},[]),true),
+  tool('wincmux_list_windows','List live detached workspace windows, their IDs, environments and pane/session ownership. Excludes main windows.',
+    required({workspace_id:wid},[]),true),
+  tool('wincmux_create_window','Open a detached window in an open local, SSH or Docker workspace. Default empty. new starts a shell. pane moves one exact pane_id + session_id. group moves available panes. Use group_name for non-selected groups.',
+    required({workspace_id:wid,mode:{type:'string',enum:['empty','new','pane','group']},group_name:{type:'string'},pane_id:{type:'string'},session_id:sid},['workspace_id']),false),
+  tool('wincmux_focus_window','Bring a detached window forward and optionally select a pane.',
+    required({window_id:windowId,pane_id:{type:'string'},generation},['window_id']),false),
+  tool('wincmux_move_window','Move all panes into another detached window of the same workspace and close the source window.',
+    required({window_id:windowId,target_window_id:windowId,generation},['window_id','target_window_id']),false),
+  tool('wincmux_close_window','Close one detached window. Return panes to the workspace by default or keep them in the background. Sessions survive.',
+    required({window_id:windowId,action:{type:'string',enum:['return','background']},generation},['window_id']),false),
+  tool('wincmux_close_windows','Return panes and close only the listed detached windows in one workspace. Check individual failures. Sessions survive.',
+    required({workspace_id:wid,window_ids:{type:'array',items:windowId,minItems:1,maxItems:64,uniqueItems:true}},['workspace_id','window_ids']),false),
   tool('wincmux_list_workspaces', 'List WinCMux workspaces and their IDs and project paths.', OBJECT, true),
+  tool('wincmux_codegraph_lookup','Find a definition, callers or impact. Pass exactly one absolute local workspace path or active workspace ID as target. Checks availability, syncs and searches in one request. No installation or enabling.',
+    required({target:{type:'string',description:'Exact absolute local project root or workspace ID'},symbol:{type:'string',minLength:1,maxLength:256},kind:{type:'string',enum:['query','callers','impact']}},['target','symbol']),false),
+  tool('wincmux_codegraph_status', 'Read index statistics and pending changes in a CodeGraph-enabled workspace. Use an active remote or local workspace ID.', required({workspace_id:wid},['workspace_id']),true),
+  tool('wincmux_codegraph_sync', 'Refresh the existing index and verify pending changes in a CodeGraph-enabled workspace. Use an active remote or local workspace ID.', required({workspace_id:wid},['workspace_id']),false),
+  tool('wincmux_codegraph_query', 'Sync and find symbols in a CodeGraph-enabled workspace. Use an active remote or local workspace ID.', required({workspace_id:wid,symbol:{type:'string',minLength:1,maxLength:256}},['workspace_id','symbol']),false),
+  tool('wincmux_codegraph_callers', 'Sync and find callers in a CodeGraph-enabled workspace. Use an active remote or local workspace ID.', required({workspace_id:wid,symbol:{type:'string',minLength:1,maxLength:256}},['workspace_id','symbol']),false),
+  tool('wincmux_codegraph_impact', 'Sync and find directly impacted code in a CodeGraph-enabled workspace. Use an active remote or local workspace ID.', required({workspace_id:wid,symbol:{type:'string',minLength:1,maxLength:256}},['workspace_id','symbol']),false),
   tool('wincmux_list_sent_inputs', 'List sent questions and commands by workspace and optional terminal session. Each item has an id for wincmux_jump_to_sent_input.',
     required({ workspace_id: wid, session_id: sid, query: { type: 'string', maxLength: 300 },
       offset: { type: 'integer', minimum: 0, maximum: 10000 } }, ['workspace_id']), true),
@@ -86,7 +111,7 @@ const tools = [
       library_previous: {type:'string'}, library_incoming: {type:'string'} }, ['agent', 'name']), false),
   tool('wincmux_list_skill_groups', 'List shared skill groups, their current revisions, and member skills.',
     required(workspaceSelector, []), true),
-  tool('wincmux_apply_skill_group', 'Install the selected shared skill group into one workspace.',
+  tool('wincmux_apply_skill_group', 'Install missing group skills per provider. Existing skills are preserved. Review skipped entries for content differences.',
     required({...workspaceSelector, group_id:{type:'string'}, group_revision:{type:'string'}, provider:{type:'string',enum:['claude','codex','cursor','both']}},
       ['group_id','group_revision','provider']), false),
   tool('wincmux_create_workspace', 'Create a workspace at an explicit existing folder, or create a new folder under the configured MCP development folder when path is omitted.',
@@ -99,7 +124,7 @@ const tools = [
     required({ ...workspaceSelector, group_id: { type: 'string' }, name: { type: 'string', minLength: 1, maxLength: 32 } }, ['group_id', 'name']), false),
   tool('wincmux_delete_group', 'Delete a non-default pane group. Its terminals keep running and move to the selected group or Default.',
     required({ ...workspaceSelector, group_id: { type: 'string' }, move_to_group_id: { type: 'string' } }, ['group_id']), false),
-  tool('wincmux_list_terminals', 'List panes and terminal sessions, including per-workspace open, working and completed session counts and individual agent readiness. Set scope to all or remote for read-only SSH and Docker inventory. Optionally select one workspace.',
+  tool('wincmux_list_terminals', 'List panes and terminal sessions with detached window_id and window_number, including per-workspace open, working and completed session counts and individual agent readiness. Set scope to all or remote for read-only SSH and Docker inventory. Optionally select one workspace.',
     { ...OBJECT, properties: { workspace_id: wid, workspace: workspaceText, scope:{type:"string",enum:["local","remote","all"]} } }, true),
   tool('wincmux_split_pane', 'Split a terminal pane horizontally or vertically. An existing terminal stays in the first child pane; use the second pane_id to start another terminal.',
     required({ ...workspaceSelector, pane_id: { type: 'string' }, direction: { type: 'string', enum: ['horizontal', 'vertical'] } }, ['pane_id', 'direction']), false),
@@ -108,7 +133,7 @@ const tools = [
   tool('wincmux_move_terminal_to_group', 'Assign an existing terminal session to a pane group in the same workspace.',
     required({ ...workspaceSelector, session_id: sid, group_id: { type: 'string' } }, ['session_id', 'group_id']), false),
   tool('wincmux_read_terminal', 'Read the visible text grid of a terminal and a bounded recent raw output tail. The grid requires the updated core.',
-    required({ session_id: sid, max_bytes: { type: 'integer', minimum: 1, maximum: 16000 } }, ['session_id']), true),
+    required({ window_id: windowId, session_id: sid, max_bytes: { type: 'integer', minimum: 1, maximum: 16000 } }, ['session_id']), true),
   tool('wincmux_list_account_profiles', 'List local Claude Code, Codex or Cursor profiles, the workspace default, and each CLI login state. Set check_auth=false to skip CLI checks. Login status does not measure usage limits.',
     required({ ...workspaceSelector, provider: { type: 'string', enum: profileAgents }, check_auth: { type: 'boolean' } }, ['provider']), true),
   tool('wincmux_start_terminal', 'Start a visible PowerShell terminal or agent. Claude, Codex and Cursor use the workspace profile by default and accept profile_id. Without pane_id, use an empty pane or split a pane.',
@@ -125,13 +150,13 @@ const tools = [
       },[])},question:{type:'string'},delivery:{type:'string',enum:['save','insert','submit']}
     },['workspace_id','pane_id','session_id','images']),false),
   tool('wincmux_terminal_input', 'Type text directly into a running terminal. Set enter=true to submit once (Cursor receives Enter separately after paste). This sends immediately, including while an agent is busy; use wincmux_queue_followup to wait.',
-    required({ session_id: sid, text: { type: 'string', maxLength: 16000 }, enter: { type: 'boolean' } }, ['session_id', 'text']), false),
+    required({ window_id: windowId, session_id: sid, text: { type: 'string', maxLength: 16000 }, enter: { type: 'boolean' } }, ['session_id', 'text']), false),
   tool('wincmux_press_key', 'Press Enter, Escape, Tab, Ctrl+C, or an arrow in a running terminal.',
-    required({ session_id: sid, key: { type: 'string', enum: ['enter', 'escape', 'tab', 'ctrl_c', 'up', 'down', 'left', 'right'] } }, ['session_id', 'key']), false),
+    required({ window_id: windowId, session_id: sid, key: { type: 'string', enum: ['enter', 'escape', 'tab', 'ctrl_c', 'up', 'down', 'left', 'right'] } }, ['session_id', 'key']), false),
   tool('wincmux_close_terminal', 'Close one specified terminal session. This ends its running process and any pending follow-ups.',
-    required({ session_id: sid }, ['session_id']), false),
+    required({ window_id: windowId, session_id: sid }, ['session_id']), false),
   tool('wincmux_queue_followup', 'Queue a prompt for a specific running Claude, Codex or Cursor terminal. when_ready sends as soon as the CLI accepts input; after_completion waits for a new completed turn.',
-    required({ session_id: sid, prompt: { type: 'string', minLength: 1, maxLength: 16000 }, delivery_mode: { type: 'string', enum: ['when_ready', 'after_completion', 'at_time'] }, due_at: { type: 'integer' } }, ['session_id', 'prompt']), false),
+    required({ window_id: windowId, session_id: sid, prompt: { type: 'string', minLength: 1, maxLength: 16000 }, delivery_mode: { type: 'string', enum: ['when_ready', 'after_completion', 'at_time'] }, due_at: { type: 'integer' } }, ['session_id', 'prompt']), false),
   tool('wincmux_send_followup_now', 'Submit one pending or paused follow-up to its bound terminal immediately, without waiting for readiness or scheduled time. The agent may process it later.',
     required({ id: { type: 'string', description: 'Follow-up ID from wincmux_list_followups' } }, ['id']), false),
   tool('wincmux_list_followups', 'List queued and recently sent follow-up prompts, optionally for one terminal.',
@@ -144,6 +169,58 @@ function string(value, name) {
   if (typeof value !== 'string' || !value.trim()) throw Error(`${name} is required`);
   return value;
 }
+const byName = new Map(registry.map(row=>[row.name,row]));
+if (byName.size!==registry.length || tools.length!==registry.length ||
+    tools.some(spec=>!byName.get(spec.name)?.group)) throw Error('MCP tool registry mismatch');
+function allowed(row,settings) {
+  return row && !settings.disabled?.includes(row.group) && !settings.disabled?.includes(row.name);
+}
+function visible(settings) {
+  if (settings.enabled===false) return tools.filter(t=>['wincmux_mode','wincmux_status'].includes(t.name));
+  return tools.filter(t=>allowed(byName.get(t.name),settings));
+}
+async function settingsNow() {
+  try { return await coreCall('mcp.settings.get'); }
+  catch (error) {
+    if (!/method not found/i.test(error.message)) throw error;
+    return { enabled:true,legacy_core:true };
+  }
+}
+function route(name,args) {
+  if (name!=='wincmux_mode') {
+    const row=byName.get(name);
+    if (!row) throw Error('Unknown tool');
+    return route('wincmux_mode',{mode:'run',group:row.group,tool:name,arguments:args});
+  }
+  if (!args || !['groups','refresh','guide','tools','describe','run'].includes(args.mode)) throw Error('Invalid mode');
+  if (Object.keys(args).some(key=>!['mode','group','tool','arguments'].includes(key))) throw Error('Put tool inputs inside arguments');
+  if (['groups','refresh','guide'].includes(args.mode)) return {name,args};
+  if (!groups.includes(args.group)) throw Error('Unknown group. Refresh groups.');
+  if (args.mode==='tools') return {name,args};
+  const key=string(args.tool,'tool');
+  const target=key.startsWith('wincmux_')?key:'wincmux_'+key;
+  if (target===name||byName.get(target)?.group!==args.group) throw Error('Tool does not belong to this group');
+  if (args.mode==='describe') return {name,args:{...args,tool:target}};
+  return {name:target,args:args.arguments===undefined?{}:args.arguments,group:args.group};
+}
+function directory(args,settings) {
+  if (args.mode==='guide') return {version,instructions:fs.readFileSync(path.join(__dirname,'skills/wincmux-mode/SKILL.md'),'utf8')};
+  const rows=registry.filter(r=>r.name!=='wincmux_mode');
+  if (args.mode==='describe') {
+    const row=byName.get(args.tool);
+    const spec=help({tool:args.tool});
+    const example={name:'wincmux_mode',arguments:{mode:'run',group:row.group,tool:row.name,arguments:spec.example.arguments}};
+    return {...spec,example,group:row.group,enabled:allowed(row,settings)};
+  }
+  if (args.mode==='tools') return {group:args.group,tools:rows.filter(r=>r.group===args.group).map(row=>({
+    ...row,enabled:allowed(row,settings),read_only:tools.find(t=>t.name===row.name).annotations.readOnlyHint
+  }))};
+  return {version,refresh_seconds:30,groups:groups.map(group=>{
+    const items=rows.filter(r=>r.group===group);
+    return {group,enabled:!settings.disabled?.includes(group),count:items.length,available:items.filter(r=>allowed(r,settings)).length};
+  })};
+}
+
 const workspacePathKey = value => path.resolve(value).replace(/^\\\\\?\\/, '').toLocaleLowerCase();
 async function resolveWorkspace(args) {
   if (!args.workspace_id && !args.workspace) throw Error('workspace_id or workspace name/path is required');
@@ -326,9 +403,12 @@ function help(args) {
     const prop=schema.properties[field];
     return [field,prop.enum?.[0] ?? (prop.type==='integer' ? prop.minimum??1 : '<'+field+'>')];
   }));
+  if (spec.name==='wincmux_move_window') example.target_window_id='<other_window_id>';
   if (spec.name==='wincmux_upload_images') Object.assign(example,{
     images:[{path:'C:\\Screenshots\\example.png'}],question:'표시한 부분을 설명해 주세요.',delivery:'insert'
   });
+  if (spec.name==='wincmux_mode') example.mode='groups';
+  if (spec.name==='wincmux_close_windows') example.window_ids=['<window_id>'];
   if (spec.name==='wincmux_list_terminals') example.scope='all';
   if (spec.name.includes('skill')) example.workspace_id='<workspace_id>';
   return {...spec,example:{name:spec.name,arguments:example}};
@@ -369,21 +449,133 @@ async function uploadImages(args) {
   } finally { pendingInput.delete(target.session_id); }
 }
 
+function windows(op, fields={}) {
+  return coreCall('workspace.windows',{op,...fields},pipe+'-windows',op==='list'?3000:130000);
+}
+async function inventory() {
+  try { return (await windows('list')).windows; }
+  catch (error) {
+    if (/ENOENT|ECONNREFUSED/i.test(error.message)) return null;
+    throw error;
+  }
+}
+async function annotate(result) {
+  const rows=await inventory();
+  result.window_inventory_available=!!rows;
+  if (!rows) return result;
+  for (const ws of result.workspaces) {
+    const owned=rows.filter(w=>w.workspace_id===(ws.workspace_id??ws.id));
+    ws.window_ids=owned.map(w=>w.window_id);
+    ws.window_count=owned.length;
+    if (ws.summary) ws.summary.window_count=owned.length;
+    const bySession=new Map(owned.flatMap(w=>w.panes.map(p=>[p.session_id,{w,p}])));
+    for (const row of [...(ws.panes||[]),...(ws.sessions||[])]) {
+      const owner=bySession.get(row.session_id);
+      const win=owner && (!row.pane_id||owner.p.pane_id===row.pane_id) ? owner.w : null;
+      row.window_id=win?.window_id??null;
+      row.window_number=win?.window_number??null;
+    }
+  }
+  return result;
+}
+async function sessionOwner(args) {
+  const rows=await inventory();
+  const win=rows?.find(w=>w.panes.some(p=>p.session_id===args.session_id));
+  if (args.window_id!==undefined && string(args.window_id,'window_id')!==win?.window_id)
+    throw Error('Session is outside the requested window. Refresh list_windows.');
+  if (!win) return rows ? {window_id:null} : {};
+  const pane=win.panes.find(p=>p.session_id===args.session_id);
+  return {window_id:win.window_id,window_number:win.window_number,workspace_id:win.workspace_id,pane_id:pane.pane_id};
+}
+async function closeWindows(args) {
+  const workspace_id=string(args.workspace_id,'workspace_id');
+  const ids=args.window_ids;
+  if (!Array.isArray(ids)||!ids.length||ids.length>64||new Set(ids).size!==ids.length)
+    throw Error('Provide 1..64 distinct window_ids');
+  const rows=(await windows('list',{workspace_id})).windows;
+  const selected=ids.map(id=>rows.find(w=>w.window_id===id));
+  if (selected.includes(undefined)) throw Error('Invalid window selection for this workspace. Refresh list_windows.');
+  const results=[];
+  for (const {window_id,generation} of selected) {
+    try {
+      const settings=await settingsNow();
+      if (!settings.enabled||!allowed(byName.get('wincmux_close_windows'),settings)) throw Error('Batch close turned off');
+      results.push(await windows('return',{window_id,generation}));
+    }
+    catch (e) { results.push({window_id,ok:false,error:e.message}); }
+  }
+  return {workspace_id,ok:results.every(r=>r.ok),closed_count:results.filter(r=>r.ok).length,results};
+}
+
 async function dispatchTool(name, args = {}, resolvedProfile) {
   if (!args || Array.isArray(args) || typeof args !== 'object') throw Error('arguments must be an object');
-  let settings;
-  try { settings = await coreCall('mcp.settings.get'); }
-  catch (error) {
-    if (!/method not found/i.test(error.message)) throw error;
-    settings = { enabled: true, legacy_core: true };
-  }
+  const settings=await settingsNow();
   if (!settings.enabled && name !== 'wincmux_status') throw Error('WinCMux MCP is turned off in the app settings');
+  if (!allowed(byName.get(name),settings)) throw Error('MCP group or tool is turned off in WinCMux');
   switch (name) {
-    case 'wincmux_help': return help(args);
+    case 'wincmux_mode': return directory(args,settings);
+    case 'wincmux_list_windows': return windows('list',args.workspace_id===undefined?{}:{workspace_id:string(args.workspace_id,'workspace_id')});
+    case 'wincmux_create_window': {
+      const mode=args.mode===undefined?'empty':args.mode;
+      const fields={workspace_id:string(args.workspace_id,'workspace_id'),mode};
+      if (args.group_name!==undefined) fields.group_name=string(args.group_name,'group_name');
+      if (mode==='pane') {
+        fields.pane_id=string(args.pane_id,'pane_id');
+        fields.session_id=string(args.session_id,'session_id');
+      } else if (args.pane_id!==undefined||args.session_id!==undefined) throw Error('Use mode=pane with pane_id and session_id');
+      return windows('create',fields);
+    }
+    case 'wincmux_close_windows': return closeWindows(args);
+    case 'wincmux_close_window':
+    case 'wincmux_focus_window':
+    case 'wincmux_move_window': {
+      const fields={window_id:string(args.window_id,'window_id'),generation:args.generation};
+      if (name==='wincmux_move_window') return windows('move',{...fields,target_window_id:string(args.target_window_id,'target_window_id')});
+      if (name==='wincmux_focus_window') return windows('focus',{...fields,pane_id:args.pane_id===undefined?undefined:string(args.pane_id,'pane_id')});
+      const action=args.action===undefined?'return':args.action;
+      if (!['return','background'].includes(action)) throw Error('Invalid close action');
+      return windows(action,fields);
+    }
+    case 'wincmux_help': {
+      const key=args.tool;
+      if ((args.skill_name!==undefined || (key!==undefined&&!byName.has(key)&&!byName.has('wincmux_'+key))) &&
+          !allowed(byName.get('wincmux_list_skills'),settings)) throw Error('MCP skills are turned off');
+      const result=await help(args);
+      if (result.tools) result.tools=result.tools.filter(t=>allowed(byName.get(t.name),settings));
+      return result;
+    }
     case 'wincmux_status': return settings.enabled
       ? { ...(await coreCall('runtime.info')), mcp_enabled: true, development_folder: settings.development_folder ?? null }
       : { mcp_enabled: false, transport: 'stdio' };
-    case 'wincmux_list_workspaces': return coreCall('workspace.list');
+    case 'wincmux_list_workspaces': return annotate(await coreCall('workspace.list'));
+    case 'wincmux_codegraph_lookup': {
+      const target=string(args.target,'target');
+      const symbol=string(args.symbol,'symbol').trim();
+      const op=args.kind ?? 'query';
+      if (!['query','callers','impact'].includes(op) || !allowed(byName.get('wincmux_codegraph_'+op),settings))
+        throw Error('Invalid or disabled search operation.');
+      if (symbol.startsWith('-') || symbol.length>256 || /[\x00-\x1f\x7f]/.test(symbol)) throw Error('Invalid symbol.');
+      let workspace_id=target;
+      if (path.isAbsolute(target)) {
+        const rows=(await coreCall('workspace.list')).workspaces;
+        const matches=rows.filter(w=>w.path && workspacePathKey(w.path)===workspacePathKey(target));
+        if(matches.length!==1) return {available:false,reason:matches.length?'ambiguous_workspace':'workspace_not_found'};
+        workspace_id=matches[0].id;
+      }
+      const started=performance.now();
+      const answer=await coreCall('workspace.codegraph',{workspace_id,op,symbol,lookup:true,client:searchClient},pipe+'-codegraph',65000);
+      return {...answer,elapsed_ms:Math.round(performance.now()-started)};
+    }
+    case 'wincmux_codegraph_status':
+    case 'wincmux_codegraph_sync':
+    case 'wincmux_codegraph_query':
+    case 'wincmux_codegraph_callers':
+    case 'wincmux_codegraph_impact': {
+      const op=name.slice('wincmux_codegraph_'.length);
+      const workspace_id=string(args.workspace_id,'workspace_id');
+      const symbol=['sync','status'].includes(op)?undefined:string(args.symbol,'symbol');
+      return coreCall('workspace.codegraph',{workspace_id,op,symbol,client:searchClient},pipe+'-codegraph',65000);
+    }
     case 'wincmux_list_sent_inputs': {
       const workspace_id = string(args.workspace_id, 'workspace_id');
       const offset = Number.isSafeInteger(args.offset) ? Math.max(0, Math.min(10000, args.offset)) : 0;
@@ -411,7 +603,7 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       return skillCall(args, {operation:'group-list'});
     case 'wincmux_apply_skill_group':
       if (!['claude','codex','cursor','both'].includes(args.provider)) throw Error('invalid provider');
-      return skillCall(args, {operation:'group-apply', group_id:string(args.group_id,'group_id'),
+      return skillCall(args, {operation:'group-apply', missing_only:true, compare_skipped:true, group_id:string(args.group_id,'group_id'),
         group_revision:string(args.group_revision,'group_revision'), provider:args.provider});
     case 'wincmux_preview_skills':
       return skillCall(args, { operation: 'preview', source: string(args.source, 'source') });
@@ -497,11 +689,14 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       const scope = args.scope || (args.workspace_id?.startsWith("remote:") ? "remote" : "local");
       if (!["local","remote","all"].includes(scope)) throw Error("invalid terminal inventory scope");
       const remote = scope === "local" ? [] : (await coreCall("team.remote.list")).workspaces;
-      const matches = remote.filter(row=>(!args.workspace_id || row.workspace_id===args.workspace_id) && (!args.workspace || row.workspace_name===args.workspace));
-      if (scope === "remote" || args.workspace_id?.startsWith("remote:")) return {workspaces:matches};
+      const matches = remote.map(ws=>({...ws,panes:(ws.panes||[]).map(({result,...pane})=>pane)})).filter(row=>(!args.workspace_id || row.workspace_id===args.workspace_id) && (!args.workspace || row.workspace_name===args.workspace));
+      if (scope === "remote" || args.workspace_id?.startsWith("remote:")) return annotate({workspaces:matches});
       const workspaces = (await coreCall('workspace.list')).workspaces;
       const chosen = args.workspace_id || args.workspace ? (matches.length && !workspaces.some(ws=>ws.name===args.workspace || ws.path===args.workspace || ws.id===args.workspace_id) ? [] : [await resolveWorkspace(args)]) : workspaces;
-      const agents = (await coreCall('agent.list')).items;
+      // Work excerpts belong to explicit history tools, not routine inventory.
+      const agents = (await coreCall('agent.list')).items.map(
+        ({work_request,work_reply,work_excerpt,status_message,...status})=>status
+      );
       const result = await Promise.all(chosen.map(async workspace => {
         const [sessions, bindings, layout, groups, groupBindings] = await Promise.all([
           coreCall('session.list', { workspace_id: workspace.id }),
@@ -541,7 +736,7 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
           })),
         };
       }));
-      return { workspaces: [...result,...matches] };
+      return annotate({ workspaces: [...result,...matches] });
     }
     case 'wincmux_split_pane': {
       const workspace = await resolveWorkspace(args);
@@ -550,13 +745,21 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       if (!['horizontal', 'vertical'].includes(args.direction)) throw Error('invalid direction');
       const layout = await coreCall('layout.list', { workspace_id });
       if (!layout.panes.some(pane => pane.pane_id === pane_id && !pane.split)) throw Error('pane_id is not a terminal pane');
+      if ((await inventory())?.some(w=>w.workspace_id===workspace_id && w.panes.some(p=>p.pane_id===pane_id)))
+        throw Error('Return this pane from its detached window before splitting.');
       const result = await coreCall('layout.split', { workspace_id, pane_id, direction: args.direction });
       return { workspace_id, workspace_name: workspace.name, original_pane_id: pane_id, first_pane_id: result.pane_ids[0], second_pane_id: result.pane_ids[1] };
     }
     case 'wincmux_focus_pane': {
-      const workspace = await resolveWorkspace(args);
+      const workspace = args.workspace_id?.startsWith('remote:') ? {id:args.workspace_id} : await resolveWorkspace(args);
       const workspace_id = workspace.id;
       const pane_id = string(args.pane_id, 'pane_id');
+      const owner=(await inventory())?.find(w=>w.workspace_id===workspace_id && w.panes.some(p=>p.pane_id===pane_id));
+      if (owner) {
+        await dispatchTool('wincmux_focus_window',{window_id:owner.window_id,generation:owner.generation,pane_id});
+        return {ok:true,workspace_id,pane_id,window_id:owner.window_id};
+      }
+      if (workspace_id.startsWith('remote:')) throw Error('Choose a detached remote pane');
       const layout = await coreCall('layout.list', { workspace_id });
       if (!layout.panes.some(pane => pane.pane_id === pane_id && !pane.split)) throw Error('pane_id is not a terminal pane');
       await coreCall('layout.focus', { workspace_id, pane_id });
@@ -574,13 +777,14 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       const session_id = string(args.session_id, 'session_id');
       const max_bytes = args.max_bytes === undefined ? 4000 : args.max_bytes;
       if (!Number.isInteger(max_bytes) || max_bytes < 1 || max_bytes > 16000) throw Error('max_bytes must be 1..16000');
+      const owner=await sessionOwner(args);
       let screen = null;
       try { screen = await coreCall('session.screen_text', { session_id }); }
       catch (error) {
         if (!/unknown|unsupported|method not found/i.test(error.message)) throw error;
       }
       const tail = await coreCall('session.tail', { session_id, max_bytes });
-      return { session_id, screen, recent_output: tail.output, end_offset: tail.end_offset };
+      return { ...owner, session_id, screen, recent_output: tail.output, end_offset: tail.end_offset };
     }
     case 'wincmux_list_account_profiles': {
       const workspace = await resolveWorkspace(args);
@@ -655,6 +859,7 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
             : agent === 'cursor-agent'
               ? `if (Get-Command cursor-agent.cmd -ErrorAction SilentlyContinue) { cursor-agent.cmd${resume} } else { cursor-agent${resume} }`
               : agent;
+          if (args.window_id!==undefined) await sessionOwner(args);
           await coreCall('session.write', { session_id, data: `${command}\r` });
         }
       } catch (error) {
@@ -712,10 +917,12 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       }
       if (!data && !args.enter) throw Error('text or enter is required');
       if (pendingInput.has(session_id)) throw Error('Terminal submission in progress');
+      let owner;
       pendingInput.add(session_id);
       try {
         const cursor = paste && args.enter && await cursorSession(session_id, screen);
         if (args.enter && !cursor) data += '\r';
+        owner=await sessionOwner(args);
         await coreCall('session.write', { session_id, data });
         if (cursor) {
           // Match the desktop composer. Cursor can consume a same-write Enter as paste.
@@ -727,7 +934,7 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       } finally {
         pendingInput.delete(session_id);
       }
-      return { ok: true, session_id, entered: args.enter === true, bracketed_paste: paste };
+      return { ...owner, ok: true, session_id, entered: args.enter === true, bracketed_paste: paste };
     }
     case 'wincmux_press_key': {
       const session_id = string(args.session_id, 'session_id');
@@ -735,13 +942,15 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
         up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C' };
       if (!Object.hasOwn(keys, args.key)) throw Error('unsupported key');
       if (pendingInput.has(session_id)) throw Error('Terminal submission in progress');
+      const owner=await sessionOwner(args);
       await coreCall('session.write', { session_id, data: keys[args.key] });
-      return { ok: true, session_id, key: args.key };
+      return { ...owner, ok: true, session_id, key: args.key };
     }
     case 'wincmux_close_terminal': {
       const session_id = string(args.session_id, 'session_id');
+      const owner=await sessionOwner(args);
       await coreCall('session.close', { session_id });
-      return { ok: true, session_id };
+      return { ...owner, ok: true, session_id };
     }
     case 'wincmux_queue_followup': {
       const session_id = string(args.session_id, 'session_id');
@@ -749,8 +958,9 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       const delivery_mode = args.delivery_mode ?? 'when_ready';
       if (!['when_ready', 'after_completion', 'at_time'].includes(delivery_mode)) throw Error('invalid delivery_mode');
       if (delivery_mode === 'at_time' && !Number.isInteger(args.due_at)) throw Error('due_at is required for at_time');
-      return coreCall('followup.schedule', { session_id, prompt, delivery_mode,
-        ...(delivery_mode === 'at_time' ? { due_at: args.due_at } : {}) });
+      const owner=await sessionOwner(args);
+      return { ...owner, ...await coreCall('followup.schedule', { session_id, prompt, delivery_mode,
+        ...(delivery_mode === 'at_time' ? { due_at: args.due_at } : {}) }) };
     }
     case 'wincmux_send_followup_now': return coreCall('followup.send_now', { id: string(args.id, 'id') });
     case 'wincmux_list_followups': {
@@ -775,7 +985,12 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
 async function callTool(name, args = {}) {
   let outcome = 'success';
   let result;
-  try { result = await dispatchTool(name, args); return result; }
+  try {
+    ({name,args}=route(name,args));
+    result=await dispatchTool(name,args);
+    if (result?.ok===false || result?.available===false) outcome='failed';
+    return result;
+  }
   catch (error) {
     outcome = /turned off/.test(error.message) ? 'blocked' : 'failed';
     throw error;
@@ -803,18 +1018,33 @@ function toolResult(value) {
   return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
 }
 
+// A stdio server serves one client. Self-reported names are for display only.
+let searchClient = "other";
+function clientFamily(name) {
+  if (typeof name !== "string") return "other";
+  if (/^claude(?:$|[-_ ])/i.test(name)) return "Claude";
+  if (/^codex(?:$|[-_ ])/i.test(name)) return "Codex";
+  if (/^cursor(?:$|[-_ ])/i.test(name)) return "Cursor";
+  return "other";
+}
+
 async function handle(message) {
   if (!message || message.jsonrpc !== '2.0' || typeof message.method !== 'string')
     return { error: { code: -32600, message: 'Invalid Request' } };
   if (!Object.hasOwn(message, 'id')) return null;
   switch (message.method) {
-    case 'initialize': return { result: {
-      protocolVersion: '2025-11-25', capabilities: { tools: { listChanged: false } },
+    case 'initialize':
+      searchClient = clientFamily(message.params?.clientInfo?.name);
+      return { result: {
+      protocolVersion: '2025-11-25', capabilities: { tools: { listChanged: true } },
       serverInfo: { name: 'wincmux', version },
-      instructions: 'Use wincmux_help with tool or skill_name for details. Use list_terminals(scope=all) to select a live pane before upload_images. terminal_input sends immediately; queue_followup waits for readiness.'
+      instructions: 'Always use wincmux_mode: groups, tools with group, describe with group and tool, then run with group, tool and arguments. Refresh on changes and verify results. For symbol definitions, callers or impact in this project, use the wincmux-codegraph skill when registered and prefer the code_search group before scanning files. Make four separate wincmux_mode calls in order. Start with groups, discover the combined lookup via tools, inspect its inputs with describe, then run. Use results directly if unambiguous. Fall back to ordinary search only when unavailable or empty. Never enable a workspace on your own. Use list_windows for detached windows. Use list_terminals(scope=all) to select a live pane before upload_images. terminal_input sends immediately; queue_followup waits for readiness.'
     } };
     case 'ping': return { result: {} };
-    case 'tools/list': return { result: { tools } };
+    case 'tools/list': {
+      const settings=await settingsNow().catch(()=>({}));
+      return { result:{tools:visible(settings)} };
+    }
     case 'tools/call': {
       const name = message.params?.name;
       if (!tools.some(item => item.name === name)) return { error: { code: -32602, message: `Unknown tool: ${name}` } };
@@ -827,14 +1057,30 @@ async function handle(message) {
 
 function start() {
   const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let last,checking=false;
+  async function refresh() {
+    if (checking) return;
+    checking=true;
+    try {
+      const next=JSON.stringify(visible(await settingsNow()).map(t=>t.name));
+      if (last && last!==next) process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/tools/list_changed'})+'\n');
+      last=next;
+    } catch { /* Retry when the desktop reconnects. */ }
+    finally { checking=false; }
+  }
+  const timer=setInterval(()=>{if(last) void refresh();},30000);
+  timer.unref();
+  input.on('close',()=>clearInterval(timer));
   input.on('line', async line => {
     let message;
     try {
       const bytes = Buffer.byteLength(line,'utf8');
       if (bytes > 28*1024*1024) throw Error('MCP request too large');
       message = JSON.parse(line);
-      if (bytes > 1024*1024 && !(message.method==='tools/call' && message.params?.name==='wincmux_upload_images')) throw Error('MCP request too large');
+      if (bytes > 1024*1024 && !(message.method==='tools/call' && route(message.params?.name,message.params?.arguments).name==='wincmux_upload_images')) throw Error('MCP request too large');
       const response = await handle(message);
+      if (message.method==='tools/list' && response?.result) last=JSON.stringify(response.result.tools.map(t=>t.name));
+      if (message.params?.name==='wincmux_mode' && message.params.arguments?.mode==='refresh') void refresh();
       if (response) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id ?? null, ...response }) + '\n');
     } catch (error) {
       process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message?.id ?? null,

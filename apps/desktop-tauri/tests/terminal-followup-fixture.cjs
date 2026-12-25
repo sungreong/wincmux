@@ -7,6 +7,15 @@ if (process.argv.includes('--nested-main')) {
 process.stdin.setRawMode(true);
 process.stdin.setEncoding('utf8');
 let pending = '';
+let completed = 0;
+// Emulate CLIs which swallow Enter while applying a queued paste.
+let painting = false;
+function paintDraft(data, redraw) {
+  if (!process.argv.includes('--slow-paste') ||
+      (!data.includes('Codex UI second') && !startupClaude)) return redraw();
+  painting = true;
+  setTimeout(() => { painting = false; redraw(); }, 520);
+}
 const startupClaude = process.argv.includes('--startup-claude');
 const startupGemini = process.argv.includes('--startup-gemini');
 if (process.argv.includes('--osc-codex')) {
@@ -19,12 +28,15 @@ if (process.argv.includes('--osc-codex')) {
       pending = '';
       process.stdout.write(ready);
     }
+    if (pending.includes('\x1b[200~') && !pending.includes('\x1b[201~')) return;
+    const frame = pending;
     pending = pending.replace(/\x1b\[200~|\x1b\[201~/g, '');
     const enter = pending.indexOf('\r');
     if (enter < 0) {
-      process.stdout.write('\x1b[10;1H\x1b[2K› ' + pending + '\x1b[10;4H');
+      paintDraft(frame, () => process.stdout.write('\x1b[10;1H\x1b[2K› ' + pending + '\x1b[10;4H'));
       return;
     }
+    if (painting) return;
     const prompt = pending.slice(0, enter);
     pending = '';
     process.stdout.write('\x1b[5;1H\x1b[2KRECEIVED:' + Buffer.from(prompt).toString('base64') +
@@ -80,6 +92,10 @@ process.stdin.on('data', data => {
   }
   if (pending.includes('#finish#')) {
     pending = pending.replace('#finish#', '');
+    if (startupClaude) {
+      process.stdout.write(claudeComposer + '\x1b[7;1H✻ Worked for ' + (++completed) + 's · done\x1b[11;3H');
+      return;
+    }
     process.stdout.write('Task finished\r\nCogitated for 25s · done\x1b[10;1H\x1b[2K› ');
   }
   if (pending.includes('#draft#')) {
@@ -94,14 +110,17 @@ process.stdin.on('data', data => {
     pending = pending.replace(/[\x03\x13]/g, '');
     process.stdout.write('\r\x1b[2K› ');
   }
-  if (pending.includes('\x1b[200~') && pending.includes('\x1b[201~')) {
-    process.stdout.write(startupClaude
-      ? `\x1b[11;1H\x1b[2K❯ ${pending.slice(pending.indexOf('\x1b[200~') + 6, pending.indexOf('\x1b[201~'))}`
-      : 'ECHO_DRAFT\r\n');
-  }
+  // ConPTY may consume paste delimiters before delivering the text.
+  if (pending.includes('\x1b[200~') && !pending.includes('\x1b[201~')) return;
   pending = pending.replace(/\x1b\[200~|\x1b\[201~/g, '');
+  if (pending && !pending.includes('\r')) {
+    const draft = startupClaude
+      ? '\x1b[11;1H\x1b[2K❯ ' + pending
+      : '\x1b[10;1H\x1b[2K› ECHO_DRAFT';
+    paintDraft(pending, () => process.stdout.write(draft));
+  }
   const enter = pending.indexOf('\r');
-  if (enter >= 0) {
+  if (enter >= 0 && !painting) {
     const prompt = pending.slice(0, enter);
     pending = pending.slice(enter + 1);
     process.stdout.write(`RECEIVED:${Buffer.from(prompt).toString('base64')}\r\n`);

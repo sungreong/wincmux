@@ -40,8 +40,23 @@ impl WorkspaceHost {
         script: &str,
         bytes: Vec<u8>,
     ) -> Result<Vec<u8>, String> {
+        self.upload_limit(path, container, script, bytes, 4096)
+            .await
+    }
+
+    pub async fn upload_limit(
+        &self,
+        path: &str,
+        container: Option<&str>,
+        script: &str,
+        bytes: Vec<u8>,
+        limit: usize,
+    ) -> Result<Vec<u8>, String> {
         match self {
-            Self::Docker(host) => host.upload(path, container, script, bytes).await,
+            Self::Docker(host) => {
+                host.upload_limit(path, container, script, bytes, limit)
+                    .await
+            }
             Self::Ssh(handle) => {
                 let mut command = directory_script(path, script)?;
                 if container.is_some() {
@@ -51,7 +66,7 @@ impl WorkspaceHost {
                         quote(&command)
                     );
                 }
-                run_input(handle, command, 4096, Duration::from_secs(60), Some(bytes)).await
+                run_input(handle, command, limit, Duration::from_secs(60), Some(bytes)).await
             }
         }
     }
@@ -443,6 +458,17 @@ pub async fn ssh_pty(
     let resume_picker = params["resume_picker"] == true;
     let launch = Launch::parse(&params["launch"])?;
     let install_tool = params["install_tool"].as_str();
+    let mcp_requested = params["ssh_mcp"] == true;
+    if mcp_requested
+        && (params["source_terminal_id"].as_str().is_none()
+            || !matches!(launch, Launch::Claude | Launch::Codex)
+            || resume_id.is_some()
+            || resume_picker
+            || install_tool.is_some()
+            || login.is_some())
+    {
+        return Err("MCP requires a new Claude or Codex session.".into());
+    }
     for id in [launch.program(), install_tool].into_iter().flatten() {
         wincmux_runtime::providers::require_enabled(id)?;
     }
@@ -537,11 +563,51 @@ pub async fn ssh_pty(
         }
     }
     let (sender, mut receiver) = mpsc::channel(128);
+    let mcp = if mcp_requested {
+        Some(
+            timeout(
+                Duration::from_secs(8),
+                crate::ssh_mcp_channel::open(
+                    launch,
+                    params["mcp_allow_shell"] == true,
+                    &host,
+                    container,
+                    Arc::clone(remote.inner()),
+                    stream.clone(),
+                ),
+            )
+            .await
+            .map_err(|_| "SSH MCP setup timed out.")??,
+        )
+    } else {
+        None
+    };
+    let ticket = if let Some(key) = params["mcp_shell_request"].as_str() {
+        if launch != Launch::Shell
+            || mcp_requested
+            || login.is_some()
+            || resume_id.is_some()
+            || resume_picker
+            || install_tool.is_some()
+        {
+            return Err("MCP can only open an empty shell.".into());
+        }
+        let source = params["source_terminal_id"]
+            .as_str()
+            .ok_or("Missing MCP source")?;
+        let ticket = state.claim_shell(source, key).await?;
+        crate::ssh_mcp_channel::check_policy(remote.inner()).await?;
+        ticket.check()?;
+        Some(ticket)
+    } else {
+        None
+    };
     let handle = match &host {
         WorkspaceHost::Ssh(handle) => handle,
         WorkspaceHost::Docker(docker) => {
+            let grant = mcp.as_ref().map(|session| session.grant.clone());
             state
-                .add_terminal(&host, id.clone(), project.clone(), sender)
+                .add_terminal(&host, id.clone(), project.clone(), sender, grant)
                 .await?;
             let docker = docker.clone();
             let run_path = path.to_owned();
@@ -550,31 +616,45 @@ pub async fn ssh_pty(
             let run_install = install_tool
                 .and_then(|tool| Launch::parse(&json!(tool)).ok())
                 .and_then(|tool| tool.install_shell_command(true));
+            let override_script = mcp
+                .as_ref()
+                .map(|session| launch.container_mcp(&session.arguments))
+                .or(run_install);
             let result = tokio::task::spawn_blocking(move || {
-                docker.spawn_terminal(
+                if let Some(ticket) = &ticket {
+                    ticket.check()?;
+                }
+                let spawned = docker.spawn_terminal(
                     project.container.as_deref(),
                     &run_path,
                     launch,
                     resume_id.as_deref(),
                     resume_picker,
                     run_token.as_deref(),
-                    run_install.as_deref(),
+                    override_script.as_deref(),
                     &prefix,
                     login,
-                )
+                )?;
+                Ok::<_, String>((spawned, ticket))
             })
             .await
             .map_err(error)
             .and_then(|result| result);
             match result {
-                Ok(spawned) => local_docker::stream_terminal(
-                    spawned,
-                    receiver,
-                    stream,
-                    cols as u16,
-                    rows as u16,
-                    agent,
-                ),
+                Ok((spawned, ticket)) => {
+                    local_docker::stream_terminal(
+                        spawned,
+                        receiver,
+                        stream,
+                        cols as u16,
+                        rows as u16,
+                        agent,
+                        mcp.map(|session| session.grant),
+                    );
+                    if let Some(ticket) = ticket {
+                        ticket.confirm();
+                    }
+                }
                 Err(err) => {
                     state.remove_terminal(&id).await;
                     return Err(err.into());
@@ -583,7 +663,13 @@ pub async fn ssh_pty(
             return Ok(id);
         }
     };
-    let agent_command = if let Some(script) = install_script {
+    let agent_command = if let Some(session) = &mcp {
+        if container.is_some() {
+            launch.container_mcp(&session.arguments)
+        } else {
+            launch.ssh_mcp(path, &session.arguments)
+        }
+    } else if let Some(script) = install_script {
         script
     } else if resume_id.is_some() || resume_picker {
         launch.resume_command(path, container.is_some(), resume_id, resume_picker)
@@ -612,8 +698,15 @@ pub async fn ssh_pty(
         .request_pty(true, "xterm-256color", cols, rows, 0, 0, &[])
         .await
         .map_err(error)?;
+    if let Some(ticket) = &ticket {
+        ticket.check()?;
+    }
     channel.exec(true, command).await.map_err(error)?;
-    if let Err(err) = state.add_terminal(&host, id.clone(), project, sender).await {
+    let mut grant = mcp.map(|session| session.grant);
+    if let Err(err) = state
+        .add_terminal(&host, id.clone(), project, sender, grant.clone())
+        .await
+    {
         let _ = channel.close().await;
         return Err(err.into());
     }
@@ -689,6 +782,7 @@ pub async fn ssh_pty(
                     Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
                         raw += data.len() as u64;
                         handoff.forward(&mut agent, &data, &stream);
+                        if agent.is_none(){grant.take();}
                         if stream.send(json!({"data":STANDARD.encode(data)})).is_err() {
                             let _ = channel.close().await;
                             break;
@@ -714,6 +808,9 @@ pub async fn ssh_pty(
         }
         let _ = stream.send(json!({"closed":true,"exit":exit}));
     });
+    if let Some(ticket) = ticket {
+        ticket.confirm();
+    }
     Ok(id)
 }
 

@@ -6,8 +6,9 @@ const { connect, until } = require("./benchmark.cjs");
 
 module.exports = async function checkDockerProfiles(main, port, app, artifacts) {
   const docker = (...args) => execFileSync("docker", args, {windowsHide:true,encoding:"utf8"}).trim();
-  const id = docker("run","--pull=never","--network","none","--rm","-d",process.env.WINCMUX_TEST_DOCKER_IMAGE || "python:3.12-slim","sleep","600");
-  let remote;
+  const createContainer = (...options) => docker("run","--pull=never","--network","none","--rm","-d",...options,process.env.WINCMUX_TEST_DOCKER_IMAGE || "python:3.12-slim","sleep","600");
+  let id = createContainer();
+  let remote, stopped=false;
   try {
     const fixture = [
       "#!/bin/sh",
@@ -33,6 +34,59 @@ module.exports = async function checkDockerProfiles(main, port, app, artifacts) 
     await until(()=>ev('!document.querySelector("#connect").disabled'),"container discovery complete");
     await ev('(()=>{const c=document.querySelector("#container");c.value='+JSON.stringify(id)+';c.dispatchEvent(new Event("change"));document.querySelector("#directory").value="/tmp";document.querySelector("#openTarget").click()})()');
     await until(async()=>{const state=await ev('({ready:!!document.querySelector(".pane") && !document.querySelector("#newTerminal").disabled,error:document.querySelector("#notice").textContent})');if (state.error)throw Error(state.error);return state.ready;},"Docker shell",30000);
+    if (process.env.WINCMUX_QA_QUICK === "1") {
+      const exec=(args,input)=>execFileSync("docker",["exec","-i",id,...args],{input,encoding:"utf8",windowsHide:true});
+      const click=name=>ev('document.getElementById('+JSON.stringify(name)+').click()');
+      const wait=(code,label)=>until(()=>ev(code),label,20000);
+      const recreate=async(script)=>{
+        const name=docker("inspect","--format","{{.Name}}",id).slice(1);
+        const previous=id;
+        docker("stop","--time","1",previous);
+        stopped=true;
+        await until(()=>!docker("ps","-aq","--filter","id="+previous),"old fixture removed");
+        id=createContainer("--name",name);
+        stopped=false;
+        assert.notEqual(id,previous);
+        exec(["sh","-c","cat >/usr/local/bin/codex && chmod 755 /usr/local/bin/codex"],script);
+        await click("dockerPicker");
+        await wait('Array.from(document.getElementById("container").options).some(o=>o.value==='+JSON.stringify(id)+')',"replacement container");
+        await wait('!document.getElementById("connect").disabled',"container discovery complete");
+        await click("dockerCancel");
+        await ev('(()=>{const c=document.querySelector("#container");c.value='+JSON.stringify(id)+';c.dispatchEvent(new Event("change"));document.querySelector("#directory").value="/tmp";document.querySelector("#openTarget").click()})()');
+        // Opening a second workspace inherits the previously focused CLI.
+        return id;
+      };
+      return await require("./remote-quick-ui.cjs")({docker:exec,click,wait,ev,local:true,recreate});
+    }
+    if (process.argv.includes("--ssh-mcp")) {
+      const exec=(args,input)=>execFileSync("docker",["exec","-i",id,...args],{input,encoding:"utf8",windowsHide:true});
+      const click=name=>ev('document.getElementById('+JSON.stringify(name)+').click()');
+      const wait=(code,label)=>until(()=>ev(code),label,20000);
+      await require("./ssh-mcp-ui.cjs")({docker:exec,click,wait,ev,main,page:remote,localId:id,stopContainer:()=>{docker("stop","--time","1",id);stopped=true;}});
+      return;
+    }
+    if (process.argv.includes("--codegraph")) {
+      await require("./codegraph-remote.cjs")(ev,id,"docker");
+      return;
+    }
+    if (process.argv.includes("--composer")) {
+      await require("./remote-composer-ui.cjs")(main,remote,"docker",port,app);
+      return;
+    }
+    if (process.argv.includes("--appearance")) {
+      await require("./remote-appearance.cjs")(main,remote,"docker");
+      docker("stop","--time","1",id);
+      stopped=true;
+      await until(()=>ev('document.querySelectorAll(".gs-pop:popover-open .gs-item[data-kind=stopped]").length===2'),"Docker stopped");
+      console.log("Container shutdown detected");
+      return;
+    }
+    if (process.argv.includes("--cursor-usage")) {
+      await require("./cursor-usage-fixture.cjs")(source => execFileSync("docker",["exec","-i",id,"sh","-c",
+        "cat > /usr/local/bin/cursor-agent && chmod +x /usr/local/bin/cursor-agent"],{input:source,windowsHide:true}),
+        (action,params)=>ev("window.__TAURI__.core.invoke('ssh_workspace',"+JSON.stringify({action,params})+")"));
+      return;
+    }
     if (process.argv.includes("--custom")) {
       await require("./custom-account-check.cjs")(remote,"#accountManager",
         ["touch","/tmp/custom-agent-started"],["python3","-c",`print('{"windows":[{"name":"week","percent":37,"reset":1796961600}]}')`],
@@ -115,6 +169,7 @@ module.exports = async function checkDockerProfiles(main, port, app, artifacts) 
     }
     await ev('document.querySelector(".account-menu").close()');
     await ev('document.querySelector(".pane-title .account-trigger:not([hidden])").click()');
+    await ev('document.querySelector(".account-menu[open] .remember-profile input").click()');
     await pickProfile("personal@example.org");
     await ev('document.querySelector(".account-dialog[open] section button").click()');
     await until(async()=>{
@@ -124,6 +179,9 @@ module.exports = async function checkDockerProfiles(main, port, app, artifacts) 
     },"switch hook prompt");
     await ev('document.querySelector("#remoteHookWithout").click()');
     await until(()=>ev('document.querySelectorAll(".pane").length===5 && !document.querySelector("#newTerminal").disabled && Array.from(document.querySelectorAll(".pane-title .account-trigger")).some(b=>!b.hidden&&b.title.includes("personal@example.org"))'),"new personal pane");
+    await ev('document.querySelector("#accountManager").click();document.querySelector(".account-manager[open] [data-action=defaults]").click()');
+    await until(()=>ev('document.querySelector(".account-defaults[open] [data-provider=codex][data-level=workspace]").selectedOptions[0].text.includes("personal@example.org")'),"remembered Docker profile");
+    await ev('document.querySelector(".account-defaults[open]").close();document.querySelector(".account-manager[open]").close()');
     const home = docker("exec",id,"sh","-c",'for d in "$HOME"/.wincmux/accounts/codex/*;do basename "$d";done').split(/\s+/).find(value=>value!==profileId);
     assert.match(home,/^[0-9a-f-]{36}$/);
     await until(()=>ev('Array.from(document.querySelectorAll(".xterm-rows")).some(n=>n.textContent.includes('+JSON.stringify(home)+'))'),"personal profile environment");
@@ -174,6 +232,6 @@ module.exports = async function checkDockerProfiles(main, port, app, artifacts) 
     console.log("Docker Claude and Codex launch, profile changes, failed authentication and responsive menu checks passed");
   } finally {
     if(remote)remote.close();
-    docker("stop","--time","1",id);
+    if (!stopped) docker("stop","--time","1",id);
   }
 };

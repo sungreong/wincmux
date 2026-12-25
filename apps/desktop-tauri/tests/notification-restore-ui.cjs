@@ -47,10 +47,10 @@ async function run() {
   }
   try {
     await launch();
-    const workspace = (await rpc('workspace.create', { name:'Notification restore', path:project, backend:'custom' })).workspace.id;
+    const workspace = (await rpc('workspace.create', { name:process.argv.includes('--summary')?'알림 테스트':'Notification restore', path:project, backend:'custom' })).workspace.id;
     await cdp.eval(`loadWorkspaces().then(()=>switchWorkspace(${JSON.stringify(workspace)}))`);
-    await cdp.eval(`document.querySelector(".group-add").click(); const form=document.querySelector(".group-create-inline");form.querySelector("input").value="Restore group";form.requestSubmit()`);
-    const group = await until(() => cdp.eval('paneGroupById(state.selectedGroupId)?.name==="Restore group" && state.selectedGroupId'), 'custom group');
+    await cdp.eval(`document.querySelector(".group-add").click(); const form=document.querySelector(".group-create-inline");form.querySelector("input").value=${JSON.stringify(process.argv.includes("--summary")?"개발":"Restore group")};form.requestSubmit()`);
+    const group = await until(() => cdp.eval('paneGroupById(state.selectedGroupId)?.name==='+JSON.stringify(process.argv.includes('--summary')?'개발':'Restore group')+' && state.selectedGroupId'), 'custom group');
     const pane = await cdp.eval(`prepareTerminalInGroup(${JSON.stringify(group)})`);
     const sid = await cdp.eval(`startSessionForPane(${JSON.stringify(pane)},${JSON.stringify({
       cmd:process.execPath, args:['-e','console.log("ORIGINAL");setInterval(()=>{},1000)'], cwd:project
@@ -61,6 +61,65 @@ async function run() {
     const legacy = (await rpc('notify.push', { ...session, title:'Older notification' })).notification;
     const missing = (await rpc('notify.push', { ...session, title:'Missing conversation',
       resume_context:{ provider:'claude', id:randomUUID(), profile_id:profile } })).notification;
+    if(process.argv.includes("--summary")){
+      const ev=s=>cdp.eval(s);
+      const push=async (kind,title)=>(await rpc("notify.push",{...session,kind,title,body:kind==="assistant_prompt"?"":title+" detail",dedup_key:randomUUID()})).notification;
+      const first=await push("assistant_prompt","First approval");
+      const latest=await push("assistant_prompt","Second approval");
+      await ev("loadUnread()");
+      const count=key=>ev('document.querySelector(".notice-types .nt-"+'+JSON.stringify(key)+').textContent');
+      assert.match(await count("waiting"),/1/);
+      assert.match(await count("done"),/3/);
+      await ev('document.querySelector(".nt-bar .nt-done").click()');
+      await until(()=>ev('document.querySelectorAll(".notice-matches button").length===3 && document.querySelector(".notice-matches").offsetHeight>0'),"filtered list");
+      fs.mkdirSync(path.resolve(__dirname,'../../../artifacts/notification-summary'),{recursive:true});
+      const capture=async(name,selector)=>{
+        const rect=await ev('(()=>{const {x,y,width,height}=document.querySelector('+JSON.stringify(selector)+').getBoundingClientRect();return {x,y,width,height,scale:1}})()');
+        fs.writeFileSync(path.resolve(__dirname,"../../../artifacts/notification-summary/"+name+".png"),Buffer.from((await cdp.request("Page.captureScreenshot",{format:"png",clip:rect})).data,"base64"));
+      };
+      await capture("summary","#notificationPanel");
+      await capture("toolbar",".panel-center > .toolbar");
+      assert.equal(await ev('document.querySelector(".notice-matches").innerText.includes("Second approval")'),false);
+      await ev('document.querySelector(".notice-types .nt-all").click()');
+      await ev('document.querySelector(".nt-bar .nt-waiting").click()');
+      await until(async()=>!!(await rpc("notify.get",{notification_id:latest.id})).notification.read_at,"one click jump");
+      await ev("loadUnread()");
+      assert.match(await count("waiting"),/0/);
+      assert.equal((await rpc("notify.get",{notification_id:first.id})).notification.read_at,null);
+      const failed=await push("agent_error","Failed build");
+      await ev("loadUnread()");
+      assert.match(await count("error"),/1/);
+      await ev('document.querySelector(".notice-types .nt-error").click()');
+      await until(async()=>!!(await rpc("notify.get",{notification_id:failed.id})).notification.read_at,"error jump");
+      assert.equal(await ev('(()=>{const bar=document.querySelector(".panel-center > .toolbar");return bar.scrollWidth<=bar.clientWidth+1})()'),true);
+      await rpc("notify.hide",{workspace_id:workspace});
+      await ev('document.getElementById("noticeHidden").click()');
+      const query='document.querySelector("#noticeTimelineList .notif-open")';
+      await until(()=>ev(query+'?.textContent.match(/복원|Restore/)'),"hidden view");
+      await ev('(()=>{const search=document.querySelector(".notice-age-filters input[type=search]");search.value="Second approval";search.dispatchEvent(new Event("input"))})()');
+      await until(()=>ev('document.querySelectorAll("#noticeTimelineList article").length===1 && document.querySelector("#noticeTimelineList").innerText.includes("Second approval")'),"hidden text search");
+      await ev(query+'.click()');
+      await until(async()=> (await rpc("notify.history",{})).items.some(n=>n.id===latest.id),"restore only selected hidden row");
+      assert.ok((await rpc("notify.history",{hidden:true})).items.some(n=>n.id===first.id));
+      const split=await ev("splitPaneInternal("+JSON.stringify(pane)+",'horizontal',{autoStartIfMissing:false})");
+      const secondSession=await ev("startSessionForPane("+JSON.stringify(split.second)+","+JSON.stringify({
+        cmd:process.execPath,args:["-e","setInterval(()=>{},1000)"],cwd:project,focusTerm:false
+      })+")");
+      await ev("selectPane("+JSON.stringify(split.second)+",{persist:false,focusTerm:false})");
+      const approval=await push("assistant_prompt","변경 파일을 저장할까요?");
+      const other=await rpc("notify.push",{...session,session_id:secondSession,kind:"assistant_prompt",title:"테스트를 실행할까요?",dedup_key:randomUUID()});
+      await ev("loadUnread()");
+      assert.match(await count("waiting"),/2/);
+      await ev('document.querySelector(".notice-types .nt-waiting").click()');
+      await until(()=>ev('document.querySelectorAll(".notice-matches button").length===2'),"two waiting sessions");
+      await capture("waiting","#notificationPanel");
+      await ev("document.querySelector("+JSON.stringify('.notice-matches [data-notice-id="'+approval.id+'"]')+").click()");
+      await until(()=>ev("state.paneSessions[state.selectedPaneId]==="+JSON.stringify(sid)),"select correct pane");
+      await until(async()=>!!(await rpc("notify.get",{notification_id:approval.id})).notification.read_at,"read chosen item");
+      assert.equal((await rpc("notify.get",{notification_id:other.notification.id})).notification.read_at,null);
+      console.log("Notification counts, dedup, category filter, single-target open, multi-target navigation, hidden search and individual restore verified");
+      return;
+    }
     await cdp.eval('document.getElementById("noticeTimeline").click()');
     await historyReady(saved, '/터미널로 이동|Go to terminal/');
     await clickHistory(saved);

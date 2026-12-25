@@ -113,7 +113,7 @@ async function run() {
       window.wincmuxI18n.setLanguage('ko');
     })()`);
     await until(() => main.eval('document.querySelector(".panel-left h2").textContent === "워크스페이스" && document.getElementById("i18n-dynamic-fixture").textContent === "숨김 (7)"'), 'Korean main UI');
-    assert.equal(await main.eval('document.getElementById("terminalRendererTitle").textContent'), '터미널 화면 설정');
+    assert.equal(await main.eval('document.getElementById("terminalRendererTitle").textContent'), '설정');
     assert.equal(await main.eval('document.getElementById("shortcutTitle").textContent'), '키보드 조작');
     await main.eval(`(() => { const select=document.querySelector('#terminalRendererDialog [data-ui-language]'); select.value='en'; select.dispatchEvent(new Event('change', {bubbles:true})); })()`);
     await until(() => main.eval('document.querySelector(".panel-left h2").textContent === "Workspaces" && document.getElementById("i18n-dynamic-fixture").textContent === "Hidden (7)"'), 'English main UI');
