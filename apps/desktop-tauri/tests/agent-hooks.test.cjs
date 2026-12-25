@@ -178,6 +178,61 @@ test('Claude permission notification changes status and clears after tool use', 
   }
 });
 
+for (const linked of [true, false]) test('Claude Code 2.1.358 direct input ' + (linked
+  ? 'links Submit and Stop by prompt_id to its input history task'
+  : 'without prompt_id keeps input history without a task'), { timeout: 30000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wincmux-claude-task-'));
+  const pipe = '\\\\.\\pipe\\wincmux-claude-task-' + randomUUID();
+  const conversation = randomUUID();
+  const core = spawn(exe, ['--data-dir', root, '--pipe', pipe, '--no-tray'], { windowsHide: true, stdio: 'ignore',
+    env: { ...process.env, WINCMUX_TEST_CORE_EXE: exe, WINCMUX_TEST_CONVERSATION_ID: conversation } });
+  let client;
+  try {
+    client = await until(() => connect(pipe).catch(() => null), 'core');
+    const ws = (await client.rpc('workspace.create', { name: 'Claude tasks', path: root, backend: 'custom' })).workspace.id;
+    const sid = (await client.rpc('session.run', { workspace_id: ws, cmd: process.execPath, cwd: root, args: [
+      path.resolve(__dirname, 'agent-fixture.cjs'), '--claude', '--work-report', '--claude-direct', ...(linked ? [] : ['--without-prompt-id'])
+    ] })).session.session_id;
+    const tail = async () => (await client.rpc('session.tail', { session_id: sid })).output;
+    await until(async () => (await tail()).includes('AGENT_FIXTURE_READY'), 'Claude direct fixture');
+    const state = async () => (await client.rpc('agent.list')).items.find(item => item.session_id === sid);
+    const history = async () => (await client.rpc('input_history.entries', { workspace_id: ws, session_id: sid,
+      conversation_id: conversation })).items;
+    const row = async turn => (await history()).find(item => item.prompt === `Claude request ${turn}\nMore text`);
+    const signal = async event => {
+      const count = (await state()).hook.count;
+      await client.rpc('session.write', { session_id: sid, data: `#hook:${event}#` });
+      await until(async () => (await state()).hook.count > count, event + ' accepted').catch(async error => {
+        throw Error(`${error.message}; state=${JSON.stringify(await state())}; tail=${JSON.stringify(await tail())}`);
+      });
+    };
+    await signal('SessionStart');
+    for (const turn of [1, 2]) {
+      await signal('UserPromptSubmit');
+      const submitted = await until(() => row(turn), `request ${turn} recorded`);
+      if (linked) assert.equal(submitted.task?.state, 'accepted', `request ${turn} task: ${JSON.stringify(submitted)}`);
+      else assert.equal(submitted.task, undefined);
+      await signal('Stop');
+      assert.equal((await state()).conversation_id, conversation);
+      assert.equal((await state()).work_excerpt, `Claude result ${turn}`);
+    }
+    const rows = await history();
+    assert.equal(rows.length, 2);
+    for (const turn of [1, 2]) {
+      const item = await row(turn);
+      if (!linked) { assert.equal(item.task, undefined, JSON.stringify(item)); continue; }
+      assert.equal(item.task?.state, 'ended', `request ${turn} task: ${JSON.stringify(item)}`);
+      assert.equal(item.task.result_excerpt, `Claude result ${turn}`);
+      assert.equal(typeof item.task.updated_at, 'number');
+    }
+    await client.rpc('session.close', { session_id: sid });
+    await client.rpc('runtime.shutdown');
+  } finally {
+    client?.close();
+    if (core.exitCode === null) core.kill();
+  }
+});
+
 test('hook receipt is process-bound and follow-up submits once only after hook-confirmed completion', { timeout: 60000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wincmux-agent-'));
   const pipe = '\\\\.\\pipe\\wincmux-agent-' + randomUUID();

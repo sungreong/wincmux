@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-const SCHEMA_VERSION: u32 = 26;
+const SCHEMA_VERSION: u32 = 27;
 
 #[derive(Deserialize)]
 struct Schema {
@@ -55,6 +55,8 @@ pub fn open(path: &Path) -> Result<Connection> {
     db.execute("UPDATE agent_followups SET status='failed',result='delivery interrupted before confirmation',updated_at=strftime('%s','now') WHERE status='claimed'", [])?;
     db.execute("UPDATE agent_followups SET status='failed',result='target session ended when core restarted',updated_at=strftime('%s','now') WHERE status IN ('pending','paused')", [])?;
     crate::followups::prune_completed(&db, None);
+    // Hooks of the previous core can no longer finish these requests.
+    db.execute("UPDATE input_history SET task_state='unknown' WHERE task_state IN ('accepted','running','blocked')", [])?;
     db.execute(
         &format!("UPDATE sessions SET status='exited', ended_at={NOW} WHERE status='running'"),
         [],
@@ -282,6 +284,7 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
         "input_history.record" => crate::input_history::record(db, p),
         "input_history.groups" => crate::input_history::groups(db, p),
         "input_history.entries" => crate::input_history::entries(db, p),
+        "input_history.task_status" => crate::task_history::status(db, p),
         "input_history.hide" => crate::input_history::hide(db, p),
         "input_history.restore" => crate::input_history::restore(db, p),
         "hidden.list" => Ok(

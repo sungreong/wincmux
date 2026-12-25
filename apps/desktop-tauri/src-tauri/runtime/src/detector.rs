@@ -32,6 +32,12 @@ static ANSI: LazyLock<Regex> = LazyLock::new(|| {
 });
 static PASTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)\x1b\[200~.*?\x1b\[201~").unwrap());
+// Sequences the terminal sends by itself (focus, cursor position, device and
+// color replies). They never put anything into a CLI composer.
+static TERMINAL_REPLY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:\x1b\[[IO]|\x1b\[\??[0-9;]*R|\x1b\[[?>][0-9;]*c|\x1b\[0n|\x1b\][0-9]+;[^\x07\x1b]*(?:\x07|\x1b\\))+$")
+        .unwrap()
+});
 static ASSISTANT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:claude|codex|gemini|cursor-agent|gpt-\S+|sonnet|opus)\b").unwrap()
 });
@@ -113,6 +119,8 @@ pub struct Conversation {
     osc: String,
     escape: bool,
     input: String,
+    // Something was typed or pasted since the last Enter.
+    draft_pending: bool,
     output: String,
     turn: u64,
     done: u64,
@@ -133,6 +141,8 @@ pub struct Conversation {
     hook_completed_count: u64,
     terminal_completed_count: u64,
     last_terminal_output: Option<Instant>,
+    // Since when the screen has continuously shown an empty agent composer.
+    empty_composer_since: Option<Instant>,
     screen_prompt_visible: bool,
     screen_prompt_empty: bool,
     screen_agent_composer: bool,
@@ -359,6 +369,7 @@ impl Conversation {
             self.work_excerpt = None;
             self.agent_turn_submitted = false;
             self.startup_ready_seen = false;
+            self.empty_composer_since = None;
             self.awaiting_prompt_hook = false;
             self.explicit = false;
             self.hook_agent_id = agent_id.map(str::to_owned);
@@ -479,9 +490,16 @@ impl Conversation {
             && self.screen_prompt_visible
             && self.screen_prompt_empty
             && (self.hook_event.as_deref() != Some("SessionStart") || self.screen_agent_composer)
-            && self
-                .last_terminal_output
-                .is_some_and(|at| at.elapsed() >= Duration::from_millis(1500))
+            && self.startup_screen_settled()
+    }
+    // An animation can keep a Claude terminal from ever going quiet. At session
+    // start only, a composer that stayed empty just as long also counts.
+    fn startup_screen_settled(&self) -> bool {
+        let settled = |at: Instant| at.elapsed() >= Duration::from_millis(1500);
+        self.last_terminal_output.is_some_and(settled)
+            || (self.hook_provider.as_deref() == Some("claude")
+                && self.hook_event.as_deref() == Some("SessionStart")
+                && self.empty_composer_since.is_some_and(settled))
     }
     pub fn remote_echo_can_submit(&self) -> bool {
         !self.hook_active || self.hook_composer_ready()
@@ -511,9 +529,7 @@ impl Conversation {
             && !self.agent_turn_submitted
             && self.screen_prompt_visible
             && self.screen_agent_composer
-            && self
-                .last_terminal_output
-                .is_some_and(|at| at.elapsed() >= Duration::from_millis(1500))
+            && self.startup_screen_settled()
     }
     pub fn terminal_submit_state(&self) -> bool {
         self.terminal_submit_allowed(false)
@@ -559,6 +575,7 @@ impl Conversation {
         self.screen_prompt_visible = false;
         self.screen_prompt_empty = false;
         self.screen_agent_composer = false;
+        self.empty_composer_since = None;
         self.set_state(
             "working",
             "pattern",
@@ -588,6 +605,11 @@ impl Conversation {
         self.screen_prompt_visible = prompt.visible;
         self.screen_prompt_empty = prompt.visible && prompt.empty;
         self.screen_agent_composer = prompt.visible && prompt.agent_composer;
+        if self.screen_prompt_empty && self.screen_agent_composer {
+            self.empty_composer_since.get_or_insert_with(Instant::now);
+        } else {
+            self.empty_composer_since = None;
+        }
         if self.gemini_session {
             if self.gemini_title == "ready"
                 && self.gemini_working_seen
@@ -745,6 +767,39 @@ impl Conversation {
         visible
     }
 
+    /// Input written by a client. `managed` means it came with a history
+    /// record. Returns true when input without one was submitted as a new
+    /// request, so earlier sends can no longer be matched by their text.
+    pub fn session_input(&mut self, text: &str, managed: bool) -> bool {
+        if TERMINAL_REPLY.is_match(text) {
+            self.input(text);
+            return false;
+        }
+        // Alt+Enter adds a line to the composer instead of submitting it.
+        let enter = text.ends_with('\r') && !text.ends_with("\x1b\r");
+        let had_draft = std::mem::replace(&mut self.draft_pending, !enter);
+        if !managed && text == "\r" && !had_draft && self.blank_enter_is_noop() {
+            // Nothing is submitted, so no hook or redraw will follow. Keep the
+            // finished turn and the observed composer as they are.
+            return false;
+        }
+        let submitted = !managed && enter && (had_draft || text != "\r") && self.state != "blocked";
+        self.input(text);
+        submitted
+    }
+
+    // Only a local Cursor session whose turn has ended and whose composer is
+    // empty on screen. Every other case waits for a hook as before.
+    fn blank_enter_is_noop(&self) -> bool {
+        self.hook_binding()
+            .is_some_and(|(provider, _)| provider == "cursor-agent")
+            && self.hook_event.as_deref() == Some("Stop")
+            && matches!(self.state, "done" | "idle")
+            && !self.awaiting_prompt_hook
+            && self.screen_prompt_visible
+            && self.screen_prompt_empty
+    }
+
     pub fn input(&mut self, text: &str) {
         self.input.push_str(text);
         keep_tail(&mut self.input, 800);
@@ -773,6 +828,7 @@ impl Conversation {
             self.screen_prompt_visible = false;
             self.screen_prompt_empty = false;
             self.screen_agent_composer = false;
+            self.empty_composer_since = None;
             if self.hook_active {
                 self.awaiting_prompt_hook = true;
                 self.set_state(
@@ -1413,6 +1469,103 @@ mod tests {
         assert!(!detector.terminal_ready());
     }
 
+    fn finished_turn(provider: &str) -> (Conversation, PromptState) {
+        let prompt = PromptState {
+            visible: true,
+            empty: true,
+            ..Default::default()
+        };
+        let mut d = Conversation::new("powershell.exe", &[]);
+        d.hook(provider, "SessionStart", Some("chat"), None)
+            .unwrap();
+        d.hook(provider, "UserPromptSubmit", Some("chat"), None)
+            .unwrap();
+        d.hook(provider, "Stop", Some("chat"), None).unwrap();
+        d.observe_screen(prompt);
+        (d, prompt)
+    }
+
+    #[test]
+    fn blank_enter_after_a_finished_cursor_turn_keeps_the_queue_open() {
+        let (mut d, _) = finished_turn("cursor-agent");
+        for text in ["\x1b[I", "\x1b[12;3R", "\r", "\r"] {
+            assert!(!d.session_input(text, false));
+            assert!(d.hook_ready("cursor-agent", "chat"), "{text:?}");
+        }
+        assert_eq!(d.snapshot()["state"], "done");
+        assert_eq!(d.snapshot()["followup_ready"], true);
+        d.acknowledge(d.revision);
+        d.session_input("\r", false);
+        assert!(d.hook_ready("cursor-agent", "chat"));
+    }
+
+    #[test]
+    fn enter_stays_conservative_unless_it_is_certainly_blank() {
+        let closed = |d: &mut Conversation, prompt: PromptState| {
+            d.observe_screen(prompt);
+            assert!(!d.hook_ready("cursor-agent", "chat"));
+            assert_eq!(d.snapshot()["state"], "working");
+        };
+        // Typed or pasted text whose echo has not reached the screen yet.
+        for draft in ["a", "\x1b[200~text\x1b[201~", "\x1b[A", "\x1b\r", "\n"] {
+            let (mut d, prompt) = finished_turn("cursor-agent");
+            d.session_input(draft, false);
+            d.session_input("\r", false);
+            closed(&mut d, prompt);
+        }
+        for (text, managed) in [("text\r", false), ("\r", true)] {
+            let (mut d, prompt) = finished_turn("cursor-agent");
+            d.session_input(text, managed);
+            closed(&mut d, prompt);
+        }
+        // The screen does not show an empty composer.
+        for stale in [
+            PromptState::default(),
+            PromptState {
+                visible: true,
+                ..Default::default()
+            },
+        ] {
+            let (mut d, prompt) = finished_turn("cursor-agent");
+            d.observe_screen(stale);
+            d.session_input("\r", false);
+            closed(&mut d, prompt);
+        }
+        // Still waiting for the previous submit, or a turn still running.
+        let (mut d, prompt) = finished_turn("cursor-agent");
+        d.scheduled_input();
+        d.observe_screen(prompt);
+        d.session_input("\r", false);
+        closed(&mut d, prompt);
+        d.hook("cursor-agent", "UserPromptSubmit", Some("chat"), None)
+            .unwrap();
+        d.observe_screen(prompt);
+        d.session_input("\r", false);
+        closed(&mut d, prompt);
+        // Other CLIs keep waiting for their hook.
+        for provider in ["claude", "codex"] {
+            let (mut d, prompt) = finished_turn(provider);
+            d.session_input("\r", false);
+            d.observe_screen(prompt);
+            assert!(!d.hook_ready(provider, "chat"));
+        }
+    }
+
+    #[test]
+    fn only_a_hand_submitted_request_invalidates_pending_receipts() {
+        let (mut d, _) = finished_turn("claude");
+        assert!(!d.session_input("run tests", false));
+        assert!(d.session_input("\r", false));
+        assert!(d.session_input("run tests\r", false));
+        assert!(!d.session_input("\r", false), "blank Enter");
+        assert!(!d.session_input("run tests\r", true), "managed send");
+        assert!(!d.session_input("\x1b[I", false));
+        d.hook("claude", "PermissionRequest", Some("chat"), None)
+            .unwrap();
+        d.session_input("y", false);
+        assert!(!d.session_input("\r", false), "answer to a question");
+    }
+
     #[test]
     fn claude_trust_menu_enter_does_not_consume_first_prompt() {
         let mut detector = Conversation::new("claude.exe", &[]);
@@ -1428,6 +1581,36 @@ mod tests {
         detector.observe_screen(screen.prompt_state());
         detector.last_terminal_output = Some(Instant::now() - Duration::from_secs(2));
         assert!(detector.terminal_ready());
+    }
+
+    #[test]
+    fn claude_session_start_becomes_ready_while_the_screen_keeps_redrawing() {
+        use crate::screen::{PromptAgent, Screen};
+        let composer = "\x1b[10;1H────────────────────\x1b[11;1H❯ \x1b[12;1H────────────────────\x1b[13;1H  ⏵⏵ auto mode on (shift+tab to cycle)\x1b[3;10H";
+        for provider in ["claude", "codex"] {
+            let mut screen = Screen::default();
+            screen.process(composer);
+            let mut d = Conversation::new("powershell.exe", &[]);
+            d.hook(provider, "SessionStart", Some("id"), None).unwrap();
+            let prompt = screen.agent_prompt_state(PromptAgent::Claude);
+            d.observe_screen(prompt);
+            d.output("\x1b[3;9H*");
+            assert!(!d.hook_ready(provider, "id"));
+            assert!(!d.remote_ready());
+
+            d.empty_composer_since = Some(Instant::now() - Duration::from_secs(2));
+            d.output("\x1b[3;9H+");
+            d.observe_screen(prompt);
+            assert_eq!(d.hook_ready(provider, "id"), provider == "claude");
+            assert_eq!(d.remote_ready(), provider == "claude");
+
+            // Losing the empty composer restarts the wait.
+            screen.process("\x1b[11;1H❯ 초안");
+            d.observe_screen(screen.agent_prompt_state(PromptAgent::Claude));
+            d.observe_screen(prompt);
+            d.output("\x1b[3;9H*");
+            assert!(!d.hook_ready(provider, "id"));
+        }
     }
 
     #[test]

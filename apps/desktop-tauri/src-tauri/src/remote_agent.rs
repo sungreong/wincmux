@@ -771,7 +771,7 @@ impl AgentSession {
 
     fn record_managed_input(&mut self, text: String, key: String, queued_at: Option<i64>) {
         if self.record_input(&text, key, queued_at, false, None) && self.hooks.is_some() {
-            self.history_acks.expect(&text);
+            self.history_acks.expect(&text, None, "");
         }
     }
 
@@ -781,7 +781,7 @@ impl AgentSession {
             .hook_binding()
             .map(|(_, conversation)| conversation);
         let matches_conversation = id.is_none() || binding.is_none() || binding == id;
-        if !matches_conversation || !self.history_acks.consume(&text, truncated) {
+        if !matches_conversation || self.history_acks.consume(&text, truncated).is_none() {
             self.record_input(&text, uuid::Uuid::new_v4().to_string(), None, truncated, id);
         }
     }
@@ -1717,7 +1717,7 @@ mod tests {
         assert_eq!(row["conversation_id"], id);
         assert!(row["queued_at"].is_null());
 
-        agent.history_acks.expect("/help");
+        agent.history_acks.expect("/help", None, "");
         agent.apply(Composer::Add {
             text: prompt.into(),
             due_at: None,

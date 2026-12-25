@@ -90,6 +90,7 @@ async function run() {
         return;
       }
       if (process.argv.includes("--history-layout")) await require("./history-layout-ui.cjs")(page,mode,child);
+      if (process.argv.includes("--input-history-task")) await require("./input-history-task-ui.cjs")(page,mode,child,temp);
       if (mode === "local" && process.argv.includes("--panel-parity")) await require("./panel-parity-ui.cjs")(page, mode);
       if (page !== main) { page.close(); page=main; }
       console.log(mode, "passed");

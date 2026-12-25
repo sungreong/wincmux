@@ -11,6 +11,19 @@ window.wincmuxInputHistoryTarget = (row, available) => {
   return resumed.length === 1 ? resumed[0] : undefined;
 };
 
+// `ended` only means the response finished; it never claims the task succeeded.
+const inputTaskStates = Object.freeze({
+  accepted: "Request accepted", running: "In progress", blocked: "Needs approval",
+  ended: "Response ended", error: "Response error", unknown: "Status unknown"
+});
+
+window.wincmuxInputHistoryTask = task => {
+  if (!task || typeof task !== "object" || !Object.hasOwn(inputTaskStates, task.state)) return null;
+  if (!Number.isFinite(task.updated_at) || task.updated_at <= 0) return null;
+  const excerpt = typeof task.result_excerpt === "string" && task.result_excerpt.trim() ? task.result_excerpt : null;
+  return { state: task.state, label: inputTaskStates[task.state], updated_at: task.updated_at, result_excerpt: excerpt };
+};
+
 window.wincmuxInputHistory = function ({ picker, panel, select, request, context, terminals, jump, openConversation, remote }) {
   const t = key => window.wincmuxI18n.t(key);
   const node = (tag, cls) => Object.assign(document.createElement(tag), { className: cls || "" });
@@ -152,6 +165,9 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
   let watch;
   let newInputs = false;
   const cards = new Map();
+  const taskKeys = new WeakMap();
+  const taskKey = task => task ? JSON.stringify([task.state, task.updated_at, task.result_excerpt]) : "";
+  const pendingTaskStates = new Set(["accepted", "running", "blocked"]);
   const keyOf = row => JSON.stringify([row.session_id, row.conversation_id]);
   const displayTime = value => new Date(value).toLocaleString(window.wincmuxI18n.language, {
     month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit"
@@ -432,6 +448,43 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
     return { status: "moved", pane_name: target.paneName };
   }
 
+  function taskBadge(task) {
+    const badge = node("span", "input-history-task");
+    badge.dataset.taskState = task.state;
+    badge.textContent = t(task.label);
+    badge.title = t(task.state === "ended" ? "The response ended. This does not confirm the task succeeded." : task.label);
+    return badge;
+  }
+
+  function taskDetail(task) {
+    const box = node("div", "input-history-task-detail");
+    const field = (label, ...values) => {
+      const row = node("small");
+      const caption = node("span");
+      caption.textContent = t(label);
+      row.append(caption, ...(values.length ? [" · ", ...values] : []));
+      box.append(row);
+    };
+    const checked = node("time");
+    checked.dateTime = new Date(task.updated_at).toISOString();
+    checked.textContent = displayTime(task.updated_at);
+    field("Response status", taskBadge(task));
+    field("Last checked", checked);
+    if (task.state === "ended") {
+      const note = node("small");
+      note.textContent = t("The response ended. This does not confirm the task succeeded.");
+      box.append(note);
+    }
+    if (task.result_excerpt) {
+      const excerpt = node("pre", "input-history-result");
+      excerpt.setAttribute("data-i18n-ignore", "");
+      excerpt.textContent = task.result_excerpt;
+      field("Response excerpt");
+      box.append(excerpt);
+    }
+    return box;
+  }
+
   function entry(row, item) {
     const article = node("article", "input-history-entry");
     const text = node("details", "input-history-content");
@@ -452,8 +505,16 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
       hour: "numeric", minute: "2-digit"
     });
     at.append(fullTime, shortTime);
-    go.setAttribute("aria-label", t("Go to sent input") + " · " + item.prompt.slice(0, 120));
-    go.append(line, at);
+    const task = window.wincmuxInputHistoryTask(item.task);
+    go.setAttribute("aria-label", t("Go to sent input") + " · " + item.prompt.slice(0, 120)
+      + (task ? " · " + t(task.label) : ""));
+    if (task) {
+      const when = node("span", "input-history-when");
+      when.append(at, taskBadge(task));
+      go.append(line, when);
+    } else {
+      go.append(line, at);
+    }
     // Deliver keyboard jumps after the key is released so Enter never reaches xterm.
     go.onkeydown = event => {
       if (event.key !== "Enter" && event.key !== " ") return;
@@ -482,8 +543,38 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
       queued.textContent = t("Queued at") + " · " + displayTime(item.queued_at);
       text.append(queued);
     }
+    if (task) text.append(taskDetail(task));
     article.append(go, text, historyHideButton("Hide this sent input", () => hide({ entry_id: item.id })));
+    taskKeys.set(article, taskKey(task));
     return article;
+  }
+
+  // Updates only the task markup so focus, expanded text and scroll stay where the user left them.
+  function applyTask(article, item) {
+    const task = window.wincmuxInputHistoryTask(item.task);
+    const key = taskKey(task);
+    if (taskKeys.get(article) === key) return;
+    taskKeys.set(article, key);
+    const go = article.querySelector(".input-history-jump");
+    const at = go.querySelector("time");
+    let when = go.querySelector(".input-history-when");
+    if (task && !when) {
+      when = node("span", "input-history-when");
+      at.after(when);
+      when.append(at);
+    } else if (!task && when) {
+      when.after(at);
+      when.remove();
+    }
+    if (task) {
+      when.querySelector(".input-history-task")?.remove();
+      when.append(taskBadge(task));
+    }
+    go.setAttribute("aria-label", t("Go to sent input") + " · " + item.prompt.slice(0, 120)
+      + (task ? " · " + t(task.label) : ""));
+    const text = article.querySelector(".input-history-content");
+    text.querySelector(".input-history-task-detail")?.remove();
+    if (task) text.append(taskDetail(task));
   }
 
   function card(row, open, container) {
@@ -518,9 +609,15 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
     const selectedSnapshot = snapshot;
     const ticket = generation;
     const current = () => ticket === generation;
+    let shown;
+    let loading = 0;
+    let staleTasks = false;
+    let taskTicket = 0;
     async function loadEntries(before) {
       retry.hidden = true;
       resultStatus.textContent = t("Loading sent inputs…");
+      loading += 1;
+      taskTicket += 1;
       try {
         const result = await request("input_history.entries", {
           ...selectedScope, session_id: row.session_id, conversation_id: row.conversation_id,
@@ -528,6 +625,7 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
         });
         if (!current() || !details.isConnected) return;
         entries.replaceChildren(...result.items.map(item => entry(row, item)));
+        shown = before;
         resultStatus.textContent = "";
         updateCards();
         loaded = true;
@@ -535,10 +633,38 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
       } catch {
         resultStatus.textContent = t("Could not load sent inputs.");
         retry.hidden = loaded;
+      } finally {
+        loading -= 1;
+        // A page requested before the change may still carry the previous task state.
+        if (!loading && staleTasks) {
+          staleTasks = false;
+          void refreshTasks();
+        }
       }
     }
+    async function refreshTasks() {
+      if (!loaded || !details.open || !details.isConnected || !current()) return;
+      if (loading) {
+        staleTasks = true;
+        return;
+      }
+      const taskRequest = ++taskTicket;
+      try {
+        const result = await request("input_history.entries", {
+          ...selectedScope, session_id: row.session_id, conversation_id: row.conversation_id,
+          before: shown, snapshot: selectedSnapshot, limit: 10
+        });
+        if (taskRequest !== taskTicket || !current() || !details.isConnected) return;
+        for (const item of result.items) {
+          const go = entries.querySelector(`[data-input-id="${Number(item.id)}"]`);
+          if (go) applyTask(go.parentElement, item);
+        }
+      } catch { /* The rows keep their last known status while the connection is unavailable. */ }
+    }
+    const pendingTasks = () => [...entries.querySelectorAll(".input-history-jump .input-history-task")]
+      .some(badge => pendingTaskStates.has(badge.dataset.taskState));
     details.ontoggle = () => { if (details.open && !loaded && current()) void pager.reset(); };
-    cards.set(keyOf(row), { row, details, meta, badge, pager });
+    cards.set(keyOf(row), { row, details, meta, badge, pager, refreshTasks, pendingTasks });
     container.append(details);
     details.open = open;
   }
@@ -619,6 +745,8 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
           if (!detail.isConnected) return;
           const item = result.items[0];
           prompt.textContent = item ? item.prompt : t("Could not load sent inputs.");
+          const task = item && window.wincmuxInputHistoryTask(item.task);
+          if (task) prompt.after(taskDetail(task));
           loaded = Boolean(item);
         } catch {
           prompt.textContent = t("Could not load sent inputs.");
@@ -810,8 +938,13 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
     }
   }
 
-  async function checkNew() {
+  async function checkNew(event) {
     if (view.hidden || newest === undefined || !scope?.workspace_id || !view.getClientRects().length) return;
+    // Change events refresh every open card; the remote poll only follows responses still in progress.
+    const changed = event?.type === "wincmux:input-history-changed";
+    for (const { details, refreshTasks, pendingTasks } of cards.values()) {
+      if (details.open && details.parentElement === groups && (changed || pendingTasks())) void refreshTasks();
+    }
     const currentScope = scope;
     try {
       const { items } = await request("input_history.groups", { ...currentScope, activity: all ? "live" : undefined });

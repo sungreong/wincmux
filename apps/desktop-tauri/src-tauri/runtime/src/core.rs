@@ -5,6 +5,7 @@ use crate::{
     reminders::{self, LimitDetector},
     screen::PromptAgent,
     store::{self, id, text, Result, NOW},
+    task_history,
     terminal::{hidden_command, History, Spawned, Terminal},
 };
 use rusqlite::{params, Connection, OptionalExtension};
@@ -667,6 +668,7 @@ impl Core {
                         provider,
                     )
                     .ok_or("hook process does not belong to this terminal")?;
+                    let mut replaced_agent = false;
                     if let Some(old) = live.hook_anchor {
                         if old != anchor
                             && crate::platform::process_identity(old.0)
@@ -676,6 +678,11 @@ impl Core {
                         }
                         if old != anchor {
                             live.detector.hook_process_gone();
+                            // No event while the sessions lock is held; emitted below.
+                            live.history_acks.clear();
+                            replaced_agent =
+                                task_history::interrupted(&self.db.lock().unwrap(), sid, None)
+                                    .unwrap_or(false);
                         }
                     }
                     let workspace = live.terminal.workspace.clone();
@@ -704,8 +711,10 @@ impl Core {
                             live.detector.note_managed_request(prompt);
                         }
                     }
-                    if matches!(event, "SessionStart" | "SessionEnd") {
-                        live.history_acks.clear();
+                    match (event, agent_id) {
+                        ("SessionStart", Some(id)) => live.history_acks.keep_conversation(id),
+                        ("SessionStart" | "SessionEnd", _) => live.history_acks.clear(),
+                        _ => {}
                     }
                     let enter_offset = if event == "UserPromptSubmit" {
                         live.last_enter
@@ -715,14 +724,18 @@ impl Core {
                     } else {
                         None
                     };
+                    let mut linked = None;
                     let recorded = if event == "UserPromptSubmit" {
                         match (p["submitted_prompt"].as_str(), p["input_event_id"].as_str()) {
-                            (Some(prompt), Some(event_id))
-                                if !status_updated
-                                    || !live
-                                        .history_acks
-                                        .consume(prompt, p["prompt_truncated"] == true) =>
-                            {
+                            (Some(prompt), Some(event_id)) => 'save: {
+                                let managed = status_updated.then(|| {
+                                    live.history_acks
+                                        .consume(prompt, p["prompt_truncated"] == true)
+                                });
+                                if let Some(saved) = managed.flatten() {
+                                    linked = saved;
+                                    break 'save false;
+                                }
                                 let mut input = json!({
                                     "workspace_id":workspace,"session_id":sid,"event_id":event_id,
                                     "provider":provider,"conversation_id":agent_id,"prompt":prompt,
@@ -743,11 +756,48 @@ impl Core {
                     } else {
                         false
                     };
-                    if status_updated && provider == "cursor-agent" {
+                    // Task state is best effort: a failure never rejects the hook.
+                    let turn = task_history::Turn {
+                        workspace_id: &workspace,
+                        session_id: sid,
+                        provider,
+                        conversation_id: agent_id.unwrap_or_default(),
+                        turn_id: turn_id.unwrap_or_default(),
+                    };
+                    let task_changed = status_updated && {
+                        let now = chrono::Utc::now().timestamp_millis();
+                        let db = self.db.lock().unwrap();
+                        match event {
+                            "UserPromptSubmit" => task_history::submitted(
+                                &db,
+                                turn,
+                                linked
+                                    .as_deref()
+                                    .or(p["input_event_id"].as_str().filter(|_| recorded)),
+                                now,
+                            ),
+                            "SessionStart" => match agent_id {
+                                Some(id) => task_history::interrupted(&db, sid, Some(id)),
+                                None => Ok(false),
+                            },
+                            "SessionEnd" => task_history::interrupted(&db, sid, None),
+                            _ => task_history::observed(
+                                &db,
+                                turn,
+                                event,
+                                p["excerpt"].as_str(),
+                                p["aborted"] == true,
+                                now,
+                            ),
+                        }
+                        .unwrap_or(false)
+                    };
+                    // A CLI started from a shell is only known through its hooks.
+                    if status_updated && matches!(provider, "cursor-agent" | "claude") {
                         live.prompt_agent = if event == "SessionEnd" {
                             PromptAgent::Unknown
                         } else {
-                            PromptAgent::Cursor
+                            PromptAgent::from_program(provider)
                         };
                         let prompt = live
                             .terminal
@@ -764,7 +814,7 @@ impl Core {
                         workspace,
                         notice,
                         was_blocked && live.detector.snapshot()["state"] != "blocked",
-                        recorded,
+                        recorded || task_changed || replaced_agent,
                     )
                 };
                 if recorded {
@@ -1004,12 +1054,19 @@ impl Core {
                             }
                         }
                     }
+                    if matches!(input, "\x1b" | "\x03") {
+                        current.history_acks.unlink();
+                    }
                     if let Some(interrupted) = &mut current.paste_interrupted {
                         if !matches!(input, "\x1b[I" | "\x1b[O") {
                             *interrupted = true;
                         }
                     }
-                    current.detector.input(input);
+                    if current.detector.session_input(input, history.is_object()) {
+                        // A lost hook must not hand this request's result to an
+                        // earlier send with the same text.
+                        current.history_acks.unlink();
+                    }
                     current.quota.input(input);
                     let terminal = Arc::clone(&current.terminal);
                     if input.ends_with('\r') {
@@ -1027,12 +1084,17 @@ impl Core {
                         if let Some(prompt) = history["prompt"].as_str().filter(|_| track_echo) {
                             current.detector.note_managed_request(prompt);
                         }
-                        let saved =
-                            input_history::record(&self.db.lock().unwrap(), &history).is_ok();
-                        if let Some(prompt) =
-                            history["prompt"].as_str().filter(|_| saved && track_echo)
+                        let (saved, inserted) =
+                            input_history::record_send(&self.db.lock().unwrap(), &history);
+                        if let Some(prompt) = history["prompt"]
+                            .as_str()
+                            .filter(|_| inserted && history["provider"] != "shell")
                         {
-                            current.history_acks.expect(prompt);
+                            current.history_acks.expect(
+                                prompt,
+                                history["event_id"].as_str(),
+                                history["conversation_id"].as_str().unwrap_or_default(),
+                            );
                         }
                         Some(saved)
                     } else {
@@ -1504,6 +1566,7 @@ impl Core {
             chrono::Utc::now().timestamp(),
         );
         let end = session.terminal.history.lock().unwrap().end_offset();
+        self.interrupt_tasks(sid, Some(&session.terminal.workspace));
         self.emit_exit(sid, Some(&session.terminal.workspace), status, code, end);
     }
 
@@ -1643,6 +1706,12 @@ impl Core {
             sid,
             chrono::Utc::now().timestamp(),
         )?;
+        self.interrupt_tasks(
+            sid,
+            session
+                .as_ref()
+                .map(|session| session.terminal.workspace.as_str()),
+        );
         self.emit_exit(
             sid,
             session
@@ -1653,6 +1722,17 @@ impl Core {
             0,
         );
         Ok(())
+    }
+
+    /// The terminal's agent signals ended; unfinished requests become unknown.
+    fn interrupt_tasks(&self, sid: &str, workspace: Option<&str>) {
+        let changed = task_history::interrupted(&self.db.lock().unwrap(), sid, None);
+        if changed.unwrap_or(false) {
+            self.emit(
+                "input_history.changed",
+                json!({"workspace_id":workspace,"session_id":sid}),
+            );
+        }
     }
 
     fn emit_exit(&self, sid: &str, workspace: Option<&str>, status: &str, code: u32, end: usize) {
@@ -1766,12 +1846,14 @@ impl Core {
                         return None;
                     }
                     live.hook_anchor = None;
+                    live.history_acks.clear();
                     live.detector.hook_process_gone();
                     Some((sid.clone(), live.terminal.workspace.clone()))
                 })
                 .collect()
         };
         for (sid, workspace) in exited {
+            self.interrupt_tasks(&sid, Some(&workspace));
             if let Err(err) = followups::fail_agent(&self.db.lock().unwrap(), &sid, now) {
                 crate::platform::log_failure(crate::platform::Failure::FollowupAgentExit, &err);
             }
@@ -2000,6 +2082,24 @@ impl Core {
             Ok(())
         };
         let mut enter_offset = None;
+        let finish = |sent: bool, result: &str| {
+            followups::finish(
+                &self.db.lock().unwrap(),
+                id,
+                sent,
+                result,
+                chrono::Utc::now().timestamp(),
+                prompt_agent.id(),
+            )
+        };
+        let sent_result = if !terminal_mode {
+            "submitted; awaiting agent hook"
+        } else if force {
+            "submitted immediately by user; agent acceptance is unconfirmed"
+        } else {
+            "submitted after terminal readiness"
+        };
+        let mut finished = None;
         let outcome = if let Err(err) = cleared {
             Err(err)
         } else if !alive()
@@ -2090,8 +2190,16 @@ impl Core {
                     .write("\r")
                     .map_err(|err| format!("submit uncertain: {err}"));
                 if result.is_ok() {
+                    // The provider hook takes the sessions lock: the history row
+                    // and its receipt are both in place before it can look.
+                    let saved = finish(true, sent_result);
+                    let stored = saved.is_ok();
+                    finished = Some(saved);
                     if let Some(live) = sessions.running.get_mut(sid) {
-                        live.history_acks.expect(prompt);
+                        let conversation = if terminal_mode { "" } else { agent_id };
+                        let link = stored.then(|| format!("followup:{id}"));
+                        live.history_acks
+                            .expect(prompt, link.as_deref(), conversation);
                         if terminal_mode {
                             live.detector.scheduled_terminal_input();
                         } else {
@@ -2105,27 +2213,10 @@ impl Core {
                 result
             }
         };
-        let result = outcome
-            .as_ref()
-            .err()
-            .map(String::as_str)
-            .unwrap_or(if terminal_mode {
-                if force {
-                    "submitted immediately by user; agent acceptance is unconfirmed"
-                } else {
-                    "submitted after terminal readiness"
-                }
-            } else {
-                "submitted; awaiting agent hook"
-            });
-        followups::finish(
-            &self.db.lock().unwrap(),
-            id,
-            outcome.is_ok(),
-            result,
-            chrono::Utc::now().timestamp(),
-            prompt_agent.id(),
-        )?;
+        finished.unwrap_or_else(|| match &outcome {
+            Ok(()) => finish(true, sent_result),
+            Err(reason) => finish(false, reason),
+        })?;
         if let (true, Some(offset)) = (outcome.is_ok(), enter_offset) {
             let _ = input_history::bind_output_offset(
                 &self.db.lock().unwrap(),

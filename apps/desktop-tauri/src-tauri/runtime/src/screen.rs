@@ -169,6 +169,20 @@ impl Screen {
         false
     }
 
+    /// Every visible character after the first is dim or colored. The first one
+    /// is skipped because a CLI may draw its own cursor over it.
+    fn styled_after_first(&self, row: usize, col: usize) -> bool {
+        let screen = self.parser.screen();
+        let (_, cols) = screen.size();
+        let mut visible = (col..cols.get() as usize)
+            .filter_map(|col| screen.cell(row as u16, col as u16))
+            .filter(|cell| cell.contents().chars().any(|ch| !ch.is_whitespace()))
+            .skip(1)
+            .peekable();
+        visible.peek().is_some()
+            && visible.all(|cell| cell.dim() || cell.fgcolor() != vt100::Color::Default)
+    }
+
     pub fn agent_prompt_state(&self, agent: PromptAgent) -> PromptState {
         // Framed composers can span multiple logical lines.
         if matches!(agent, PromptAgent::Unknown | PromptAgent::Gemini) {
@@ -196,7 +210,11 @@ impl Screen {
         if agent == PromptAgent::Codex && crate::providers::codex::selection_dialog(&rows, cursor) {
             return PromptState::default();
         }
-        let frame = agent.frame(&rows, cursor);
+        let mut frame = agent.frame(&rows, cursor);
+        // Only for a known Claude whose cursor is not on some other prompt row.
+        if frame.is_none() && agent == PromptAgent::Claude && !self.row_starts_with_prompt(cursor) {
+            frame = crate::providers::claude::anchored_frame(&rows);
+        }
         let mut at = frame.map_or(cursor, |(start, _)| start);
         if frame.is_none() {
             while at > 0 && screen.row_wrapped((at - 1) as u16) {
@@ -237,7 +255,16 @@ impl Screen {
                         .is_some_and(|cell| cell.dim());
                 let gemini_composer =
                     placeholder_at_cursor && text == "Type your message or @path/to/file";
-                let empty = text.is_empty() || placeholder || gemini_composer || dim_suggestion;
+                // Without the cursor, styling tells a suggestion from typed text.
+                let styled_suggestion = agent == PromptAgent::Claude
+                    && composer
+                    && suggestion
+                    && self.styled_after_first(at, prompt_text_col);
+                let empty = text.is_empty()
+                    || placeholder
+                    || gemini_composer
+                    || dim_suggestion
+                    || styled_suggestion;
                 let done_lines: Vec<_> = rows
                     .iter()
                     .take(at)
@@ -517,6 +544,67 @@ mod tests {
         let prompt = screen.prompt_state();
         assert!(prompt.visible && prompt.empty && prompt.startup_ready);
     }
+    // Reconstructed from a reported screen: the cursor is left on an animation row.
+    fn claude_animated(input: &str, footer: &str) -> Screen {
+        let mut screen = Screen::default();
+        screen.process(&format!(
+            "\x1b[?2004h\x1b[3;9H*\x1b[7;1H  /snow to turn off\x1b[10;1H────────────────────\x1b[11;1H❯\u{a0}{input}\x1b[12;1H────────────────────\x1b[13;1H{footer}\x1b[3;10H"
+        ));
+        screen
+    }
+    const AUTO_MODE: &str = "  ⏵⏵ auto mode on (shift+tab to cycle)";
+
+    #[test]
+    fn claude_composer_is_found_when_animation_moves_the_cursor_away() {
+        for suggestion in [
+            "\x1b[2mTry \"edit <filepath> to…\"\x1b[22m",
+            "\x1b[7mT\x1b[27m\x1b[2mry \"edit <filepath> to…\"\x1b[22m",
+            "\x1b[38;5;246mTry \"edit <filepath> to…\"\x1b[39m",
+            "",
+        ] {
+            let screen = claude_animated(suggestion, AUTO_MODE);
+            let prompt = screen.agent_prompt_state(PromptAgent::Claude);
+            assert!(
+                prompt.visible && prompt.empty && prompt.startup_ready,
+                "{suggestion:?}"
+            );
+            for other in [
+                PromptAgent::Unknown,
+                PromptAgent::Codex,
+                PromptAgent::Gemini,
+                PromptAgent::Cursor,
+            ] {
+                assert!(!screen.agent_prompt_state(other).visible);
+            }
+        }
+    }
+
+    #[test]
+    fn claude_layout_fallback_keeps_drafts_dialogs_and_busy_screens_closed() {
+        for draft in [
+            "내가 작성한 초안",
+            "Try \"내가 직접 입력한 글\"",
+            "\x1b[2mdim text that is not a known suggestion\x1b[22m",
+        ] {
+            let prompt = claude_animated(draft, AUTO_MODE).agent_prompt_state(PromptAgent::Claude);
+            assert!(prompt.visible && !prompt.empty, "{draft:?}");
+            assert!(prompt.draft_fingerprint.is_some());
+        }
+        for (input, footer) in [
+            ("", ""),
+            ("", "  Do you want to proceed?"),
+            ("1. Yes", "  Enter to confirm · Esc to cancel"),
+            ("", "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"),
+        ] {
+            let prompt = claude_animated(input, footer).agent_prompt_state(PromptAgent::Claude);
+            assert!(!prompt.visible, "{input:?} {footer:?}");
+        }
+        // A selection drawn under an older composer owns the input.
+        let mut screen = claude_animated("", AUTO_MODE);
+        screen.process("\x1b[16;1H❯ 1. Yes\x1b[17;1H  2. No\x1b[16;3H");
+        assert!(!screen.agent_prompt_state(PromptAgent::Claude).agent_composer);
+    }
+
     #[test]
     fn narrow_codex_footer_wrap_does_not_make_empty_composer_look_typed() {
         let mut screen = Screen::default();

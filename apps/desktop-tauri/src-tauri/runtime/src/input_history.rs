@@ -6,30 +6,73 @@ use std::collections::VecDeque;
 pub const MAX_PROMPT_BYTES: usize = 128 * 1024;
 
 /// Managed sends are saved on a successful PTY write. A subsequent provider
-/// hook for the same submission should consume that receipt exactly once.
+/// hook for the same submission should consume that receipt exactly once. The
+/// receipt names the saved row so the hook can attach its turn to it; whenever
+/// more than one submission could be meant, the row is left unlinked.
 #[derive(Default)]
-pub struct SubmissionAcks(VecDeque<String>);
+pub struct SubmissionAcks(VecDeque<Receipt>);
+
+struct Receipt {
+    prompt: String,
+    event_id: Option<String>,
+    conversation_id: String,
+}
 
 impl SubmissionAcks {
-    pub fn expect(&mut self, prompt: &str) {
+    pub fn expect(&mut self, prompt: &str, event_id: Option<&str>, conversation_id: &str) {
         if self.0.len() >= 32 {
             self.0.pop_front();
         }
-        self.0.push_back(prompt.to_owned());
+        self.0.push_back(Receipt {
+            prompt: prompt.to_owned(),
+            event_id: event_id.map(str::to_owned),
+            conversation_id: conversation_id.to_owned(),
+        });
     }
 
-    pub fn consume(&mut self, prompt: &str, truncated: bool) -> bool {
-        let Some(index) = self.0.iter().position(|pending| {
+    /// `None`: no managed send matches. `Some(link)`: the hook's input was
+    /// already saved, and `link` is its row when that is unambiguous.
+    pub fn consume(&mut self, prompt: &str, truncated: bool) -> Option<Option<String>> {
+        let matches = |pending: &str| {
             if truncated {
                 pending.trim_start().starts_with(prompt.trim_start())
             } else {
                 pending.trim() == prompt.trim()
             }
-        }) else {
-            return false;
         };
-        self.0.drain(..=index);
-        true
+        let Some(index) = self.0.iter().position(|r| matches(&r.prompt)) else {
+            // A send merged into another draft never arrives under its own text.
+            for receipt in &mut self.0 {
+                if prompt.contains(receipt.prompt.trim()) {
+                    receipt.event_id = None;
+                }
+            }
+            return None;
+        };
+        if self.0.iter().filter(|r| matches(&r.prompt)).count() > 1 {
+            for receipt in self.0.iter_mut().filter(|r| matches(&r.prompt)) {
+                receipt.event_id = None;
+            }
+        }
+        self.0
+            .drain(..=index)
+            .last()
+            .map(|receipt| receipt.event_id)
+    }
+
+    /// An interrupt may discard input the CLI had queued, so a later hook with
+    /// the same text is no longer proof of these sends.
+    pub fn unlink(&mut self) {
+        for receipt in &mut self.0 {
+            receipt.event_id = None;
+        }
+    }
+
+    /// Drop receipts written for another conversation. A send made before any
+    /// conversation was known stays: some CLIs start one on the first prompt.
+    pub fn keep_conversation(&mut self, conversation_id: &str) {
+        self.0
+            .retain(|r| r.conversation_id.is_empty() || r.conversation_id == conversation_id);
     }
 
     pub fn clear(&mut self) {
@@ -142,6 +185,30 @@ pub fn record(db: &Connection, p: &Value) -> Result<Value> {
     Ok(json!({"ok":true}))
 }
 
+/// Save a managed send: `(saved, inserted)`. A reused `event_id` counts as
+/// saved only when it already names this same input, so a caller never receives
+/// another request's task ID.
+pub fn record_send(db: &Connection, p: &Value) -> (bool, bool) {
+    if record(db, p).is_err() {
+        return (false, false);
+    }
+    if db.changes() == 1 {
+        return (true, true);
+    }
+    let same = db.query_row(
+        "SELECT COUNT(*) FROM input_history
+         WHERE event_id=? AND workspace_id=? AND session_id=? AND prompt=?",
+        params![
+            field(p, "event_id"),
+            field(p, "workspace_id"),
+            field(p, "session_id"),
+            field(p, "prompt")
+        ],
+        |row| row.get::<_, i64>(0),
+    );
+    (same.is_ok_and(|count| count == 1), false)
+}
+
 // An unidentified opening prompt belongs to the first identified conversation
 // for the same provider and PTY. Later unidentified rows retain their own group.
 const CAPTURED: &str = "WITH first_known AS (
@@ -149,7 +216,7 @@ const CAPTURED: &str = "WITH first_known AS (
     WHERE workspace_id=?1 AND id<=?2 AND conversation_id!=''
     GROUP BY session_id,provider
 ), captured AS (
-    SELECT h.id,h.session_id,h.provider,h.pane_name,h.group_name,h.sent_at,h.queued_at,h.prompt,h.truncated,h.profile_known,h.profile_id,h.output_offset,
+    SELECT h.id,h.session_id,h.provider,h.pane_name,h.group_name,h.sent_at,h.queued_at,h.prompt,h.truncated,h.profile_known,h.profile_id,h.output_offset,h.task_state,h.task_updated_at,h.result_excerpt,
       CASE WHEN h.conversation_id='' AND h.id<known.first_id
       THEN first.conversation_id ELSE h.conversation_id END AS conversation_id
     FROM input_history h
@@ -319,6 +386,11 @@ pub fn groups(db: &Connection, p: &Value) -> Result<Value> {
         .and_then(|row| row["total"].as_i64())
         .unwrap_or(0);
     let mut result = page(items, 20, snapshot);
+    if p["entries_mode"] == true && p["include_status"] == true {
+        for item in result["items"].as_array_mut().into_iter().flatten() {
+            crate::task_history::annotate(db, item)?;
+        }
+    }
     result["total"] = json!(total);
     Ok(result)
 }
@@ -328,11 +400,12 @@ pub fn entries(db: &Connection, p: &Value) -> Result<Value> {
     let session = text(p, "session_id")?;
     let snapshot = snapshot(db, p, workspace)?;
     let limit = p["limit"].as_i64().unwrap_or(5).clamp(1, 20);
-    let items = rows(
+    let mut items = rows(
         db,
         &format!(
             "{CAPTURED}
          SELECT id, prompt, sent_at, queued_at, truncated, output_offset, profile_known, profile_id,
+           task_state, task_updated_at, result_excerpt,
            (SELECT COUNT(*) FROM input_history other
             WHERE other.workspace_id=?1 AND other.session_id=?3
               AND other.prompt=h.prompt) AS prompt_count,
@@ -372,7 +445,24 @@ pub fn entries(db: &Connection, p: &Value) -> Result<Value> {
             p["entry_id"].as_i64()
         ],
     )?;
+    items.iter_mut().for_each(nest_task);
     Ok(page(items, limit as usize, snapshot))
+}
+
+/// Replace the flat task columns with `task`; unlinked rows carry none.
+fn nest_task(item: &mut Value) {
+    let Some(item) = item.as_object_mut() else {
+        return;
+    };
+    let state = item.remove("task_state").unwrap_or_default();
+    let updated_at = item.remove("task_updated_at").unwrap_or_default();
+    let excerpt = item.remove("result_excerpt").unwrap_or_default();
+    if state.is_string() {
+        item.insert(
+            "task".into(),
+            json!({"state":state,"updated_at":updated_at,"result_excerpt":excerpt}),
+        );
+    }
 }
 
 fn page(mut items: Vec<Value>, limit: usize, snapshot: i64) -> Value {
@@ -593,14 +683,56 @@ mod tests {
     #[test]
     fn managed_receipts_are_consumed_once_and_truncation_preserves_utf8() {
         let mut receipts = SubmissionAcks::default();
-        receipts.expect("same question");
-        assert!(receipts.consume("same question", false));
-        assert!(!receipts.consume("same question", false));
+        receipts.expect("same question", Some("a"), "");
+        assert_eq!(
+            receipts.consume("same question", false),
+            Some(Some("a".into()))
+        );
+        assert_eq!(receipts.consume("same question", false), None);
         let long = format!("{} trailing text", "한".repeat(MAX_PROMPT_BYTES));
         let (prefix, truncated) = bounded_prompt(&long);
         assert!(truncated && prefix.len() <= MAX_PROMPT_BYTES);
-        receipts.expect(&long);
-        assert!(receipts.consume(prefix, truncated));
+        receipts.expect(&long, None, "");
+        assert_eq!(receipts.consume(prefix, truncated), Some(None));
+    }
+
+    #[test]
+    fn ambiguous_merged_interrupted_and_switched_receipts_are_never_linked() {
+        let mut receipts = SubmissionAcks::default();
+        // Identical texts: both hooks are deduplicated, neither is linked.
+        receipts.expect("go", Some("a"), "c");
+        receipts.expect("go", Some("b"), "c");
+        assert_eq!(receipts.consume("go", false), Some(None));
+        assert_eq!(receipts.consume("go", false), Some(None));
+        // Merged into a draft, then typed again by hand.
+        receipts.expect("run tests", Some("a"), "c");
+        assert_eq!(receipts.consume("draft run tests", false), None);
+        assert_eq!(receipts.consume("run tests", false), Some(None));
+        // A cut-off hook text matching two sends.
+        receipts.expect("prefix one", Some("a"), "c");
+        receipts.expect("prefix two", Some("b"), "c");
+        assert_eq!(receipts.consume("prefix", true), Some(None));
+        receipts.clear();
+        receipts.expect("stop", Some("a"), "c");
+        receipts.unlink();
+        assert_eq!(receipts.consume("stop", false), Some(None));
+        receipts.expect("old", Some("a"), "c");
+        receipts.expect("opening", Some("b"), "");
+        receipts.keep_conversation("next");
+        assert_eq!(receipts.consume("old", false), None);
+        assert_eq!(receipts.consume("opening", false), Some(Some("b".into())));
+    }
+
+    #[test]
+    fn a_reused_event_id_is_saved_only_for_the_same_input() -> Result<()> {
+        let db = store::open(Path::new(":memory:"))?;
+        let mut send = json!({"event_id":"e","workspace_id":"w","session_id":"s",
+            "provider":"claude","prompt":"first"});
+        assert_eq!(record_send(&db, &send), (true, true));
+        assert_eq!(record_send(&db, &send), (true, false));
+        send["prompt"] = json!("other");
+        assert_eq!(record_send(&db, &send), (false, false));
+        Ok(())
     }
 
     #[test]
