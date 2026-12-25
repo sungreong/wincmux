@@ -69,10 +69,7 @@ async fn run() -> Result<()> {
                         .or_else(|| payload["conversation_id"].as_str())
                         .or_else(|| payload["thread_id"].as_str())
                         .or_else(|| payload["thread-id"].as_str());
-                    let turn_id = payload["turn_id"]
-                        .as_str()
-                        .or_else(|| payload["generation_id"].as_str())
-                        .or_else(|| payload["turn-id"].as_str());
+                    let turn_id = wincmux_runtime::providers::turn_id(provider, &payload);
                     if let Ok(Ok(connection)) = tokio::time::timeout(
                         Duration::from_secs(2),
                         Connection::connect(&hook_pipe, Arc::new(|_| {})),
@@ -103,6 +100,7 @@ async fn run() -> Result<()> {
                         let _ = tokio::time::timeout(Duration::from_secs(2), connection.request("agent.hook", json!({
                             "session_id":sid,"token":token,"provider":provider,"event":signal,
                             "agent_id":agent_id,"turn_id":turn_id,"excerpt":excerpt,
+                            "aborted":provider == "cursor-agent" && payload["status"] == "aborted",
                             "submitted_prompt":prompt.map(|(text, _)| text),
                             "prompt_truncated":prompt.is_some_and(|(_, truncated)| truncated),
                             "input_event_id":prompt.map(|_| wincmux_runtime::store::id()),

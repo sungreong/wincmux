@@ -6,6 +6,11 @@ pub fn signal<'a>(event: &'a str, notification: Option<&str>) -> Option<&'a str>
     }
 }
 
+/// Claude Code names the turn `prompt_id` on both UserPromptSubmit and Stop.
+pub fn turn_id(payload: &serde_json::Value) -> Option<&str> {
+    payload["prompt_id"].as_str().filter(|id| !id.is_empty())
+}
+
 fn rule(row: &String) -> bool {
     let text = row.trim();
     text.chars().count() >= 8 && text.chars().all(|ch| ch == '─')
@@ -31,6 +36,28 @@ pub fn composer(rows: &[String], at: usize, last: usize, known: bool) -> bool {
                 .iter()
                 .take(at)
                 .any(|row| row.contains("Claude Code v")))
+}
+/// Locates the idle composer from the screen layout alone. Claude Code can leave
+/// the terminal cursor elsewhere while it keeps redrawing (seasonal animation).
+/// The composer must be the last thing on screen: two rules around a `❯` row,
+/// followed only by the idle mode footer. Dialogs and menus do not match.
+pub fn anchored_frame(rows: &[String]) -> Option<(usize, usize)> {
+    let bottom = rows.iter().rposition(rule)?;
+    let top = rows[..bottom].iter().rposition(rule)?;
+    let start = top + 1;
+    if start >= bottom || !rows[start].trim_start().starts_with('❯') {
+        return None;
+    }
+    let below: Vec<&str> = rows[bottom + 1..]
+        .iter()
+        .map(|row| row.trim())
+        .filter(|row| !row.is_empty())
+        .collect();
+    let idle = below
+        .iter()
+        .any(|row| row.contains("(shift+tab to cycle)") || row.contains("? for shortcuts"));
+    let busy = below.iter().any(|row| row.contains("esc to "));
+    (idle && !busy).then_some((start, bottom - 1))
 }
 pub fn placeholder(text: &str) -> bool {
     text.starts_with("Try \"") && text.ends_with('"')

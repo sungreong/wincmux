@@ -19,6 +19,19 @@ pub fn excerpt_field(event: &str) -> Option<&'static str> {
     }
 }
 
+/// Provider turn ID of a hook payload. Only the Claude adapter reads `prompt_id`.
+pub fn turn_id<'a>(provider: &str, payload: &'a serde_json::Value) -> Option<&'a str> {
+    let own = match provider {
+        "claude" => claude::turn_id(payload),
+        _ => None,
+    };
+    own.or_else(|| {
+        ["turn_id", "generation_id", "turn-id"]
+            .iter()
+            .find_map(|key| payload[*key].as_str())
+    })
+}
+
 pub fn notification_matcher(provider: &str) -> Option<&'static str> {
     match provider {
         "gemini" => Some("ToolPermission"),
@@ -218,6 +231,28 @@ impl PromptAgent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_claude_reads_prompt_id_as_the_turn() {
+        for event in ["UserPromptSubmit", "Stop"] {
+            let payload = json!({"hook_event_name":event,"session_id":"s","prompt_id":"p1"});
+            assert_eq!(turn_id("claude", &payload), Some("p1"));
+            for other in ["codex", "cursor-agent", "gemini"] {
+                assert_eq!(turn_id(other, &payload), None);
+            }
+        }
+        assert_eq!(turn_id("claude", &json!({"prompt_id":""})), None);
+        assert_eq!(turn_id("claude", &json!({"session_id":"s"})), None);
+        assert_eq!(turn_id("codex", &json!({"turn_id":"t"})), Some("t"));
+        assert_eq!(
+            turn_id("cursor-agent", &json!({"generation_id":"g"})),
+            Some("g")
+        );
+        assert_eq!(turn_id("codex", &json!({"turn-id":"n"})), Some("n"));
+        assert_eq!(excerpt_field("Stop"), Some("last_assistant_message"));
+    }
+
     #[test]
     fn catalog_hooks_map_to_known_signals() {
         let mut ids = std::collections::HashSet::new();

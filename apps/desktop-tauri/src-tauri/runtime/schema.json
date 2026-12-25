@@ -140,6 +140,14 @@
     "26": [
       "CREATE TABLE IF NOT EXISTS mcp_disabled (target TEXT PRIMARY KEY)",
       "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(26,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    ],
+    "27": [
+      "ALTER TABLE input_history ADD COLUMN turn_id TEXT",
+      "ALTER TABLE input_history ADD COLUMN task_state TEXT",
+      "ALTER TABLE input_history ADD COLUMN task_updated_at INTEGER",
+      "ALTER TABLE input_history ADD COLUMN result_excerpt TEXT",
+      "CREATE INDEX IF NOT EXISTS idx_input_history_open_tasks ON input_history(session_id) WHERE task_state IN ('accepted','running','blocked')",
+      "INSERT OR IGNORE INTO schema_versions(version,applied_at) VALUES(27,strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
     ]
   }
 }
