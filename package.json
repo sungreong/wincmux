@@ -1,6 +1,6 @@
 {
   "name": "wincmux",
-  "version": "0.2.310",
+  "version": "0.2.311",
   "private": true,
   "description": "WinCMux Windows terminal workspace powered by Tauri and Rust",
   "scripts": {
@@ -8,7 +8,7 @@
     "build:ui": "node apps/desktop-tauri/scripts/build-ui.mjs",
     "build": "cd apps/desktop-tauri && tauri build --no-bundle",
     "pretest": "node apps/desktop-tauri/scripts/build-runtime.mjs",
-    "test": "node --test apps/desktop-tauri/tests/adapter.test.cjs apps/desktop-tauri/tests/output-resize.test.cjs apps/desktop-tauri/tests/launch-profiles.test.cjs apps/desktop-tauri/tests/conversations.test.cjs apps/desktop-tauri/tests/workspace-folder-groups.test.cjs apps/desktop-tauri/tests/terminal-links.test.cjs apps/desktop-tauri/tests/terminal-renderer.test.cjs apps/desktop-tauri/tests/terminal-scroll-jump.test.cjs apps/desktop-tauri/tests/remote-agent-composer.test.cjs apps/desktop-tauri/tests/quick-requests.test.cjs apps/desktop-tauri/tests/builtin-skills.test.cjs apps/desktop-tauri/tests/remote-shell-composer.test.cjs apps/desktop-tauri/tests/remote-terminal-clipboard.test.cjs apps/desktop-tauri/tests/ui-toast.test.cjs && cargo test --locked --offline --release --workspace --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml",
+    "test": "node --test apps/desktop-tauri/tests/adapter.test.cjs apps/desktop-tauri/tests/output-resize.test.cjs apps/desktop-tauri/tests/launch-profiles.test.cjs apps/desktop-tauri/tests/conversations.test.cjs apps/desktop-tauri/tests/workspace-folder-groups.test.cjs apps/desktop-tauri/tests/terminal-links.test.cjs apps/desktop-tauri/tests/terminal-renderer.test.cjs apps/desktop-tauri/tests/terminal-scroll-jump.test.cjs apps/desktop-tauri/tests/remote-agent-composer.test.cjs apps/desktop-tauri/tests/quick-requests.test.cjs apps/desktop-tauri/tests/builtin-skills.test.cjs apps/desktop-tauri/tests/remote-shell-composer.test.cjs apps/desktop-tauri/tests/remote-terminal-clipboard.test.cjs apps/desktop-tauri/tests/ui-toast.test.cjs apps/desktop-tauri/tests/ssh-mcp-guidance.test.cjs apps/desktop-tauri/tests/selection-transfer-scope.test.cjs && cargo test --locked --offline --release --workspace --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml",
     "lint": "node apps/desktop-tauri/scripts/check-renderer-syntax.mjs && cargo fmt --all --check --manifest-path apps/desktop-tauri/src-tauri/Cargo.toml",
     "test:screens": "node apps/desktop-tauri/tests/screen-audit.cjs",
     "test:ui": "node --experimental-websocket apps/desktop-tauri/tests/benchmark.cjs",

@@ -1,6 +1,6 @@
 [package]
 name = "wincmux-tauri"
-version = "0.2.310"
+version = "0.2.311"
 edition = "2021"
 description = "WinCMux Windows terminal workspace"
 
