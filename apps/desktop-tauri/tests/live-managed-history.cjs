@@ -12,8 +12,12 @@ const LIVE = process.argv.includes("--live");
 const provider = process.argv.find(a => a.startsWith("--provider="))?.slice(11) ?? "cursor-agent";
 assert.ok(["cursor-agent","claude","codex"].includes(provider));
 const cursor = provider === "cursor-agent";
-const LIMIT_MS = 300000;
-const STEP_MS = 50000;
+const checkChanges = process.argv.includes("--changes");
+const disposable = cursor || checkChanges;
+const coldSandbox = checkChanges && provider === "codex";
+const fixtureTool = coldSandbox && process.argv.includes("--fixture-tool");
+const LIMIT_MS = coldSandbox ? 600000 : 300000;
+const STEP_MS = checkChanges ? 120000 : 50000;
 const SERVER = path.resolve(__dirname, "../../../bridge/mcp/server.cjs");
 const DEFAULT_PIPES = ["\\\\.\\pipe\\wincmux-tauri-rpc", "\\\\.\\pipe\\wincmux-tauri-rpc-dev"];
 const DELIVERY = ["queued", "submitted", "failed", "cancelled", "unknown"];
@@ -147,6 +151,20 @@ function log(event, data) {
   console.error("LIVE " + JSON.stringify({ event, stage, ...data }));
 }
 
+// Never persist terminal text, paths or prompts in a diagnostic.
+function editDiagnostic(content, expected, screen) {
+  const flags = {
+    sandboxError: /sandbox.{0,40}(?:failed|error|denied)|read ACL run had errors|SetSecurityInfo failed/i,
+    permissionPrompt: /allow this|approve this|requesting permission/i,
+    waiting: /working \(|setting up|reconnecting/i,
+  };
+  return {
+    file: content === null ? "missing" : content === expected ? "matched" :
+      content === "baseline" ? "unchanged" : "different",
+    hints: Object.keys(flags).filter(k=>flags[k].test(screen))
+  };
+}
+
 function checkStatusShape(status, workspaceId, taskId) {
   assert.equal(status.workspace_id, workspaceId);
   assert.equal(status.task_id, taskId);
@@ -169,6 +187,11 @@ async function dryRun() {
 
   stage = "dry: diagnostics redact";
   const secret = first.prompt;
+  const failed = editDiagnostic("baseline",first.expected,secret+" sandbox setup failed");
+  assert.deepEqual(failed,{file:"unchanged",hints:["sandboxError"]});
+  assert.equal(editDiagnostic(null,first.expected,"").file,"missing");
+  assert.equal(editDiagnostic(first.expected,first.expected,"").file,"matched");
+  assert.equal(editDiagnostic("wrong",first.expected,"").file,"different");
   const ready = readiness({ agent_process_provider: "cursor-agent", agent_process_attached: true, terminal_prompt_visible: true,
     terminal_ready: true, terminal_prompt_empty: false, hook: { active: true, provider: "cursor-agent", agent_id: secret, prompt: secret } });
   assert.equal(ready.ready, true);
@@ -258,12 +281,16 @@ async function liveRun() {
   for (const file of [exe, coreExe]) assert.ok(fs.existsSync(file), "missing debug build: " + file);
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wincmux-live-managed-")));
   const project = process.argv.find(a => a.startsWith("--project="))?.slice(10);
-  if (!cursor) assert.ok(project, "Specify --project=<already trusted project with WinCMux hooks>");
-  const cwd = cursor ? path.join(temp, "workspace") : fs.realpathSync(project);
+  if (!disposable) assert.ok(project, "Specify --project=<already trusted project with WinCMux hooks>");
+  // Reproduce a normal project outside Windows TEMP without writing to an existing checkout.
+  const base = process.argv.find(a=>a.startsWith("--workspace-base="))?.slice("--workspace-base=".length);
+  if (base) assert.ok(coldSandbox && !fixtureTool, "Only for native Codex edit tests");
+  const fresh = base ? fs.mkdtempSync(path.join(fs.realpathSync(base),"wmx-review-")) : null;
+  const cwd = fresh || (disposable ? path.join(temp, "workspace") : fs.realpathSync(project));
   const otherCwd = path.join(temp, "other");
-  if (cursor) fs.mkdirSync(cwd);
+  if (disposable && !fresh) fs.mkdirSync(cwd);
   fs.mkdirSync(otherCwd);
-  if (cursor) execFileSync("git", ["init", "-q", cwd], { windowsHide: true, stdio: "ignore" });
+  if (disposable) execFileSync("git", ["init", "-q", cwd], { windowsHide: true, stdio: "ignore" });
   const pipe = isolatedPipe("live");
   const port = await portNumber();
   const child = app = spawn(exe, ["--benchmark-hidden"], { windowsHide: true, stdio: "ignore", env: cleanEnv({
@@ -319,7 +346,7 @@ async function liveRun() {
     await page.eval("loadWorkspaces().then(()=>switchWorkspace(" + JSON.stringify(workspace.id) + "))");
 
     step("hook registration");
-    if (cursor || devClaude) {
+    if (disposable || devClaude) {
       const hooks = await rpc("workspace.hooks.ensure", { workspace_id: devClaude ? other.id : workspace.id, provider });
       assert.equal(hooks.registered, true);
       assert.equal(path.resolve(hooks.path.replace(/^\\\\\?\\/, "")).toLowerCase(),
@@ -330,9 +357,19 @@ async function liveRun() {
     log("hooks", submitHooks(hookFile));
 
     step("launch " + provider);
+    const first = nonce("MG");
+    const literal = v => {
+      assert.doesNotMatch(v,/['\r\n]/);
+      return "'"+v+"'";
+    };
+    const fixtureArgs = fixtureTool ? " -s read-only " + Object.entries({
+      command:process.execPath,args:[path.join(__dirname,"review-file-tool.cjs"),cwd,first.expected],
+      "tools.update_review_fixture.approval_mode":"approve"
+    }).map(([k,v])=>"-c 'mcp_servers.review_fixture."+k+"="+(Array.isArray(v)?"["+v.map(literal).join(",")+"]":literal(v)).replaceAll("'","''")+"'").join(" ") : "";
     const command = cursor ? "cursor-agent --trust --workspace '" + cwd.replaceAll("'", "''") + "'"
-      : provider === "codex" ? "codex --no-daemon --enable hooks -c check_for_update_on_startup=false -s read-only"
-      : "claude --tools '' --strict-mcp-config" + (devClaude ? " --setting-sources user --settings '" + hookFile.replaceAll("'", "''") + "'" : "");
+      : provider === "codex" ? "codex --no-daemon --enable hooks -c check_for_update_on_startup=false " +
+        (fixtureArgs || (checkChanges ? "-s workspace-write -a never -c 'model_reasoning_effort=\"low\"'" : "-s read-only"))
+      : "claude " + (checkChanges ? "--tools Read,Edit --permission-mode acceptEdits" : "--tools ''") + " --strict-mcp-config" + (devClaude ? " --setting-sources user --settings '" + hookFile.replaceAll("'", "''") + "'" : "");
     sid = await page.eval("startShellCommandForPane(state.selectedPaneId," + JSON.stringify(command) + ",{silent:true,cwd:"
       + JSON.stringify(cwd) + ",strictCwd:true})");
     assert.ok(sid, "pane session started");
@@ -366,6 +403,15 @@ async function liveRun() {
       lastTask = taskId;
       return until(async () => {
         const s = await taskStatus({ task_id: taskId });
+        if(checkChanges && provider==='codex' && s.state==='accepted'){
+          seen.start ??= Date.now();
+          if(label==="terminal_input" && Date.now()-seen.start>(seen.next??16000)){
+            seen.next=(seen.next??16000)+25000;
+            const lines=(await rpc('session.screen_text',{session_id:sid})).lines;
+            log("waiting",{elapsedMs:Date.now()-seen.start,
+              ...editDiagnostic(fs.existsSync(testFile)?fs.readFileSync(testFile,"utf8").trim():null,expected,lines.join("\n"))});
+          }
+        }
         checkStatusShape(s, workspace.id, taskId);
         if (!seen.states.includes(s.state)) seen.states.push(s.state);
         if (!seen.deliveries.includes(s.delivery)) seen.deliveries.push(s.delivery);
@@ -373,16 +419,76 @@ async function liveRun() {
         seen.last = { state: s.state, delivery: s.delivery, entry_id: s.entry_id };
         seen.excerptMatched = strip(s.result_excerpt).includes(expected);
         if (s.state === "error") throw Error(label + " task ended with error");
-        return s.state === "ended" && seen.excerptMatched ? s : null;
-      }, label + " ended with excerpt", left(STEP_MS));
+        // For the edit case the expected response is the file itself. Cursor
+        // may emit Stop without afterAgentResponse for a tool-only answer.
+        if (s.state !== "ended") return null;
+        if (!checkChanges || label !== "terminal_input") return seen.excerptMatched ? s : null;
+        const content = fs.existsSync(testFile) ? fs.readFileSync(testFile,"utf8").trim() : null;
+        seen.edit = editDiagnostic(content, expected, String(s.result_excerpt ?? ""));
+        if (seen.edit.file !== "matched") {
+          const changes = await taskStatus({task_id:taskId,include_changes:true},false);
+          log("edit-failed",{turnEnded:true,provider,fixtureTool,...seen.edit,changes:changes.changes});
+          throw Error("Stop recognized, fixture edit failed: "+seen.edit.file);
+        }
+        return s;
+      }, label + " ended with excerpt", left(coldSandbox && label === "terminal_input" ? 420000 : STEP_MS));
     };
 
     step(provider + " ready");
+    if (checkChanges && !cursor) {
+      const seen = new Set();
+      let trusted = false;
+      await until(async () => {
+        const row = await agentRow();
+        if (row?.terminal_prompt_visible && row?.terminal_prompt_empty && (row?.hook?.active || trusted && row.terminal_ready && (devClaude || seen.has("hook-review")))) return true;
+        const screen = (await rpc('session.screen_text',{session_id:sid})).lines.join('\n');
+        const compact = strip(screen).toLowerCase();
+        if (!row?.agent_process_attached && /error (parsing|loading|reading)|invalid (value|type)|unexpected argument/i.test(screen)) throw Error('isolated CLI config failed');
+        if (!trusted && compact.includes(strip(cwd).toLowerCase()) &&
+            /yes,itrust|1\.trustandcontinue/.test(compact) && compact.includes('trust') &&
+            fs.readdirSync(cwd).every(f=>['.git','.codex','.claude'].includes(f))) {
+          trusted = true;
+          if (devClaude && /[❯›>]\s*No, exit/.test(screen)) {
+            await rpc('session.write',{session_id:sid,data:'\x1b[B'});
+            await until(async ()=>(await rpc('session.screen_text',{session_id:sid})).lines.some(l=>/[❯›>]\s*Yes, I trust this folder/.test(l)),'fixture selected',3000);
+          }
+          await rpc('session.write',{session_id:sid,data:'\r'});
+          return false;
+        }
+        if (trusted && provider==='codex' && compact.includes("trustallandcontinue") && !seen.has("hook-review")) {
+          seen.add("hook-review");
+          const hooks=JSON.parse(fs.readFileSync(hookFile,'utf8')).hooks;
+          const events=['PermissionRequest','PostToolUse','SessionEnd','SessionStart','Stop','UserPromptSubmit'];
+          assert.deepEqual(Object.keys(hooks).sort(),events);
+          for (const name of events) {
+            const commands=hooks[name].flatMap(r=>r.hooks.map(h=>h.command));
+            assert.deepEqual(commands,["& '"+coreExe.replaceAll("'","''")+"' --agent-hook codex "+name+" --work-report | Out-Null"]);
+          }
+          assert.match(screen,/\b6 hooks are new or changed\./);
+          assert.match(screen,/›\s*1\. Review hooks/);
+          await rpc('session.write',{session_id:sid,data:'\x1b[B'});
+          await until(async ()=>(await rpc('session.screen_text',{session_id:sid})).lines.some(l=>/›\s*2\. Trust all and continue/.test(l)),'test hooks selected',3000);
+          await rpc('session.write',{session_id:sid,data:'\r'});
+          return false;
+        }
+        const signals = ['trust', 'hooks', 'sandbox', 'sign in', 'login', 'update', 'press enter', 'permission','approve','error','continue','welcome','workspace'];
+        const hint = signals.filter(s=>screen.toLowerCase().includes(s)).join(',');
+        if(!seen.has(hint)){seen.add(hint);log('startup',{hint,trusted,dir:compact.includes(strip(cwd).toLowerCase()),agent:readiness(row)});}
+        return false;
+      },'isolated agent startup',left(STEP_MS));
+    }
     await waitAgent(cursor ? cursorComposer : a => a?.agent_process_provider === provider &&
       (a.followup_ready || a.terminal_ready) && a.terminal_prompt_visible && a.terminal_prompt_empty, "empty visible composer");
 
     step("terminal_input enter");
-    const first = nonce("MG");
+    const testFile = path.join(cwd, "review-fixture.txt");
+    if (checkChanges) {
+      fs.writeFileSync(testFile, "baseline\n");
+      await rpc("task_changes.settings", {workspace_id:workspace.id,enabled:true});
+      first.prompt = 'Replace baseline in review-fixture.txt with the following exact value: ' +
+        first.expected + '. Edit only this file, no shell commands. Reply only with the new value.';
+      if(fixtureTool) first.prompt="Use only the update_review_fixture MCP test tool once to update the disposable test file. No other tools or shell. Reply only with the value it returns.";
+    }
     report.observed.beforeSend = await snapshot();
     const sent = await run(mcp, t.terminal_input, { session_id: sid, text: first.prompt, enter: true });
     log("sent", { entered: sent.entered, bracketed_paste: sent.bracketed_paste, hasTaskId: typeof sent.task_id === "string" });
@@ -391,6 +497,31 @@ async function liveRun() {
     assert.equal(typeof sent.task_id, "string", "task_id missing: history was not saved for this Enter");
     assert.ok(sent.task_id && !sent.task_id.startsWith("followup:"));
     const done1 = await waitEnded(sent.task_id, first.expected, "terminal_input");
+    if (checkChanges) {
+      step("real edit in task window");
+      assert.equal(fs.readFileSync(testFile, "utf8").trim(), first.expected);
+      const key = {workspace_id:workspace.id,entry_id:done1.entry_id};
+      const result = await until(async () => {
+        const changes = await rpc("task_changes.list",key);
+        return changes.status === "ready" && !changes.active ? changes : null;
+      },"frozen real change",10000);
+      const change = result.files.find(f=>f.path==="review-fixture.txt");
+      assert.equal(change?.status,"M");
+      fs.writeFileSync(testFile,"outside the request\n");
+      const {diff} = await rpc("task_changes.diff",{...key,token:result.token,path:change.path});
+      assert.match(diff,/-baseline/);
+      assert.ok(diff.includes("+" + first.expected));
+      assert.doesNotMatch(diff,/outside the request/);
+      report.realEdit = true;
+      assert.ok(["interval","edit_event"].includes(change.evidence));
+      const briefChanges=await taskStatus({task_id:sent.task_id,include_changes:true},false);
+      assert.equal(briefChanges.changes.status,'ready');
+      assert.equal(briefChanges.changes.file_count,result.files.length);
+      assert.deepEqual(Object.keys(briefChanges.changes).sort(),['active','additions','deletions','file_count','overlap','skipped','status']);
+      assert.ok(!JSON.stringify(briefChanges.changes).includes('review-fixture.txt'));
+      assert.equal(change.concurrent_edit,false);
+      log("verified",{realEdit:true,frozen:true,evidence:change.evidence});
+    }
     assert.equal(done1.delivery, "submitted");
     assert.equal(done1.session_id, sid);
     assert.ok(Number.isSafeInteger(done1.entry_id), "entry_id for a submitted input");
@@ -511,6 +642,7 @@ async function liveRun() {
     child.kill();
     if (ok) {
       await sleep(1000);
+      if (fresh) fs.rmSync(fresh, { recursive:true, force:true, maxRetries:5 });
       try { fs.rmSync(temp, { recursive: true, force: true }); } catch { /* Kept for inspection when locked. */ }
     }
   }
