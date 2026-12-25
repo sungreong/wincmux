@@ -7,20 +7,21 @@ const {randomUUID} = require("node:crypto");
 const {spawn} = require("node:child_process");
 const {setTimeout: sleep} = require("node:timers/promises");
 const {until, portNumber, connect} = require("./benchmark.cjs");
+const {executable: exe, injectSource, isolatedAccounts, injectSourceAssets} = require("./selection-transfer-assets.cjs");
 
 async function main() {
   const port = await portNumber();
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "wincmux-transfer-"));
   const artifacts = path.resolve(__dirname, "../../../artifacts/selection-transfer");
   fs.mkdirSync(artifacts, {recursive:true});
-  const exe = path.resolve(__dirname, "../src-tauri/target/debug/wincmux-tauri.exe");
+  const accounts = isolatedAccounts(temp);
   const child = spawn(exe, ["--benchmark-hidden"], {windowsHide:true, stdio:"ignore", env:{
-    ...process.env, WINCMUX_TEST_CORE_EXE:path.join(path.dirname(exe),"wincmux-core.exe"), LOCALAPPDATA:temp, CODEX_HOME:path.join(temp,"codex"), CLAUDE_CONFIG_DIR:path.join(temp,"claude"),
+    ...accounts.env, WINCMUX_TEST_CORE_EXE:path.join(path.dirname(exe),"wincmux-core.exe"),
     WINCMUX_TAURI_DATA_DIR:path.join(temp,"data"), WINCMUX_TAURI_PIPE:"\\\\.\\pipe\\transfer-"+randomUUID(),
     WEBVIEW2_USER_DATA_FOLDER:path.join(temp,"webview"),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-address=127.0.0.1 --remote-debugging-port="+port+" --disable-background-timer-throttling --disable-renderer-backgrounding"
   }});
-  let page;
+  let page, assets;
   const ev = async s => {
     try { return await page.eval(s); }
     catch (error) { throw new Error(s.slice(0,120) + " — " + error.message); }
@@ -33,6 +34,13 @@ async function main() {
     console.log("Connected to isolated WebView");
     await page.request("Runtime.enable");
     await until(()=>ev('typeof state!=="undefined" && state.bootstrapReady'),"bootstrap");
+    console.log((injectSource ? "NOT A RELEASE CHECK: injected source into " : "Embedded UI: ")+exe);
+    if (injectSource) {
+      assets = await injectSourceAssets(port);
+      await until(()=>page.eval('!window.qaStalePage && typeof state!=="undefined" && state.bootstrapReady && !!window.wincmuxTerminalCopy').catch(()=>false),"reload");
+      assets.check();
+    }
+    await until(accounts.checked,"isolated Cursor sign-in check",20000);
     assert.equal(await ev("window.__TAURI__.window.getCurrentWindow().isVisible()"),false);
     const ws = await ev("rpc('workspace.create',"+JSON.stringify({name:"Transfer QA",path:temp,backend:"custom"})+")");
     await ev("loadWorkspaces().then(()=>switchWorkspace("+JSON.stringify(ws.workspace.id)+"))");
@@ -136,7 +144,10 @@ async function main() {
     assert.equal(await ev("qaCopy"),snippet);
     await ev('document.querySelector("'+actions+' button:last-child").click()');
     await until(()=>ev('document.querySelectorAll(".transfer-targets button").length===2'),"all workspace agents");
-    await ev('[...document.querySelectorAll(".transfer-targets button")].find(b=>b.textContent.includes("Claude")).click()');
+    await until(()=>ev('document.activeElement.className==="transfer-search"'),"search focus",3000);
+    await page.request("Input.insertText",{text:"claude"});
+    assert.equal(await ev('document.querySelectorAll(".transfer-targets button:not([hidden])").length'),1);
+    await key("Enter",13);
     await until(()=>ev('qaEditor.value.includes("example.js")'),"code draft",3500);
     const code = await ev("qaEditor.value");
     assert.ok(code.startsWith(value+" edited\n\n"));
@@ -185,6 +196,7 @@ async function main() {
     assert.equal(await ev("qaEditor.value"),"source draft");
     console.log("PASS copy, cancel, keyboard, source, draft isolation, attachment, no PTY input, closed target");
   } catch(error) {
+    console.error(error);
     if(page) {
       console.error(await ev('({dialog:document.querySelector("dialog[open]")?.innerText,focus:document.activeElement.className,panes:[...state.paneViews.values()].map(v=>[v.sessionId,v.term.element.innerText.slice(-100)])})').catch(()=>null));
       await shot("failure").catch(()=>{});
@@ -195,11 +207,12 @@ async function main() {
       await page.eval("rpc('runtime.shutdown_all',{confirmed:true})",3000).catch(()=>{});
       await page.eval("window.__TAURI__.window.getCurrentWindow().close()",1500).catch(()=>{});
       page.close();
+      assets?.close();
     }
     await sleep(500);
     if(child.exitCode===null) child.kill();
     if(path.dirname(temp)===os.tmpdir() && path.basename(temp).startsWith("wincmux-transfer-"))
-      fs.rmSync(temp,{recursive:true,force:true,maxRetries:4,retryDelay:300});
+      fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:300});
   }
 }
 main().catch(error=>{console.error(error);process.exitCode=1});

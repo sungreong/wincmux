@@ -25,12 +25,26 @@
 .terminal-copy-button:hover { color: var(--text-primary,#edf2f8); background: var(--surface-hover,#25354d); }
 .terminal-copy-button:focus-visible { outline: 2px solid var(--accent,#6ea8fe); outline-offset: 1px; }
 .terminal-selection-copy, .terminal-selection-transfer { position: fixed; inset: auto; margin: 0; padding: 5px 12px; border: 1px solid #7896ba; border-radius: 5px; background: #25354a; color: #edf4ff; box-shadow: 0 3px 12px #0006; font: 12px system-ui,sans-serif; cursor: pointer; }
-.selection-transfer { width:min(380px, 85vw); padding:16px; color:#edf4ff; background:#172333; border:1px solid #7896ba; border-radius:8px; }
-.selection-transfer [role=status] { margin:8px 0; color:#c5d6eb; }
-.transfer-targets { display:grid; gap:4px; max-height:50vh; overflow:auto; margin-bottom:12px; }
-.selection-transfer button { min-height:32px; margin-right:4px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.transfer-targets button { width:100%; min-width:0; }
-.selection-transfer button:focus-visible { outline:2px solid #91caff; outline-offset:-2px; }
+/* The global reset clears dialog margins, so center it explicitly on every surface. */
+.selection-transfer { box-sizing:border-box; inset:0; margin:auto; width:min(480px, calc(100vw - 24px)); min-width:0; max-width:none; max-height:calc(100dvh - 24px); padding:16px; overflow:auto; color:#edf4ff; background:#172333; border:1px solid #7896ba; border-radius:8px; }
+.selection-transfer[open] { display:grid; grid-template-columns:minmax(0,1fr) auto auto; grid-template-rows:auto auto auto minmax(0,auto) auto; gap:8px 4px; }
+.selection-transfer::backdrop { background:var(--backdrop, #0009); }
+.selection-transfer [hidden] { display:none; }
+.selection-transfer > * { grid-column:1 / -1; min-width:0; }
+.selection-transfer [role=status] { grid-row:2; color:#c5d6eb; overflow-wrap:anywhere; }
+.transfer-search { grid-row:3; box-sizing:border-box; width:100%; height:32px; margin:0; padding:0 8px; color:inherit; background:var(--surface-input, #111418); border:1px solid #7896ba; border-radius:4px; }
+/* Reserve the unfiltered height so the search field does not move while typing. */
+.transfer-targets { grid-row:4; display:grid; grid-auto-rows:44px; align-content:start; gap:4px; height:calc(var(--transfer-rows, 0) * 48px); min-height:0; max-height:min(384px, max(96px, 100dvh - 190px)); overflow:auto; }
+.transfer-empty { grid-row:4; place-self:center; margin:0; padding:8px; text-align:center; color:#c5d6eb; }
+.selection-transfer button { min-height:32px; margin:0; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.selection-transfer > button { grid-row:5; grid-column:auto; }
+.selection-transfer > button:last-child { grid-column:3; }
+.selection-transfer > button:nth-last-child(2) { grid-column:2; }
+.transfer-targets button { display:grid; grid-template-columns:3ch minmax(0,1fr); column-gap:8px; align-content:center; width:100%; min-width:0; padding:4px 8px; line-height:1.35; }
+.transfer-targets span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.transfer-number { grid-row:1 / 3; align-self:center; text-align:right; color:#c5d6eb; font-variant-numeric:tabular-nums; }
+.transfer-details { font-size:12px; color:#c5d6eb; }
+.selection-transfer :is(button, input):focus-visible { outline:2px solid #91caff; outline-offset:-2px; }
 .terminal-copy-notice { position: absolute; z-index: 8; right: 8px; bottom: 8px; max-width: calc(100% - 16px); box-sizing: border-box; padding: 6px 9px; border: 1px solid #526b91; border-radius: 5px; background: #18212e; color: #e9f0fa; font: 12px/1.45 system-ui,sans-serif; pointer-events: none; }
 .terminal-scroll-jump:not([hidden]) {
   position: absolute;

@@ -4,6 +4,8 @@ const assert=require('node:assert/strict');
 const {until}=require('./benchmark.cjs');
 
 module.exports=async({docker,click,wait,ev,main,page,localId,stopContainer})=>{
+  if(process.env.WINCMUX_SSH_MCP_GUIDANCE==='1')
+    return require('./ssh-mcp-guidance-ui.cjs')({docker,click,wait,ev,page,localId,stopContainer});
   const nested=!localId && process.env.WINCMUX_SSH_MCP_DOCKER_STUB==='1';
   if(nested){
     // Exercise SSH command routing without exposing the host Docker socket to the fixture.
@@ -228,9 +230,10 @@ time.sleep(15)
   assert.equal(await ev('document.querySelector("#sshMcpShell").checked'),false);
   if(control)await click('sshMcpShell');
   await ev("document.getElementById('sshMcpAgent').value="+JSON.stringify(agent));
-  await click('sshMcpAllow');
+  await ev('(()=>{const allow=document.getElementById("sshMcpAllow");allow.click();allow.click();})()');
   await wait('document.querySelector("#remoteHookDialog").open','hook choice');
   await click('remoteHookWithout');
+  await wait('document.querySelectorAll(".ssh-mcp-stop").length===1','one MCP session per approval');
   const exists=name=>docker(['sh','-c','test -e /tmp/'+name+' && echo yes || echo no']).trim()==='yes';
   if(binary){
     try{

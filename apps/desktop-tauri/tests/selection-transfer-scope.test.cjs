@@ -33,7 +33,10 @@ const script = new vm.Script(code);
 const raw = "한글 <&> $x\n  /test!";
 function element(tag) {
   return {
-    tag, children:[], append(...items) { this.children.push(...items); },
+    tag, children:[], style:{setProperty(){}},
+    get textContent() { return this.text ?? this.children.map(child=>child.textContent).join(" "); },
+    set textContent(value) { this.text = value === "" ? undefined : String(value); },
+    append(...items) { this.children.push(...items); },
     setAttribute() {}, remove() {}, focus() {}, querySelector() { return null; },
     showModal() { this.open = true; }, close() { this.open = false; this.onclose?.(); }
   };

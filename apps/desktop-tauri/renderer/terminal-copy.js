@@ -66,8 +66,73 @@ window.wincmuxTerminalCopy = (() => {
     const status = document.createElement("div");
     status.setAttribute("role", "status");
     status.textContent = tr("Checking running agents…");
+    const search = document.createElement("input");
+    // type="search" clears itself on Escape, even while an IME is composing.
+    search.type = "text";
+    search.setAttribute("role", "searchbox");
+    search.autocomplete = "off";
+    search.spellcheck = false;
+    search.className = "transfer-search";
+    search.placeholder = tr("Terminal, group, agent or number");
+    search.setAttribute("aria-label", tr("Find an agent"));
+    search.hidden = true;
     const list = document.createElement("div");
     list.className = "transfer-targets";
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-label", title);
+    const empty = document.createElement("p");
+    empty.className = "transfer-empty";
+    empty.textContent = tr("No matching agents. Press Esc to clear the search.");
+    empty.hidden = true;
+    let entries = [];
+    const shown = () => entries.filter(entry => !entry.button.hidden).map(entry => entry.button);
+    // One Tab stop for the whole list; arrow keys move inside it.
+    function tabStop(target) {
+      for (const {button} of entries) button.tabIndex = button === target ? 0 : -1;
+    }
+    function filter() {
+      const query = search.value.normalize("NFC").trim().toLowerCase();
+      const words = query.split(/\s+/);
+      // List numbers stay fixed while filtering, and an exact number wins over names.
+      const numbered = /^\d+$/.test(query) && Number(query) >= 1 && Number(query) <= entries.length;
+      entries.forEach(({button, text}, index) => {
+        button.hidden = numbered ? index + 1 !== Number(query) : !words.every(word => text.includes(word));
+      });
+      const matches = shown();
+      tabStop(matches[0]);
+      empty.hidden = matches.length > 0;
+      status.textContent = query ? tr("{count} of {total} agents shown")
+        .replace("{count}", matches.length).replace("{total}", entries.length) : tr("Review and edit before sending.");
+      list.scrollTop = 0;
+    }
+    search.oninput = filter;
+    dialog.onkeydown = event => {
+      if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return;
+      const searching = event.target === search;
+      const buttons = shown();
+      const at = buttons.indexOf(event.target);
+      if (!searching && at < 0) return;
+      let next;
+      if (event.key === "Escape" && search.value) {
+        search.value = "";
+        filter();
+        next = search;
+      } else if (event.key === "ArrowDown") next = buttons[Math.min(at + 1, buttons.length - 1)];
+      else if (event.key === "ArrowUp" && !searching) next = at ? buttons[at - 1] : search.hidden ? buttons[0] : search;
+      else if (event.key === "Home" && !searching) next = buttons[0];
+      else if (event.key === "End" && !searching) next = buttons.at(-1);
+      else if (event.key === "Enter" && searching) {
+        // Choose only an unambiguous result; otherwise let the user pick from the list.
+        if (!event.repeat && search.value.trim() && buttons.length === 1) buttons[0].click();
+        else next = buttons[0];
+      } else if (event.key === "Enter" && event.repeat) next = event.target;
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!next) return;
+      if (next !== search) tabStop(next);
+      next.focus();
+    };
     function action(label, run) {
       const button = document.createElement("button");
       button.type = "button";
@@ -75,8 +140,9 @@ window.wincmuxTerminalCopy = (() => {
       button.onclick = run;
       return button;
     }
+    const copyButton = action(tr("Copy"), () => copy(raw));
     const cancel = action(tr("Cancel"), () => dialog.close());
-    dialog.append(heading, status, list, action(tr("Copy"), () => copy(raw)), cancel);
+    dialog.append(heading, status, search, list, empty, copyButton, cancel);
     document.body.append(dialog);
     dialog.onclose = () => dialog.remove();
     dialog.showModal();
@@ -88,8 +154,12 @@ window.wincmuxTerminalCopy = (() => {
       if (!dialog.open) return;
       status.textContent = rows.length ? tr("Review and edit before sending.") : tr("No other running agent in this workspace.");
       rows.forEach((row, index) => {
-        const button = action([index+1, row.group, row.name, row.tool].filter(Boolean).join(" · "), async () => {
-          for (const item of list.children) item.disabled = true;
+        const name = /^(Terminal \d+|Hidden terminal)$/.test(row.name) ? tr(row.name) : row.name;
+        const group = row.group === "Default" ? tr(row.group) : row.group;
+        const details = [group, row.tool].filter(Boolean).join(" · ");
+        const button = action([index+1, name, details].filter(Boolean).join(" · "), async () => {
+          const focused = document.activeElement;
+          for (const item of [search, ...list.children]) item.disabled = true;
           try {
             const input = await source.select(row, () => dialog.open);
             if (!dialog.open) return;
@@ -107,11 +177,28 @@ window.wincmuxTerminalCopy = (() => {
             else window.wincmuxInput.open();
             window.wincmuxInput.sync(true);
           } catch { failed(); }
-          finally { for (const item of list.children) item.disabled = false; }
+          finally {
+            for (const item of [search, ...list.children]) item.disabled = false;
+            // Disabling the focused control drops focus; return it when the dialog stays open.
+            if (dialog.open && (focused === search || focused === button)) focused.focus();
+          }
         });
+        button.setAttribute("aria-label", button.title);
+        button.textContent = "";
+        for (const [className, text] of [["transfer-number", index+1], ["transfer-name", name], ["transfer-details", details]]) {
+          const part = document.createElement("span");
+          part.className = className;
+          part.textContent = text;
+          button.append(part);
+        }
+        entries.push({button, text:[row.name, name, row.group, details, row.provider].filter(Boolean).join("\n").normalize("NFC").toLowerCase()});
         list.append(button);
       });
-      if (document.activeElement === dialog.querySelector("button")) list.firstChild?.focus();
+      list.style.setProperty("--transfer-rows", rows.length);
+      search.hidden = rows.length < 2;
+      tabStop(entries[0]?.button);
+      // showModal focuses Copy first. Move on only if the user has not.
+      if (document.activeElement === copyButton) (search.hidden ? list.firstChild : search)?.focus();
     }
     void load().catch(failed);
   }

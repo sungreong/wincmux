@@ -1794,8 +1794,14 @@
     if (source?.hidden) restorePane(source);
     const project = environment.project;
     if (!install && providers.get(launch)?.hookPath) {
-      const choice = await promptRemoteHook(launch, environment, source);
+      // An MCP launch registers hooks in the approved terminal's folder, not whichever folder is active later.
+      const choice = await promptRemoteHook(launch, environment, source ?? (placement?.sshMcp ? { id:placement.terminal } : null));
       if (choice === 'cancel') return;
+    }
+    if (placement?.sshMcp) {
+      // The hook check can wait on the user; the approval covers only the original target.
+      const reason = sshMcpApprovalBlock(placement.approval);
+      if (reason) { showSshMcpBlock(reason); return null; }
     }
     const containerName = dockerItems.find(item => item.ID === project.container)?.Names || (project.container ? "Docker" : "SSH 서버");
     const pane = document.createElement("section");
@@ -2480,28 +2486,69 @@
     }
   });
   el("remoteConversationBtn").addEventListener("click", () => conversations.open());
+  function sshMcpAgentReady(launch) {
+    const provider = providers.get(launch);
+    return ["claude", "codex"].includes(launch) && Boolean(provider?.launcher) && provider.uiEnabled !== false;
+  }
+  function sshMcpSource(environment) {
+    return [...panes].find(pane => pane.environment === environment && pane.id && !pane.ended);
+  }
+  // Why MCP cannot start now and what to do next, or null when it can.
+  function sshMcpStartBlock(environment) {
+    if (busy) return "Another operation is in progress. Try again shortly.";
+    if (!connected) return "MCP needs a connection. Connect to the server, then select MCP again.";
+    if (!environment || !target) return "MCP needs an open folder. Open a folder, then select MCP again.";
+    if (!["claude", "codex"].some(sshMcpAgentReady)) return "MCP needs Claude Code or Codex, and neither is available here.";
+    if (sshMcpSource(environment)) return null;
+    const members = [...panes].filter(pane => pane.environment === environment);
+    if (members.some(pane => !pane.ended)) return "The terminal is still starting. Select MCP again when it is ready.";
+    if (members.some(pane => pane.stopped)) return "The container has stopped. Start it, open a terminal with +, then select MCP again.";
+    if (members.some(pane => pane.disconnected)) return localDocker
+      ? "The terminal connection was lost. Check that the container is running, open a terminal with +, then select MCP again."
+      : "The terminal connection was lost. Open a terminal with +, then select MCP again. If it does not open, disconnect and reconnect.";
+    return "MCP needs a running terminal in this folder. Open one with +, then select MCP again.";
+  }
+  // Approval is bound to one connection, folder, group and terminal. Any change needs a new approval.
+  function sshMcpApprovalBlock(approval) {
+    const environment = approval?.environment;
+    if (!environment || !connected || !target || environment !== activeEnvironment || environments.get(environment.key) !== environment ||
+        environment.project.path !== approval.path || environment.project.container !== approval.container ||
+        !environment.groups.includes(approval.group) || environment.activeGroup !== approval.group)
+      return "MCP was not started because the connection, folder or group changed. Check the current target, then select MCP again.";
+    const source = approval.source;
+    if (!panes.has(source) || source.ended || source.environment !== environment || source.id !== approval.terminal)
+      return "MCP was not started because its source terminal closed. Check the terminal, then select MCP again.";
+    return null;
+  }
+  function showSshMcpBlock(reason) {
+    window.wincmuxToast.show(reason, "warning");
+  }
   el("sshMcpStart").onclick = () => {
     const env = activeEnvironment;
-    if (busy || !env) return;
+    const blocked = sshMcpStartBlock(env);
+    if (blocked) { showSshMcpBlock(blocked); return; }
     const dialog=el("sshMcpDialog");
-    const first=[...panes].find(p=>p.environment===env && p.id && !p.ended);
-    if (!first) {status(window.wincmuxI18n.t("Open a terminal first."));return;}
+    const first=sshMcpSource(env);
     const agent=el("sshMcpAgent");
-    for(const option of agent.options)option.disabled=!providers.get(option.value)?.launcher || providers.get(option.value).uiEnabled===false;
+    for(const option of agent.options)option.disabled=!sshMcpAgentReady(option.value);
     agent.value=Array.from(agent.options).find(o=>!o.disabled)?.value || "";
-    if(!agent.value)return;
     const group=env.activeGroup;
+    const approval=Object.freeze({
+      environment:env, group, source:first, terminal:first.id, path:env.project.path, container:env.project.container
+    });
     const shell=el("sshMcpShell");
     shell.checked=false;
     el("sshMcpTarget").textContent=environmentLocation(env.project)+" · "+group.name;
     el("sshMcpCancel").onclick=()=>dialog.close();
     el("sshMcpAllow").onclick=()=>{
+      if(!dialog.open) return; // One approval starts at most one session.
       dialog.close();
-      if(env!==activeEnvironment || !connected || group!==env.activeGroup) return;
       const launch=agent.value;
-      if(!["claude","codex"].includes(launch) || !panes.has(first) || first.ended) return;
+      const reason=sshMcpApprovalBlock(approval) || sshMcpStartBlock(env) ||
+        (sshMcpAgentReady(launch) ? null : "The selected agent is no longer available. Select MCP again to choose another one.");
+      if(reason) { showSshMcpBlock(reason); return; }
       void guarded(()=>openTerminal(launch,null,null,null,null,false,{},null,{
-        environment:env, group, terminal:first.id, sshMcp:true, allowShell:shell.checked
+        environment:env, group, terminal:approval.terminal, approval, sshMcp:true, allowShell:shell.checked
       }));
     };
     dialog.showModal();
