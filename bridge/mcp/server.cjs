@@ -7,7 +7,7 @@ const readline = require('node:readline');
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 
-let version = '0.2.312';
+let version = '0.2.313';
 try { version = require('../../package.json').version; } catch { /* Bundled resource has no package.json. */ }
 const pipe = process.env.WINCMUX_TAURI_PIPE || '\\\\.\\pipe\\wincmux-tauri-rpc';
 const catalog = require(fs.existsSync(path.join(__dirname, 'catalog.json'))
@@ -112,9 +112,10 @@ const tools = [
   tool('wincmux_list_sent_inputs', 'List sent questions and commands by workspace and optional terminal session. Each item has an id for wincmux_jump_to_sent_input.',
     required({ workspace_id: wid, session_id: sid, query: { type: 'string', maxLength: 300 },
       offset: { type: 'integer', minimum: 0, maximum: 10000 }, include_status: includeStatus }, ['workspace_id']), true),
-  tool('wincmux_get_task_status', 'Read the tracked state of one AI request by task_id (from terminal_input or queue_followup) or entry_id (from list_sent_inputs). delivery shows whether it was submitted; state ended means the agent reported the end of its turn, not that the work is correct. The excerpt is omitted unless include_excerpt=true.',
+  tool('wincmux_get_task_status', 'Read the tracked state of one AI request by task_id (from terminal_input or queue_followup) or entry_id (from list_sent_inputs). delivery shows whether it was submitted; state ended means the agent reported the end of its turn, not that the work is correct. The excerpt is omitted unless include_excerpt=true. include_changes=true adds counts of the recorded file changes (no paths or code); counts are null unless status is ready.',
     required({ workspace_id: wid, task_id: { type: 'string', minLength: 1, maxLength: 200 }, entry_id: { type: 'integer', minimum: 1 },
-      include_excerpt: { type: 'boolean', description: 'Return the short linked reply excerpt. Default false.' } }, ['workspace_id']), true),
+      include_excerpt: { type: 'boolean', description: 'Return the short linked reply excerpt. Default false.' },
+      include_changes: { type: 'boolean', description: 'Return change status and counts only. Default false.' } }, ['workspace_id']), true),
   tool('wincmux_jump_to_sent_input', 'Select an input history entry in the open WinCMux window and scroll the matching terminal to that question. Returns the actual jump status and pane name.',
     required({ workspace_id: wid, entry_id: { type: 'integer', minimum: 1 } }, ['workspace_id', 'entry_id']), false),
   tool('wincmux_list_skills', 'List skills installed in a workspace or in the WinCMux library. Use the exact workspace ID for an active SSH or Docker workspace.',
@@ -190,6 +191,22 @@ const tools = [
     { ...OBJECT, properties: { format: { type: 'string', enum: ['image', 'base64'] }, pid: { type: 'integer', minimum: 1 } } }, true),
 ];
 
+// Numbers and states only: paths, diff text and review tokens are never copied.
+async function taskChanges(workspaceId, entryId) {
+  let found = { status: 'unavailable' };
+  // A queued follow-up has no history entry, so nothing was recorded for it.
+  if (entryId !== null) {
+    try { found = await coreCall('task_changes.summary', { workspace_id: workspaceId, entry_id: entryId }); }
+    catch (error) {
+      if (/method not found|unknown method/i.test(error.message)) throw Error('Update the running WinCMux app and core to read task changes.');
+      throw error;
+    }
+  }
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return { status: ['ready', 'pending', 'unavailable'].includes(found?.status) ? found.status : 'unavailable',
+    active: found?.active === true, overlap: found?.overlap === true, file_count: count(found?.file_count),
+    additions: count(found?.additions), deletions: count(found?.deletions), skipped: count(found?.skipped) };
+}
 function string(value, name) {
   if (typeof value !== 'string' || !value.trim()) throw Error(`${name} is required`);
   return value;
@@ -641,9 +658,12 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       if (hasTask === hasEntry) throw Error('Pass exactly one of task_id or entry_id.');
       if (hasEntry && (!Number.isSafeInteger(args.entry_id) || args.entry_id < 1)) throw Error('entry_id must be a positive integer');
       if (hasTask && (typeof args.task_id !== 'string' || !args.task_id.trim() || args.task_id.length > 200)) throw Error('task_id is required');
-      return taskStatus({ workspace_id: string(args.workspace_id, 'workspace_id'),
+      const withChanges = flag(args.include_changes, 'include_changes');
+      // task_status rejects hidden and foreign requests before any change lookup.
+      const found = await taskStatus({ workspace_id: string(args.workspace_id, 'workspace_id'),
         ...(hasTask ? { task_id: args.task_id } : { entry_id: args.entry_id }),
         include_excerpt: flag(args.include_excerpt, 'include_excerpt') });
+      return withChanges ? { ...found, changes: await taskChanges(args.workspace_id, found.entry_id) } : found;
     }
     case 'wincmux_jump_to_sent_input': {
       if (!Number.isSafeInteger(args.entry_id) || args.entry_id < 1) throw Error('Select a positive entry_id from wincmux_list_sent_inputs.');

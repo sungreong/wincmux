@@ -74,7 +74,7 @@ Use an absolute Windows file path on the MCP host or a Base64 `data_url` per ima
 | `wincmux_queue_followup` | Queue an agent prompt for readiness, a new completion, or a due time |
 | `wincmux_send_followup_now` | Immediately submit a pending or paused follow-up to its terminal |
 | `wincmux_list_followups` | Inspect pending and recent follow-up prompts, optionally with task state |
-| `wincmux_get_task_status` | Read delivery and turn state of one tracked AI request by `task_id` or `entry_id` |
+| `wincmux_get_task_status` | Read delivery and turn state of one tracked AI request by `task_id` or `entry_id`; `include_changes` adds change counts without paths or code |
 | `wincmux_capture_window` | PNG screenshot of the WinCMux app |
 
 For Cursor, use `agent: "cursor-agent"`. Both start tools open an interactive chat by default. To continue a saved chat, pass its `conversation_id` and the same `profile_id` returned by the history tool. The CLI owns the transcript. Older cores without Cursor profile support can use only the environment account. Refresh the MCP connection after updating the server to load the new tools.

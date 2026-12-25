@@ -11,6 +11,7 @@ test('MCP tracks confirmed AI requests and reads task status without exposing pr
   const agent = { session_id: 's1', state: 'idle' };
   const screen = { lines: ['> ready'], bracketed_paste: false };
   let saved = true, legacy = false, afterWrite = null;
+  let oldSummary = false;
   const followups = Array.from({ length: 25 }, (_, i) => ({ id: 'f' + i, workspace_id: 'w1', session_id: 's1', status: 'sent' }));
   const status = params => {
     if (legacy) throw Error('method not found: input_history.task_status');
@@ -43,6 +44,11 @@ test('MCP tracks confirmed AI requests and reads task status without exposing pr
         'input_history.groups': () => ({ total: 1, next: null, items: [{ id: 7, session_id: 's1', preview: 'hi',
           prompt: 'SECRET_PROMPT', task_id: 'e-7', state: 'running', updated_at: 5, result_excerpt: 'SECRET_EXCERPT' }] }),
         'input_history.task_status': () => status(params),
+        'task_changes.summary': () => {
+          if (oldSummary) throw Error('method not found: task_changes.summary');
+          return { status: 'ready', active: false, overlap: true, file_count: 2, additions: 3, deletions: 1, skipped: 0,
+            token: 'SECRET_TOKEN', files: [{ path: 'SECRET_PATH' }], reason: 'SECRET_REASON' };
+        },
       };
       let reply;
       try { reply = { result: answers[method]?.() ?? null }; }
@@ -187,6 +193,23 @@ test('MCP tracks confirmed AI requests and reads task status without exposing pr
     for (const args of [{ workspace_id: 'w1', task_id: 'hidden' }, { workspace_id: 'w2', task_id: claude.task_id }]) {
       await assert.rejects(call('wincmux_get_task_status', args), /^Error: Task not found$|Task not found/);
     }
+
+    // Change counts are opt-in, follow the ownership check and carry no text.
+    assert.ok(spec.inputSchema.properties.include_changes);
+    assert.equal(since('task_changes.summary', 0).length, 0);
+    const changed = await call('wincmux_get_task_status', { workspace_id: 'w1', entry_id: 7, include_changes: true });
+    assert.deepEqual(changed.changes, { status: 'ready', active: false, overlap: true, file_count: 2,
+      additions: 3, deletions: 1, skipped: 0 });
+    assert.doesNotMatch(JSON.stringify(changed), /SECRET/);
+    assert.deepEqual(since('task_changes.summary', 0).at(-1).params, { workspace_id: 'w1', entry_id: 7 });
+    from = calls.length;
+    for (const args of [{ workspace_id: 'w1', task_id: 'hidden' }, { workspace_id: 'w2', entry_id: 7 }]) {
+      await assert.rejects(call('wincmux_get_task_status', { ...args, include_changes: true }), /Task not found/);
+    }
+    await assert.rejects(call('wincmux_get_task_status', { workspace_id: 'w1', entry_id: 7, include_changes: 'yes' }), /must be boolean/);
+    assert.equal(since('task_changes.summary', from).length, 0);
+    oldSummary = true;
+    await assert.rejects(call('wincmux_get_task_status', { workspace_id: 'w1', entry_id: 7, include_changes: true }), /Update the running WinCMux/);
 
     // Follow-up status is opt-in, workspace-bound and capped.
     from = calls.length;
