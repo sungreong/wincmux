@@ -10,8 +10,8 @@ WinCMux는 **여러 터미널과 AI 에이전트를 한곳에서 관리하는 Wi
 
 ## 시작하기
 
-1. [최신 릴리스](https://github.com/sungreong/wincmux/releases/latest)의 **Assets**에서 `WinCMux-<버전>-x64-setup.exe`를 내려받아 설치합니다.
-2. 왼쪽 **워크스페이스 추가**에서 프로젝트 폴더를 선택합니다. 빈 터미널에서 PowerShell, Codex CLI 또는 Claude Code를 실행합니다.
+1. **[WinCMux 0.2.310 설치 파일](https://github.com/sungreong/wincmux/releases/download/v0.2.310/WinCMux-0.2.310-x64-setup.exe)**을 내려받아 실행합니다. [SHA-256](https://github.com/sungreong/wincmux/releases/download/v0.2.310/WinCMux-0.2.310-x64-setup.exe.sha256) · [업데이트 전 확인 사항](https://github.com/sungreong/wincmux/releases/tag/v0.2.310)
+2. 왼쪽 **워크스페이스 추가**에서 프로젝트 폴더를 선택합니다. 빈 터미널에서 PowerShell, Codex CLI, Claude Code 또는 Cursor를 실행합니다.
 3. 터미널을 분할해 한쪽에서 개발 서버를 실행하고 다른 쪽에서 테스트를 돌려 보세요. 각 터미널의 작업과 입력 초안은 따로 유지됩니다.
 
 ![Atlas Web 프로젝트에서 왼쪽은 개발 서버, 오른쪽은 테스트 결과를 표시하는 분할 터미널](assets/readme/terminal-ko.png)
@@ -19,6 +19,12 @@ WinCMux는 **여러 터미널과 AI 에이전트를 한곳에서 관리하는 Wi
 *WinCMux 0.2.294에서 예제 프로젝트와 샘플 출력으로 촬영한 화면입니다.*
 
 앱 자체는 Node.js 없이 실행됩니다. 에이전트는 사용할 환경에 해당 CLI를 설치하고 로그인해야 합니다. **화면 설정**에서 언어와 글꼴 크기를 바꿀 수 있습니다.
+
+### 작업 창과 입력창 분리하기
+
+- **선택한 펜을 새 창으로 이동**을 누르면 실행 중인 터미널을 다른 모니터로 옮길 수 있습니다. 그룹 전체를 옮기려면 **그룹을 새 창으로 이동**을 선택하세요.
+- 긴 질문을 작성할 때는 입력창의 **독립 창으로 분리** 버튼을 누르세요. 작성 중인 초안은 그대로 유지되며 다시 하단에 붙일 수 있습니다.
+- 터미널 출력이나 파일 뷰어에서 코드를 선택해 에이전트 초안에 추가하세요. 기존 초안과 첨부 파일은 유지됩니다. 질문을 덧붙이고 내용을 확인한 뒤 직접 전송하세요.
 
 ### 질문을 보내는 방법
 
@@ -108,6 +114,8 @@ WinCMux는 **여러 터미널과 AI 에이전트를 한곳에서 관리하는 Wi
 
 상단 **MCP**에서 연결 명령을 복사해 MCP 클라이언트에 등록하세요. 로컬 MCP 서버는 Node.js로 실행되며 WinCMux가 실행 중이어야 합니다.
 
+CodeGraph를 활성화한 프로젝트에서는 `code_search` 그룹의 `codegraph_lookup`으로 심볼 정의와 호출 위치를 찾을 수 있습니다. SSH·Docker에서 Claude Code 또는 Codex에 해당 패널에서만 쓸 임시 권한을 부여하려면 [원격 MCP 가이드](bridge/mcp/guide.ko.md)를 확인하세요.
+
 | 목적 | 도구와 인자 |
 | --- | --- |
 | 도구 목록과 이미지 업로드 예시 확인 | `wincmux_help({})` · `wincmux_help({"tool":"upload_images"})` |
@@ -132,11 +140,12 @@ npm ci
 npm run dev
 ```
 
-개발 서버를 종료한 뒤 검사와 패키징을 실행합니다.
+개발 서버를 종료하고 `where.exe node`로 시스템 Node.js 20이 에이전트에 포함된 Node.js보다 먼저 나오는지 확인합니다. CI와 같은 환경에서 다음 명령을 실행하세요.
 
 ```powershell
 npm run lint
 npm test
+npm run test:mcp
 npm run package:win
 npm run test:ui
 npm run test:runtime

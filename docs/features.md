@@ -14,7 +14,7 @@
 | Input assets | Save and reuse text snippets and clipboard or imported images |
 | Integrations | Open the workspace in Explorer or VS Code and use the local JSON-RPC bridge |
 
-## Team view and accounts (0.2.169)
+## Team view and accounts
 
 | View | What it shows |
 |---|---|
@@ -26,7 +26,16 @@
 | Accounts | Register named Claude Code and Codex profiles individually or in bulk. Query each signed-in account for its usage windows and reset times. |
 | MCP | `wincmux_list_terminals` returns `summary.open`, `summary.working` and `summary.completed` for local workspaces. Unread results belong to the viewer window. |
 
-**TODO — Gemini integration.** The supported agent launchers in this release are Claude Code and Codex. Gemini account integration and its built-in launcher are deferred.
+## Focus windows and agent workflows (0.2.310)
+
+| Task | How it works |
+|---|---|
+| Keep work visible | Move a pane or group into a separate window and return it without restarting the session. |
+| Review files | Search, preview and edit files. Check the Git diff and resolve changes made on disk before saving. |
+| Prepare a prompt | Detach the editor, add selected output or code to a draft, and review it before sending. |
+| Choose an agent | Launch Claude Code, Codex or Cursor. The built-in Gemini CLI launcher is temporarily disabled. Usage reporting depends on the provider. |
+| Find code | Use the [CodeGraph guide in Korean](../bridge/mcp/guide.ko.md#코드-검색) to look up definitions and callers in a CodeGraph-enabled project. |
+| Use remote MCP | Grant Claude Code or Codex temporary, pane-scoped access on SSH or Docker. The default grant is read-only. |
 
 ## Terminal shortcuts
 

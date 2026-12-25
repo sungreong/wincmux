@@ -2,7 +2,15 @@
 
 [README](README.md) · [한국어](CHANGELOG.kr.md) · [GitHub Releases](https://github.com/sungreong/wincmux/releases)
 
-## Repository changes since 0.2.294
+## [0.2.310](https://github.com/sungreong/wincmux/releases/tag/v0.2.310) — Focus windows and agent input (2026-12-25)
+
+- Move a terminal or group to a separate window. The file editor checks for external changes before saving and warns about unsaved edits when you close a window.
+- Use a floating editor, run quick requests, or add selected code and terminal output to a draft. Check task status by group and review notification summaries.
+- Browse MCP tools by group, search code with CodeGraph, and use built-in skills. SSH and Docker support temporary MCP access for a single pane.
+- Cursor usage reporting was tested with a simulated CLI. Live accounts remain unverified. An intermittent xterm sizing error appeared during selection transfer, though the text reached the draft.
+- **The upgrade migrates the database to v26.** Keep a pre-upgrade backup to restore if you return to an older version. The Windows installer is unsigned. [Release notes in Korean](docs/releases/0.2.310.md)
+
+### Repository changes
 
 - Updated both READMEs with a mascot banner, animation, screenshots of a sample project in WinCMux, and a GIF showing the Team View modes. The contents link directly to setup, image attachments, and MCP examples.
 - Updated `.gitignore` to exclude personal Cursor settings, local agent, MCP and IDE configuration, environment files, and working notes.
@@ -393,7 +401,7 @@ In **이전 대화 불러오기**, hide or favorite Claude Code and Codex conver
 
 ## 0.2.83: Workspace viewer
 
-Added the file, Git, and agent viewer beside the terminal. See the [current viewer guide](README.md#workspace-viewer).
+Added the file, Git, and agent viewer beside the terminal. See the [current viewer guide](README.md#files-and-git).
 
 ## 0.2.6
 

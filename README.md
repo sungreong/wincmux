@@ -10,8 +10,8 @@ WinCMux brings **terminals and coding agents into one Windows app**. Work on you
 
 ## Quick start
 
-1. Download `WinCMux-<version>-x64-setup.exe` from **Assets** on the [latest release](https://github.com/sungreong/wincmux/releases/latest) and run the installer.
-2. Choose **Add workspace** in the sidebar and select a project folder. Start PowerShell, Codex CLI, or Claude Code in an empty pane.
+1. Download and run the **[WinCMux 0.2.310 installer](https://github.com/sungreong/wincmux/releases/download/v0.2.310/WinCMux-0.2.310-x64-setup.exe)**. [SHA-256](https://github.com/sungreong/wincmux/releases/download/v0.2.310/WinCMux-0.2.310-x64-setup.exe.sha256) · [Update notes](https://github.com/sungreong/wincmux/releases/tag/v0.2.310)
+2. Choose **Add workspace** in the sidebar and select a project folder. Start PowerShell, Codex CLI, Claude Code, or Cursor in an empty pane.
 3. Split the terminal. Try running a development server on the left and tests on the right. Each pane keeps its own session and draft.
 
 ![Atlas Web with a development server on the left and test results on the right](assets/readme/terminal-en.png)
@@ -19,6 +19,12 @@ WinCMux brings **terminals and coding agents into one Windows app**. Work on you
 *Screenshots show WinCMux 0.2.294 with a sample project and simulated terminal output.*
 
 The desktop app runs without Node.js. Install and sign in to each agent CLI in the environment where you plan to use it. Open **Display settings** to switch between English and Korean or adjust the terminal font size.
+
+### Work across windows
+
+- Choose **Move selected pane to new window** to keep a running terminal visible on another monitor. Use **Move group to new window** to take the whole group with you.
+- For longer prompts, choose **Move to floating window** in the message editor. Your draft stays with the pane when you dock the editor again.
+- Select terminal output or code in the file viewer and add it to an agent’s draft. Existing text and attachments stay in place. Add your question, review the draft, then send it.
 
 ### Send a message
 
@@ -108,6 +114,8 @@ Use [wincmux_mode](bridge/mcp/README.md) to discover groups → tools → descri
 
 Open **MCP** in the toolbar and copy the registration command into your MCP client’s setup. The local MCP server requires Node.js and a running WinCMux instance.
 
+In projects with CodeGraph enabled, use `codegraph_lookup` in the `code_search` group to find definitions and callers. On SSH and Docker, you can grant Claude Code or Codex temporary MCP access for a single pane. [Remote MCP guide in Korean](bridge/mcp/guide.ko.md)
+
 | Goal | Tool and arguments |
 | --- | --- |
 | List tools or see image upload examples | `wincmux_help({})` · `wincmux_help({"tool":"upload_images"})` |
@@ -132,11 +140,12 @@ npm ci
 npm run dev
 ```
 
-Stop the development server before running checks and packaging the app.
+Stop the development server. To match CI, run `where.exe node` and check that the system installation of Node.js 20 comes before any copy bundled with an agent.
 
 ```powershell
 npm run lint
 npm test
+npm run test:mcp
 npm run package:win
 npm run test:ui
 npm run test:runtime
