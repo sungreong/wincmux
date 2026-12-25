@@ -1711,7 +1711,10 @@ function disposeView(view) {
   if (view.term) {
     view.search?.dispose();
     window.wincmuxTerminalRenderer.unregister(view.term);
-    view.term.dispose();
+    view.term.element?.remove();
+    // xterm cannot cancel the viewport syncs queued by open() (timer) and reset()
+    // (animation frame). They need the renderer, so dispose only after both have run.
+    void view.opened.then(() => requestAnimationFrame(() => view.term.dispose()));
   }
 }
 
@@ -3749,6 +3752,8 @@ function createPaneView(paneId, host) {
   links.attach(term);
   applyTerminalUnicodeWidth(term, state.terminal.unicode_width);
   term.open(host);
+  // Queued after xterm's own initial timer; see disposeView().
+  const opened = new Promise((resolve) => setTimeout(resolve));
   window.wincmuxTerminalCopy.bindDragCopy(term, text => window.wincmux.clipboardWrite(text), terminalSelectionText,
     () => localSelectionSource(workspaceId, view));
   const search = window.wincmuxTerminalSearch(term, host);
@@ -3758,6 +3763,7 @@ function createPaneView(paneId, host) {
     paneId,
     host,
     term,
+    opened,
     search,
     fitAddon,
     sessionId: null,
@@ -3938,6 +3944,7 @@ function createPaneView(paneId, host) {
   }, true);
 
   term.onData((data) => {
+    if (view.disposed) return;
     paneDebug("[input] onData", {
       pane: paneId.slice(0, 8),
       len: data.length,
@@ -3948,6 +3955,7 @@ function createPaneView(paneId, host) {
   });
 
   term.onBinary((data) => {
+    if (view.disposed) return;
     paneDebug("[input] onBinary", {
       pane: paneId.slice(0, 8),
       len: data.length,
