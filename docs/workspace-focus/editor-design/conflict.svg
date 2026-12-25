@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800">
+<rect x="0" y="0" width="1280" height="800" rx="0" fill="#101418" stroke="none"/>
+<g id="Workspace">
+<rect x="0" y="0" width="1280" height="54" rx="0" fill="#181e25" stroke="none"/>
+<rect x="0" y="53" width="1280" height="1" rx="0" fill="#303945" stroke="none"/>
+<path transform="translate(19 16)" d="M1 3L8 10L1 17M11 17H19" fill="none" stroke="#87c3ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="54" y="34" fill="#e5edf6" font-family="Malgun Gothic, sans-serif" font-size="19" font-weight="700" text-anchor="start" xml:space="preserve">WinCMux</text>
+<rect x="164" y="12" width="1" height="30" rx="0" fill="#303945" stroke="none"/>
+<rect x="184" y="12" width="62" height="30" rx="5" fill="#203b57" stroke="none"/>
+<text x="195" y="32" fill="#87c3ff" font-family="Consolas, monospace" font-size="14" font-weight="700" text-anchor="start" xml:space="preserve">SSH 2</text>
+<circle cx="266" cy="27" r="4" fill="#72ddb3"/>
+<text x="279" y="33" fill="#e5edf6" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">dev@staging</text>
+<text x="414" y="33" fill="#a0afbf" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">/srv/storefront</text>
+<path transform="translate(1121 17)" d="M1 2H19V18H1ZM8 2V18" fill="none" stroke="#87c3ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1150" y="33" fill="#87c3ff" font-family="Malgun Gothic, sans-serif" font-size="15" font-weight="700" text-anchor="start" xml:space="preserve">파일</text>
+<path transform="translate(1201 17)" d="M10 2V18M2 10H18" fill="none" stroke="#a0afbf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(1244 17)" d="M2 2L18 18M2 18L18 2" fill="none" stroke="#a0afbf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="File-panel">
+<rect x="0" y="54" width="663" height="680" rx="0" fill="#13191f" stroke="none"/>
+<rect x="662" y="54" width="1" height="680" rx="0" fill="#303945" stroke="none"/>
+<rect x="0" y="54" width="662" height="46" rx="0" fill="#181e25" stroke="none"/>
+<text x="22" y="84" fill="#87c3ff" font-family="Malgun Gothic, sans-serif" font-size="15" font-weight="700" text-anchor="start" xml:space="preserve">파일</text>
+<rect x="15" y="97" width="44" height="3" rx="0" fill="#87c3ff" stroke="none"/>
+<text x="84" y="84" fill="#a0afbf" font-family="Malgun Gothic, sans-serif" font-size="15" font-weight="400" text-anchor="start" xml:space="preserve">변경 사항</text>
+<rect x="161" y="65" width="23" height="23" rx="5" fill="#2b3541" stroke="none"/>
+<text x="168" y="82" fill="#e5edf6" font-family="Consolas, monospace" font-size="14" font-weight="400" text-anchor="start" xml:space="preserve">2</text>
+<path transform="translate(585 67)" d="M2 2H18V18H2ZM12 2V18M5 7L8 10L5 13" fill="none" stroke="#a0afbf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(625 67)" d="M4 4L16 16M4 16L16 4" fill="none" stroke="#a0afbf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(17 113)" d="M18 10H3L10 3M3 10L10 17" fill="none" stroke="#a0afbf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="55" y="129" fill="#a0afbf" font-family="Consolas, monospace" font-size="15" font-weight="400" text-anchor="start" xml:space="preserve">src  /  checkout  /</text>
+<text x="228" y="129" fill="#e5edf6" font-family="Consolas, monospace" font-size="16" font-weight="700" text-anchor="start" xml:space="preserve">pricing.ts</text>
+<circle cx="332" cy="123" r="4" fill="#ffca79"/>
+<path transform="translate(621 112)" d="M6 12L14 4Q18 0 20 4Q22 6 18 10L9 19Q4 22 1 18Q-1 15 2 12L12 2" fill="none" stroke="#a0afbf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="0" y="145" width="662" height="1" rx="0" fill="#303945" stroke="none"/>
+<rect x="12" y="156" width="638" height="78" rx="7" fill="#362c20" stroke="#675034"/>
+<text x="28" y="182" fill="#ffca79" font-family="Malgun Gothic, sans-serif" font-size="16" font-weight="700" text-anchor="start" xml:space="preserve">서버에서 파일이 변경되었습니다</text>
+<text x="28" y="212" fill="#e5edf6" font-family="Malgun Gothic, sans-serif" font-size="14" font-weight="400" text-anchor="start" xml:space="preserve">내 수정은 보관 중입니다. 다른 부분을 확인한 뒤 저장하세요.</text>
+<rect x="515" y="178" width="120" height="34" rx="6" fill="#232c35" stroke="#394350"/>
+<text x="575" y="200" fill="#e5edf6" font-family="Malgun Gothic, sans-serif" font-size="14" font-weight="700" text-anchor="middle" xml:space="preserve">초안 복사</text>
+</g>
+<g id="Source">
+<rect x="10" y="248" width="642" height="436" rx="7" fill="#10151b" stroke="#323c47"/>
+<text x="28" y="278" fill="#e5edf6" font-family="Malgun Gothic, sans-serif" font-size="15" font-weight="700" text-anchor="start" xml:space="preserve">서버의 최신 원본</text>
+<text x="625" y="278" fill="#a0afbf" font-family="Malgun Gothic, sans-serif" font-size="14" font-weight="400" text-anchor="end" xml:space="preserve">4행</text>
+<rect x="11" y="296" width="640" height="41" rx="0" fill="#372329" stroke="none"/>
+<text x="30" y="323" fill="#ff929a" font-family="Consolas, monospace" font-size="17" font-weight="400" text-anchor="start" xml:space="preserve">−   const FREE_LIMIT = 60_000;</text>
+<text x="28" y="375" fill="#e5edf6" font-family="Malgun Gothic, sans-serif" font-size="15" font-weight="700" text-anchor="start" xml:space="preserve">내 수정</text>
+<rect x="11" y="393" width="640" height="41" rx="0" fill="#19332e" stroke="none"/>
+<text x="30" y="420" fill="#72ddb3" font-family="Consolas, monospace" font-size="17" font-weight="400" text-anchor="start" xml:space="preserve">+   const FREE_LIMIT = 50_000;</text>
+<text x="28" y="481" fill="#e5edf6" font-family="Malgun Gothic, sans-serif" font-size="15" font-weight="700" text-anchor="start" xml:space="preserve">저장할 내용</text>
+<rect x="28" y="501" width="605" height="64" rx="6" fill="#101418" stroke="#5588bb"/>
+<text x="45" y="540" fill="#e5edf6" font-family="Consolas, monospace" font-size="17" font-weight="400" text-anchor="start" xml:space="preserve">const FREE_LIMIT = 50_000;</text>
+<rect x="279" y="521" width="2" height="22" rx="0" fill="#87c3ff" stroke="none"/>
+<text x="28" y="599" fill="#a0afbf" font-family="Malgun Gothic, sans-serif" font-size="14" font-weight="400" text-anchor="start" xml:space="preserve">저장할 때 서버 파일이 다시 바뀌었는지 확인합니다.</text>
+<rect x="309" y="627" width="144" height="34" rx="6" fill="#232c35" stroke="#394350"/>
+<text x="381" y="649" fill="#e5edf6" font-family="Malgun Gothic, sans-serif" font-size="14" font-weight="700" text-anchor="middle" xml:space="preserve">내 수정으로 돌아가기</text>
+<rect x="465" y="627" width="163" height="34" rx="6" fill="#97caff" stroke="none"/>
+<text x="546.5" y="649" fill="#0a2239" font-family="Malgun Gothic, sans-serif" font-size="14" font-weight="700" text-anchor="middle" xml:space="preserve">검토한 내용 저장</text>
+<text x="21" y="714" fill="#ffca79" font-family="Malgun Gothic, sans-serif" font-size="14" font-weight="400" text-anchor="start" xml:space="preserve">저장 보류</text>
+<text x="640" y="714" fill="#a0afbf" font-family="Consolas, monospace" font-size="14" font-weight="400" text-anchor="end" xml:space="preserve">UTF-8     LF     TypeScript</text>
+</g>
+<g id="Terminal">
+<rect x="672" y="64" width="598" height="659" rx="7" fill="#0b0f14" stroke="#465769"/>
+<rect x="673" y="65" width="596" height="43" rx="6" fill="#181e25" stroke="none"/>
+<circle cx="694" cy="86" r="4" fill="#72ddb3"/>
+<text x="708" y="92" fill="#e5edf6" font-family="Malgun Gothic, sans-serif" font-size="15" font-weight="700" text-anchor="start" xml:space="preserve">셸 1</text>
+<text x="759" y="92" fill="#a0afbf" font-family="Consolas, monospace" font-size="14" font-weight="400" text-anchor="start" xml:space="preserve">bash</text>
+<text x="1160" y="92" fill="#a0afbf" font-family="Malgun Gothic, sans-serif" font-size="14" font-weight="400" text-anchor="start" xml:space="preserve">Default</text>
+<path transform="translate(1232 76)" d="M3 3H9M3 3V9M17 3H11M17 3V9M3 17H9M3 17V11M17 17H11M17 17V11" fill="none" stroke="#a0afbf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="694" y="147" fill="#87c3ff" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">~/storefront</text>
+<text x="810" y="147" fill="#72ddb3" font-family="Malgun Gothic, sans-serif" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">❯</text>
+<text x="836" y="147" fill="#e5edf6" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">git status --short</text>
+<text x="695" y="180" fill="#ffca79" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve"> M src/checkout/pricing.ts</text>
+<text x="695" y="207" fill="#ffca79" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve"> M tests/pricing.test.ts</text>
+<text x="694" y="267" fill="#87c3ff" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">~/storefront</text>
+<text x="810" y="267" fill="#72ddb3" font-family="Malgun Gothic, sans-serif" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">❯</text>
+<text x="836" y="267" fill="#e5edf6" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">npm test -- pricing</text>
+<text x="694" y="317" fill="#a0afbf" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">&gt; storefront@1.8.0 test</text>
+<text x="694" y="344" fill="#a0afbf" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">&gt; vitest run pricing</text>
+<rect x="694" y="375" width="56" height="24" rx="4" fill="#18392f" stroke="none"/>
+<text x="706" y="392" fill="#72ddb3" font-family="Consolas, monospace" font-size="16" font-weight="700" text-anchor="start" xml:space="preserve">RUN</text>
+<text x="766" y="392" fill="#a0afbf" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">v3.2.0   /srv/storefront</text>
+<text x="694" y="445" fill="#72ddb3" font-family="Malgun Gothic, sans-serif" font-size="18" font-weight="400" text-anchor="start" xml:space="preserve">✓</text>
+<text x="722" y="445" fill="#e5edf6" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">tests/pricing.test.ts</text>
+<text x="931" y="445" fill="#a0afbf" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">(8 tests)  19ms</text>
+<text x="694" y="504" fill="#a0afbf" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">Test Files</text>
+<text x="816" y="504" fill="#72ddb3" font-family="Consolas, monospace" font-size="16" font-weight="700" text-anchor="start" xml:space="preserve">1 passed (1)</text>
+<text x="694" y="533" fill="#a0afbf" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">Tests</text>
+<text x="816" y="533" fill="#72ddb3" font-family="Consolas, monospace" font-size="16" font-weight="700" text-anchor="start" xml:space="preserve">8 passed (8)</text>
+<text x="694" y="562" fill="#a0afbf" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">Duration</text>
+<text x="816" y="562" fill="#e5edf6" font-family="Consolas, monospace" font-size="16" font-weight="700" text-anchor="start" xml:space="preserve">423ms</text>
+<text x="694" y="630" fill="#87c3ff" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">~/storefront</text>
+<text x="810" y="630" fill="#72ddb3" font-family="Malgun Gothic, sans-serif" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve">❯</text>
+<text x="836" y="630" fill="#e5edf6" font-family="Consolas, monospace" font-size="16" font-weight="400" text-anchor="start" xml:space="preserve"></text>
+<rect x="837" y="615" width="9" height="19" rx="0" fill="#b6ccdf" stroke="none"/>
+</g>
+<g id="Composer">
+<rect x="0" y="734" width="1280" height="66" rx="0" fill="#181e25" stroke="none"/>
+<rect x="0" y="734" width="1280" height="1" rx="0" fill="#303945" stroke="none"/>
+<text x="21" y="772" fill="#87c3ff" font-family="Malgun Gothic, sans-serif" font-size="15" font-weight="700" text-anchor="start" xml:space="preserve">셸 1</text>
+<rect x="83" y="746" width="1083" height="41" rx="6" fill="#10151b" stroke="#303945"/>
+<text x="99" y="772" fill="#a0afbf" font-family="Malgun Gothic, sans-serif" font-size="14" font-weight="400" text-anchor="start" xml:space="preserve">터미널에 보낼 메시지</text>
+<rect x="1180" y="750" width="86" height="34" rx="6" fill="#232c35" stroke="#394350"/>
+<text x="1223" y="772" fill="#e5edf6" font-family="Malgun Gothic, sans-serif" font-size="14" font-weight="700" text-anchor="middle" xml:space="preserve">전송</text>
+</g>
+</svg>

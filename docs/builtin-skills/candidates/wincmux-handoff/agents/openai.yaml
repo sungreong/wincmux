@@ -1,0 +1,6 @@
+interface:
+  display_name: "WinCMux 작업 인계"
+  short_description: "다른 에이전트가 이어서 작업할 수 있도록 문맥을 정리합니다."
+  default_prompt: "$wincmux-handoff 다음 에이전트에게 전달할 인계문을 작성해 줘."
+policy:
+  allow_implicit_invocation: false

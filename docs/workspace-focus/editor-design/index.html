@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WinCMux 파일 편집 시안</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1015;color:#e5edf6;font:15px/1.6 "Malgun Gothic",sans-serif}main{max-width:1328px;margin:auto;padding:20px 24px}header,nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:20px}button{background:#19222c;color:#c1cfdd;border:1px solid #344254;border-radius:6px;padding:8px 16px;font:inherit;cursor:pointer}button[aria-pressed=true]{background:#a5d1ff;color:#091c2c}button:focus-visible{outline:3px solid #ffca79}p{color:#b6c7d8}img{display:block;width:100%;border:1px solid #394450;border-radius:8px;margin:auto}a{color:#91c6ff}footer{margin-top:16px;display:flex;gap:26px}
+</style>
+<main><header><h1>WinCMux　파일 편집 시안</h1><nav aria-label="화면 선택"><button>미리보기</button><button>편집</button><button>저장 충돌</button><button>좁은 패널</button></nav></header>
+<p aria-live="polite"></p><img alt="화면 시안"><footer><a id="svg">Figma용 SVG 열기</a><a href="../editor-maintenance.ko.md">유지보수 검토</a><a href="../editor-performance.ko.md">사용성·성능 검토</a></footer></main>
+<script>
+const items=['preview','edit','conflict','narrow'], captions=['읽을 때는 기존 미리보기를 사용합니다. 편집을 누르면 편집기를 불러옵니다.','Ctrl+F로 편집 중인 파일에서 찾고 Esc로 검색만 닫습니다. 오른쪽 터미널은 그대로 둡니다.','서버에서 원본이 바뀌면 저장을 멈춥니다. 내 수정과 서버 내용을 비교한 뒤 저장할 값을 결정합니다.','파일 패널 폭이 383px일 때는 경로 앞부분을 줄이고 저장과 취소를 유지합니다. 긴 줄은 가로 스크롤이 필요합니다.'];
+const buttons=[...document.querySelectorAll('button')], img=document.querySelector('img');
+function show(i){buttons.forEach((b,j)=>b.setAttribute('aria-pressed',j===i));img.src=items[i]+'.svg';img.style.maxWidth=i===3?'1000px':'1280px';img.alt=buttons[i].innerText+' 시안';document.querySelector('p').textContent=captions[i];document.getElementById('svg').href=img.src}
+buttons.forEach((b,i)=>b.onclick=()=>show(i));show(1)
+</script></html>

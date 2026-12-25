@@ -1,0 +1,70 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>WinCMux · 다중 창 시안</title>
+<style>body{margin:0;background:#101318}svg{width:100%;display:block;max-height:100vh}g[role]{cursor:pointer}g[role]:hover>rect:first-child,g[role]:focus>rect:first-child{stroke:#87bcff;stroke-width:2}</style>
+<body><script>
+let env=0, active=1, show=true, serial=6
+const hosts=['prod-api','staging','api-dev','worker'], paths=['/srv/api','/srv/staging','/app','/opt/jobs']
+let wins=[[1,0,'API 개발',2],[2,0,'서버 로그',1],[3,0,'배포 확인',1],[4,1,'통합 테스트',2],[5,2,'API 개발',2],[6,2,'테스트',1]]
+let s, actions
+function render(){
+const c='#eef2f9',m='#9ba9bd',b='#79b5ff',green='#62d9af',edge='#303945',panel='#191f28',bg='#10141b',sel='#243c59'
+const cur=wins.find(w=>w[0]===active),h=cur[1],host=hosts[h],path=paths[h],type=env?'Docker':'SSH',all=wins.filter(w=>w[1]>>1===env),count=i=>wins.filter(w=>w[1]===i).length
+s='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 760" width="1320" height="760">';actions=[]
+function box(x,y,w,d,f,r=0,l='none'){s+='<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+d+'" rx="'+r+'" fill="'+f+'" stroke="'+l+'"/>'}
+function t(x,y,v,f=c,z=14,k=400,a='start',mono=false){s+='<text x="'+x+'" y="'+y+'" fill="'+f+'" font-size="'+z+'" font-weight="'+k+'" text-anchor="'+a+'" font-family="'+(mono?'Consolas, ':'')+'Malgun Gothic, sans-serif">'+v+'</text>'}
+function btn(x,y,w,d,f,fn,label,r=6){s+='<g role="button" tabindex="0" aria-label="'+label+'" data-i="'+actions.push(fn)+'">';box(x,y,w,d,f,r)}
+function end(){s+='</g>'}
+function icon(x,y,f=b){box(x+5,y,14,11,'none',2,f);box(x,y+4,14,11,panel,2,f)}
+function dot(x,y,f=green){s+='<circle cx="'+x+'" cy="'+y+'" r="4" fill="'+f+'"/>'}
+function add(i){wins.push([++serial,i,'새 작업 '+serial,1]);active=serial;show=true}
+function tab(i){env=i;let w=wins.find(w=>w[1]>>1===i);if(w)active=w[0];else add(i*2)}
+box(0,0,1320,760,bg);box(0,0,1320,58,panel);box(0,57,1320,1,edge)
+box(19,14,30,30,'#347ee6',7);t(34,35,'>_',c,17,700,'middle',true);t(59,35,'WinCMux',c,18,700)
+;['SSH','Docker'].forEach((v,i)=>{let x=198+i*132;btn(x,10,124,38,i===env?sel:'transparent',()=>tab(i),v);t(x+15,34,v,i===env?b:m,15,700);icon(x+77,21,i===env?b:m);t(x+105,34,wins.filter(w=>w[1]>>1===i).length,i===env?b:m,14,700);end()})
+btn(1000,11,164,36,show?sel:'#252d38',()=>show=!show,'열린 창 목록');icon(1015,21);t(1045,34,'열린 창  '+all.length+'개',b,14,700);t(1140,34,show?'▴':'▾',b);end()
+t(1200,34,'─    □    ×',m,18)
+box(0,58,249,668,panel);box(248,58,1,668,edge)
+t(21,97,env?'컨테이너':'SSH 서버',c,17,700)
+for(let i=env*2;i<env*2+2;i++){let y=116+(i%2)*46
+btn(11,y,226,41,i===h?sel:'transparent',()=>{let w=wins.find(w=>w[1]===i);if(w)active=w[0];else add(i)},hosts[i]);dot(26,y+21);t(40,y+26,hosts[i],i===h?c:m,15,600);icon(166,y+12,m);t(219,y+26,count(i)+'개',i===h?b:m,13,600,'end');end()}
+box(18,224,211,1,edge);t(21,261,env?'작업 폴더':'열린 폴더',m,13,700)
+box(12,278,224,38,'#252e3b',6);t(26,303,'▾   '+path,c,15,600)
+t(22,365,'터미널 그룹',m,13,700);box(12,382,224,39,sel,6);t(26,407,'▦   '+cur[2],b,14,700);t(219,407,cur[3]+'/'+cur[3],b,13,600,'end')
+t(35,451,'└   01   '+(cur[0]===2?'Logs':'Shell'),m);if(cur[3]>1)t(35,485,'└   02   '+(env?'Tests':'Server'),m)
+box(18,635,211,1,edge);t(21,666,'현재 '+(env?'컨테이너':'서버')+'의 창',m,13);t(21,701,host,c,16,700);t(223,701,count(h)+'개',b,17,700,'end')
+let R=show?958:1320,W=R-281
+t(273,97,host,c,20,700);t(425,96,'/   '+path+'   /   '+cur[2],m,15);box(R-107,74,86,30,'#183733',15);dot(R-90,89);t(R-78,94,'연결됨',green,13,600)
+function terminal(y,d,n,name,lines){
+box(265,y,W,d,'#0d1117',8,n===1?'#4977ac':edge);box(266,y+1,W-2,40,'#1e2631',7);t(282,y+26,'0'+n,m,13,700);dot(318,y+21);t(332,y+26,name,c,14,600);t(R-96,y+26,'─    □    ×',m,15)
+lines.forEach(([v,f],i)=>t(285,y+73+i*26,v,f||c,15,400,'start',true))
+}
+let first=cur[0]===2?[['$ tail -f api.log',b],['12:06:31   GET /health    200',green],['12:06:32   GET /users     200',green]]:cur[0]>6?[[host+'  '+path,b],['$ ▋']]:[[host+'  '+path+'  (main)',green],['$ git status'],['On branch main',m],['Your branch is up to date with origin/main.',m],[''],['$ '+(env?'npm run build':'npm run lint')],['✓ Completed in 1.24s',green],['$ ▋']]
+terminal(123,cur[3]>1?276:526,1,cur[0]===2?'Logs':'Shell',first)
+if(cur[3]>1)terminal(411,238,2,env?'Tests':'Server',env?[['$ npm test'],['PASS  tests/api.spec.ts',green],['PASS  tests/auth.spec.ts',green],[''],['Tests:  24 passed, 24 total',b]]:[['$ npm run dev'],['API server listening on :3000',green],[''],['12:06:31   GET  /health      200   4 ms',m],['12:06:32   GET  /v1/users    200  18 ms',m],['12:06:34   POST /v1/events   201   8 ms',m]])
+box(265,664,W,46,'#1b222c',7,edge);t(282,693,'›_    명령 또는 메시지 입력',m);t(R-54,694,'↵',b,19)
+if(show){
+box(958,58,362,668,panel);box(958,58,1,668,edge)
+t(980,99,type+' 창 관리',c,19,700);t(1297,98,'총 '+all.length+'개',b,16,700,'end')
+btn(980,119,318,43,'#286bd0',()=>add(h),'새 창');t(1139,146,'＋  '+host+'에서 새 창',c,15,700,'middle');end()
+let y=180
+for(let i=env*2;i<env*2+2;i++){
+t(981,y+19,hosts[i],m,14,700);t(1296,y+19,count(i)+'개',m,13,600,'end');y+=31
+let list=all.filter(w=>w[1]===i)
+let start=Math.max(0,list.findIndex(w=>w[0]===active));start=Math.min(start,Math.max(0,list.length-(i===h?3:1)))
+let limit=i===h?3:1
+list.slice(start,start+limit).forEach(w=>{
+let on=w===cur
+btn(978,y,322,65,on?sel:'#212934',()=>active=w[0],'창 '+w[0]);icon(991,y+15,on?b:m);t(1021,y+24,'#'+String(w[0]).padStart(2,'0')+'   '+w[2],on?b:c,14,700)
+t(1021,y+47,paths[i]+'   ·   터미널 '+w[3]+'개',m,13)
+t(1284,y+34,on?'현재 창':'이동 ↗',on?b:m,13,600,'end');end();y+=72})
+if(!list.length){btn(980,y,318,40,'#212934',()=>add(i),'첫 창 열기');t(1139,y+25,'＋  첫 창 열기',b,14,600,'middle');end();y+=46}if(list.length>limit){btn(980,y,318,25,'transparent',()=>active=list[start+limit>=list.length?0:start+limit][0],'다음 창');t(1139,y+17,'다음 창 보기 ↓',b,13,600,'middle');end();y+=26}
+y+=10}
+box(980,665,317,1,edge);t(981,695,'최소화한 창도 포함합니다.',m,13)
+}
+box(0,726,1320,34,'#1e3045');dot(20,743);t(33,748,type+'   /   '+host,c,13,600);t(270,748,'현재 창  #'+String(active).padStart(2,'0')+'    ·    터미널 '+cur[3]+'개',c,13);t(1296,748,'UTF-8      LF      '+(env?'sh':'bash'),m,13,400,'end')
+document.body.innerHTML=s+'</svg>'
+}
+document.onclick=e=>{let g=e.target.closest('[data-i]');if(g){actions[g.dataset.i-1]();render()}}
+document.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.target.closest('[data-i]')?.dispatchEvent(new MouseEvent('click',{bubbles:true}))}}
+render()
+</script></body></html>
+

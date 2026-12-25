@@ -1,0 +1,6 @@
+interface:
+  display_name: "WinCMux 작업 요약"
+  short_description: "지금까지 완료한 일과 검증 결과, 남은 일을 짧게 정리합니다."
+  default_prompt: "$wincmux-summary 지금까지의 작업을 요약해 줘."
+policy:
+  allow_implicit_invocation: false

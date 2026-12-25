@@ -1,0 +1,6 @@
+interface:
+  display_name: "WinCMux 변경 영향 분석"
+  short_description: "변경된 코드가 다른 기능과 환경에 미치는 영향을 추적합니다."
+  default_prompt: "$wincmux-impact 변경으로 영향을 받는 기능을 찾아줘."
+policy:
+  allow_implicit_invocation: false

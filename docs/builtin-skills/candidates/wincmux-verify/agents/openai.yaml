@@ -1,0 +1,6 @@
+interface:
+  display_name: "WinCMux 작업 검증"
+  short_description: "요청한 동작을 직접 확인하고 성공과 실패, 미검증을 구분합니다."
+  default_prompt: "$wincmux-verify 완료한 작업이 요구사항대로 동작하는지 검증해 줘."
+policy:
+  allow_implicit_invocation: false

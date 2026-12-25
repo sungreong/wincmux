@@ -1,0 +1,6 @@
+interface:
+  display_name: "WinCMux 중간 리뷰"
+  short_description: "현재 구현이 사용자 요구사항을 지키는지 중간에 검토합니다."
+  default_prompt: "$wincmux-review 현재 작업을 중간 검토해 줘."
+policy:
+  allow_implicit_invocation: false

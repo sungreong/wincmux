@@ -1,0 +1,6 @@
+interface:
+  display_name: "WinCMux 코드 빠른 검색"
+  short_description: "현재 워크스페이스에서 심볼 정의·호출자·변경 영향을 검색합니다."
+  default_prompt: "$wincmux-codegraph 요청한 함수의 정의와 호출 위치를 찾아줘."
+policy:
+  allow_implicit_invocation: true

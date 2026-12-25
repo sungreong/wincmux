@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WinCMux · 플로팅 입력창 시안</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--line:#303640;--muted:#a9b1bd;--accent:#7cdac2}
+body{margin:0;background:#101215;color:#e5e9ef;font:13px/1.5 "Segoe UI","Malgun Gothic",sans-serif}
+main{max-width:890px;margin:auto;padding:28px 18px}
+button,textarea{font:inherit;color:inherit}
+button{border:0;border-radius:5px;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 9px}
+button:hover{background:#282d35}button:focus-visible{outline:2px solid var(--accent)}
+button:disabled{opacity:.48;cursor:default}
+svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.icon{width:32px;flex:none;padding:0;color:var(--muted)}
+.bar{display:flex;gap:8px;align-items:center}
+.grow{flex:1;min-width:0}
+.cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+small{color:var(--muted);font-size:12px}
+nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0 32px}
+nav button{display:block;text-align:left;background:#0c0f13;padding:13px;border:1px solid var(--line);min-width:0;border-radius:7px}
+nav button[aria-pressed=true]{border-color:var(--tone);background:color-mix(in srgb,var(--tone) 6%,#0c0f13)}
+nav b{color:var(--tone)}nav span,nav small{display:block}nav span{margin-top:7px}
+section{width:min(100%,540px);margin:auto;border:1px solid #515d6d;background:#171a1f;border-radius:12px;box-shadow:0 18px 55px #0007;overflow:hidden}
+header{padding:8px 10px 5px 14px}
+header.bar{gap:3px}
+#context{border-bottom:1px solid var(--line);padding:0 10px 6px}
+#context summary{cursor:pointer;display:flex;gap:7px;align-items:center;padding:0 5px;min-height:32px;color:var(--muted);font-size:12px;border-radius:5px}
+#context summary:hover{background:#282d35}
+#context summary svg{width:15px;height:15px}
+#context[open] summary svg:last-child{transform:rotate(180deg)}
+#host{max-width:36%}
+#group{max-width:31%}
+#path{font-family:Consolas,monospace}
+#context dl{display:grid;grid-template-columns:auto 1fr;gap:5px 15px;margin:3px 5px 8px;font-size:12px}
+#context dt{color:var(--muted)}
+#context dd{margin:0;overflow-wrap:anywhere}
+#kind{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);padding:3px 8px;border-radius:5px;font-weight:650;font-size:12px;gap:5px}
+#target{font-size:14px;margin:0 6px 0 8px}
+#agent{color:#cad1dc;margin-right:8px}
+#lock[aria-pressed=true],#mode[aria-pressed=true]{color:var(--accent);background:#283338}
+#content{padding:12px}
+#queue{margin-bottom:10px;background:#1d2127;border-radius:6px}
+#queue:empty{display:none}
+#queue>button{width:100%;min-height:38px;padding:0 10px;gap:8px}
+#queue small{text-align:left}
+.row{padding:4px 6px 4px 10px;gap:4px}
+.row+.row,#queue>button+.row{border-top:1px solid var(--line)}
+.row .icon{border:1px solid #424953}
+.row span{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+article{background:#111418;border:1px solid #515d6d;border-radius:8px}
+article:focus-within{border-color:var(--accent)}
+textarea{width:100%;resize:vertical;min-height:70px;height:90px;display:block;background:transparent;border:none;padding:12px 13px;outline:none;font-size:14px;line-height:1.65}
+footer{padding:6px 7px;gap:3px!important}
+#send{background:var(--accent);color:#101923;font-weight:650;padding:0 12px;margin-left:5px;min-height:34px}
+#mode{color:var(--muted);font-size:12px}
+#state{padding:9px 2px 0;font-size:12px;color:var(--muted)}
+#state i{height:7px;width:7px;border-radius:50%;background:var(--accent)}
+#file{margin:5px 8px;background:#282d35;max-width:90%}
+#note{text-align:center;display:block;margin-top:27px}
+[hidden]{display:none!important}
+#reopen{background:#233145;margin:auto;display:flex}
+@media(max-width:510px){main{padding:14px 7px}nav{gap:4px}nav button{padding:7px}.hint{display:none}#kind svg{display:none}#target{font-size:13px}#agent{font-size:12px;margin:0}#content{padding:7px}#mode{padding:0 5px}}
+@media(max-width:410px){header.bar{flex-wrap:wrap}#target{flex-basis:60%}#agent{flex:1;margin-right:auto}#context summary{gap:4px}}
+</style>
+<main>
+<div class="bar"><strong class="grow">WinCMux　/　입력창 시안</strong><small>터미널을 선택해 보세요</small></div>
+<nav aria-label="터미널 선택"></nav>
+<button id="reopen" hidden>입력창 열기</button>
+<section aria-label="플로팅 입력창">
+ <header class="bar">
+  <span id="kind" class="bar"></span><strong id="target" class="grow cut"></strong><span id="agent"></span>
+  <button id="lock" class="icon" title="현재 전송 대상 고정" aria-label="현재 전송 대상 고정" aria-pressed="false"></button>
+  <button id="fold" class="icon" title="접기" aria-label="접기"></button>
+  <button id="close" class="icon" title="숨기기" aria-label="숨기기"></button>
+ </header>
+ <details id="context">
+  <summary title="워크스페이스 및 전송 대상 상세 정보"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v11H3z"/></svg><span id="host" class="cut"></span>·<span id="group" class="cut"></span>·<span id="path" class="grow cut"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
+  <dl id="identity"></dl>
+ </details>
+ <div id="content">
+  <div id="queue"></div>
+  <article>
+   <textarea id="draft" aria-label="메시지" placeholder="메시지 입력…"></textarea>
+   <button id="file" hidden></button>
+   <footer class="bar">
+    <button id="attach" class="icon" title="이미지 첨부" aria-label="이미지 첨부"></button>
+    <input id="choose" type="file" accept="image/*" hidden>
+    <button id="mode" aria-pressed="false">명령·스킬</button>
+    <span class="grow"></span><small class="hint">Ctrl + Enter</small>
+    <button id="send"></button>
+   </footer>
+  </article>
+  <div id="state" class="bar" role="status"><i></i><span id="status" class="grow cut"></span><span id="tracking"></span></div>
+ </div>
+</section>
+<small id="note">미리보기 · 메시지와 첨부파일은 실제 터미널에 전송되지 않습니다.</small>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const paths={
+ pc:'M3 4h18v12H3z M12 16v4m-5 0h10',
+ ssh:'M3 5h18v14H3z M7 9l3 3-3 3m6 0h4',
+ box:'M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5m-9 5v10',
+ lock:'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4 M12 15v2',
+ unlock:'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0 M12 15v2',
+ fold:'M5 12h14',open:'M5 12h14m-7-7v14',close:'M6 6l12 12M6 18L18 6',
+ attach:'M20 11L11 20a6 6 0 0 1-8-8l10-10a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3l9-9',
+ arrow:'M12 20V4M5 11l7-7 7 7',right:'M9 5l7 7-7 7',down:'M5 9l7 7 7-7',
+ pause:'M8 6v12M16 6v12',play:'M7 4l12 8-12 8z',list:'M8 6h12M8 12h12M8 18h12M3 6h1M3 12h1M3 18h1'
+}
+const icon=k=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'
+const workspaces=[
+ {workspace:'WinCMux',host:'내 PC',group:'화면 개선',path:'C:\\app\\WinCmux'},
+ {workspace:'주문 서비스',host:'개발서버',group:'인증 API',path:'/srv/order-api'},
+ {workspace:'주문 서비스',host:'api-dev',group:'통합 테스트',path:'/app/order-api'}
+]
+const panes=[
+ ['로컬','pc','#9ab9df','WinCMux','Codex','설정 화면에서 글자 크기 변경을 확인해 줘.',[]],
+ ['SSH','ssh','#7cdac2','개발서버','Claude','로그인 오류가 발생한 경로부터 확인해 줘.',['최근 오류 로그를 요약해 줘.','재현 순서를 정리해 줘.','수정 후 테스트를 실행해 줘.']],
+ ['Docker','box','#c2affb','api-dev','Codex','컨테이너 실행 상태를 확인해 줘.',['실패한 테스트만 다시 실행해 줘.']]
+].map(([kind,symbol,color,name,agent,draft,queue],i)=>({...workspaces[i],kind,symbol,color,name,agent,draft,queue:queue.map(text=>({text})),busy:i>0,id:i+1}))
+let selected=panes[1],p=selected,locked=false,composing=false,attachmentOwner
+const win=document.querySelector('section'),editor=$('draft')
+for(const item of panes){
+ const b=document.createElement('button')
+ b.style.setProperty('--tone',item.color)
+ b.innerHTML='<b>'+item.kind+'</b><span class="cut">'+item.workspace+'</span><small class="cut">'+item.host+' · '+item.agent+' · '+item.id+'번</small>'
+ b.title=[item.workspace,item.host,item.group,item.path,item.agent,item.id+'번'].join(' · ')
+ b.onclick=()=>{selected=item;if(!locked&&!composing)render(item);highlight()}
+ item.button=b;document.querySelector('nav').append(b)
+}
+function highlight(){for(const item of panes)item.button.setAttribute('aria-pressed',item===selected)}
+function update(){
+ $('file').hidden=!p.file;$('file').textContent=(p.file||'')+'  ×'
+ $('file').title='첨부 해제'
+ $('mode').setAttribute('aria-pressed',!!p.command)
+ $('mode').textContent=p.command?'일반 메시지':'명령·스킬'
+ $('send').innerHTML=(p.busy&&!p.command?'대기열 추가':'전송')+icon('arrow')
+ $('send').disabled=composing||(!editor.value.trim()&&!p.file)||!!(p.command&&p.busy)
+ $('status').textContent=p.command&&p.busy?'작업 중에는 명령을 보낼 수 없습니다':p.notice||(p.busy?'작업 중':'입력 가능')
+ $('tracking').textContent=locked?'전송 대상 고정':'선택한 터미널 따라가기'
+}
+function queue(){
+ const q=$('queue');q.replaceChildren()
+ if(p.queue.length>1){
+  const b=document.createElement('button')
+  b.innerHTML=icon('list')+'<strong>대기 입력 '+p.queue.length+'건</strong><small class="grow cut"></small>'+icon(p.expanded?'down':'right')
+  b.querySelector('small').textContent=p.expanded?'':p.queue[0].text
+  b.setAttribute('aria-expanded',!!p.expanded)
+  b.onclick=()=>{p.expanded=!p.expanded;queue();q.firstChild.focus()};q.append(b)
+  if(!p.expanded)return
+ }
+ for(const item of p.queue){
+  const row=document.createElement('div');row.className='bar row'
+  const label=document.createElement('span');label.className='grow';label.textContent=(item.paused?'일시 정지 · ':'대기 · ')+item.text;label.title=item.text;row.append(label)
+  function action(k,title,fn){const b=document.createElement('button');b.className='icon';b.title=title;b.setAttribute('aria-label',title);b.innerHTML=icon(k);b.onclick=()=>{fn();queue();update()};row.append(b)}
+  action('arrow','지금 보내기',()=>{p.queue=p.queue.filter(x=>x!==item);p.notice='즉시 전송 미리보기 완료'})
+  action(item.paused?'play':'pause',item.paused?'재개':'일시 정지',()=>item.paused=!item.paused)
+  action('close','취소',()=>p.queue=p.queue.filter(x=>x!==item));q.append(row)
+ }
+}
+function render(item){
+ p=item;document.documentElement.style.setProperty('--accent',p.color)
+ $('kind').innerHTML=icon(p.symbol)+p.kind
+ $('target').textContent=p.workspace;$('target').title='워크스페이스 · '+p.workspace
+ $('agent').textContent=p.agent+' · '+p.id+'번'
+ for(const key of ['host','group','path'])$(key).textContent=$(key).title=p[key]
+ $('identity').replaceChildren()
+ for(const [label,value] of [['워크스페이스',p.workspace],[p.kind==='SSH'?'SSH 서버':p.kind==='Docker'?'컨테이너':'컴퓨터',p.host],['폴더',p.path],['그룹',p.group],['터미널',$('agent').textContent]]){
+  const dt=document.createElement('dt'),dd=document.createElement('dd')
+  dt.textContent=label;dd.textContent=value;$('identity').append(dt,dd)
+ }
+ $('lock').innerHTML=icon(locked?'lock':'unlock');$('lock').setAttribute('aria-pressed',locked)
+ $('lock').title=locked?'전송 대상 고정 해제':'현재 전송 대상 고정'
+ $('lock').setAttribute('aria-label',$('lock').title)
+ editor.value=p.draft;editor.placeholder=p.command?'명령 또는 스킬 입력…':'메시지 입력…'
+ queue();update();highlight()
+}
+$('lock').onclick=()=>{locked=!locked;render(locked?p:selected)}
+$('fold').innerHTML=icon('fold');$('close').innerHTML=icon('close');$('attach').innerHTML=icon('attach')
+$('fold').onclick=()=>{const h=$('content').hidden=!$('content').hidden;$('fold').innerHTML=icon(h?'open':'fold');$('fold').title=h?'펼치기':'접기';$('fold').setAttribute('aria-label',$('fold').title)}
+$('close').onclick=()=>{win.hidden=true;$('reopen').hidden=false}
+$('reopen').onclick=()=>{win.hidden=false;$('reopen').hidden=true}
+$('mode').onclick=()=>{p.command=!p.command;render(p);editor.focus()}
+$('attach').onclick=()=>{attachmentOwner=p;$('choose').click()}
+$('choose').onchange=e=>{attachmentOwner.file=e.target.files[0]?.name;e.target.value='';update()}
+$('file').onclick=()=>{p.file=null;update()}
+editor.oninput=()=>{p.draft=editor.value;p.notice='';update()}
+editor.oncompositionstart=()=>{composing=true;update()}
+editor.oncompositionend=()=>{composing=false;p.draft=editor.value;if(!locked&&p!==selected)render(selected);else update()}
+$('send').onclick=()=>{
+ if(p.busy){p.queue.push({text:p.draft||p.file});p.notice='대기열에 추가됨'}
+ else p.notice='전송 미리보기 완료'
+ p.draft='';p.file=null;render(p);editor.focus()
+}
+editor.onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'&&!e.isComposing){e.preventDefault();$('send').click()}}
+render(p)
+</script>
+</html>
