@@ -129,6 +129,8 @@
   };
   const fullPath = (rel) => rel ? `${workspace().path.replace(/[\\/]$/, "")}\\${rel.replaceAll("/", "\\")}` : workspace().path;
   let refreshWebPreview;
+  let nextCompare = null;
+  let taskChanges;
   window.addEventListener("focus", () => refreshWebPreview?.());
   void window.__TAURI__.event.listen("wincmux-vite-preview-closed", () => refreshWebPreview?.()).catch(() => {});
 
@@ -1356,13 +1358,17 @@
   }
 
   function refresh() {
-    if (viewer.tab === "git") void loadGit();
+    if (viewer.tab === "git") { taskChanges?.refresh(); if (!viewer.compare) void loadGit(); }
     else if (agentTab()) { void loadAgents(); if (hookProvider()) void loadHookStatus(); }
     else void loadFiles();
   }
 
   function setTab(tab, reveal) {
     viewer.tab = tab;
+    viewer.compare = tab === "git" ? nextCompare : null;
+    nextCompare = null;
+    // A Git status read still in flight must not fill the list behind a comparison.
+    ++viewer.listGeneration;
     liveFolders.clear();
     const listTitle = tab === "files" ? "파일 목록" : tab === "git" ? "Git 목록" : "Agent 목록";
     $v("viewerListTitle").textContent = listTitle;
@@ -1393,6 +1399,7 @@
     $v("viewerLanguageSearch").hidden = true;
     updateActions();
     message("");
+    taskChanges?.sync();
     if (reveal) return loadFiles(reveal);
     refresh();
   }
@@ -1410,6 +1417,8 @@
       loading = setTab(viewer.tab, reveal);
       liveControl()?.start();
     } else {
+      viewer.compare = null;
+      taskChanges?.sync();
       live?.stop();
       liveFolders.clear();
       ++viewer.generation;
@@ -1424,6 +1433,10 @@
   }
 
   function init() {
+    taskChanges = window.wincmuxTaskChanges?.({
+      viewer, renderDiff, request: (method, params) => rpc(method, params),
+      host: { workspaceId: () => workspace()?.id, leave: () => { setTab("git"); $v("viewerGitTab").focus(); }, message, showError }
+    });
     window.wincmuxViewerSelection($v("viewerPreview"), () => {
       if (!viewer.open || viewer.tab !== "files" || !viewer.selected?.relativePath ||
           workspace()?.id !== viewer.workspaceId) return;
@@ -1603,6 +1616,16 @@
     $v(({ git: "viewerGitTab", agents: "viewerAgentsTab", codex: "viewerCodexTab", claude: "viewerClaudeTab" })[tab] || "viewerFilesTab").focus();
   }
 
+  // Opened from the sent-input history: compares one task's recorded changes in the Git tab.
+  function openTaskChanges(workspaceId, entryId) {
+    if (!taskChanges || workspace()?.id !== workspaceId) return;
+    if (typeof compactPanelLayout !== "undefined" && compactPanelLayout.matches && compactPanel === "right") toggleCompactPanel("right");
+    nextCompare = { workspaceId, entryId };
+    if (!viewer.open) { viewer.tab = "git"; setOpen(true); }
+    else setTab("git");
+    taskChanges.focus();
+  }
+
   async function revealPath(absolutePath, workspaceId, line) {
     const ws = workspace();
     if (!ws || workspaceId !== ws.id) return;
@@ -1671,5 +1694,5 @@
     const visible = hiddenFolders.visible(true);
     return { paths: result.items.map(item => item.relativePath).filter(path => visible(path, false)), truncated: result.truncated };
   }
-  window.wincmuxWorkspaceViewer = { init, workspaceChanged, open, revealPath, findTerminalPaths };
+  window.wincmuxWorkspaceViewer = { init, workspaceChanged, open, revealPath, findTerminalPaths, openTaskChanges };
 })();

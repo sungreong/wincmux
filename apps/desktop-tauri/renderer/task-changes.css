@@ -1,0 +1,33 @@
+.task-changes-bar { grid-row: 2; display: grid; gap: 4px; min-width: 0; padding: 6px; border-bottom: 1px solid var(--border-default); }
+.task-changes-bar[hidden], .task-changes-controls[hidden] { display: none; }
+.task-changes-controls { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
+.workspace-viewer .task-changes-bar button { min-width: 0; min-height: 28px; padding: 3px 6px; font-size: 11px; }
+.workspace-viewer .task-changes-bar button[aria-pressed="true"] { background: var(--surface-selected); }
+.workspace-viewer .task-changes-toggle { justify-self: start; }
+.task-changes-warning { color: #f5cf8b; }
+.task-changes-added { color: #a8d9b6; }
+.task-changes-removed { color: #f0a8a8; }
+.task-changes-summary { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; }
+.task-changes-badges { grid-column: 2; display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; margin-top: 2px; }
+.task-changes-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--border-default); border-radius: 3px; padding: 0 4px; font-size: 10px; }
+.input-history-changes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.input-history-changes small { min-width: 0; color: var(--text-secondary); }
+.task-changes-send { display: flex; justify-content: flex-end; padding: 4px 6px; }
+.workspace-viewer .task-changes-request { min-height: 28px; padding: 3px 8px; font-size: 11px; }
+.selection-transfer .transfer-preview { min-width: 0; }
+.selection-transfer .transfer-preview pre { max-height: 30vh; overflow: auto; margin: 4px 0; font-size: 11px; white-space: pre; }
+.task-changes-settings { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
+.workspace-viewer .task-changes-bar .task-changes-worktree[hidden] { display: none; }
+.task-changes-send { flex-wrap: wrap; gap: 4px; }
+.workspace-viewer .task-changes-restore { min-height: 28px; padding: 3px 8px; font-size: 11px; }
+.task-changes-dialog { width: min(460px, 90vw); max-height: 85vh; overflow: auto; padding: 16px; border: 1px solid var(--border-strong); border-radius: 10px; color: var(--text-primary); background: var(--surface-panel); overflow-wrap: anywhere; font-size: 12px; }
+.task-changes-dialog::backdrop { background: var(--backdrop); }
+.task-changes-dialog h3 { margin: 0 0 8px; font-size: 14px; }
+.task-changes-dialog p { margin: 6px 0; }
+.task-changes-dialog p:empty { display: none; }
+.task-changes-field, .task-changes-path { display: grid; gap: 4px; min-width: 0; margin: 8px 0; }
+.task-changes-dialog input { min-width: 0; width: 100%; box-sizing: border-box; height: 32px; }
+.task-changes-dialog button { min-height: 32px; padding: 4px 10px; }
+.task-changes-dialog button[hidden] { display: none; }
+.task-changes-path button { justify-self: start; }
+.task-changes-dialog-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }

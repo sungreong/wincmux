@@ -485,6 +485,20 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
     return box;
   }
 
+  // The comparison lives in the local workspace viewer; remote windows have no record to open.
+  function taskChangesAction(entryId, workspaceId, before) {
+    const viewerApi = window.wincmuxWorkspaceViewer;
+    if (remote || !viewerApi?.openTaskChanges) return "";
+    const box = node("div", "input-history-changes");
+    const note = node("small");
+    note.textContent = t("Only requests made while change recording was on can be compared. Check the setting in the file viewer's Git tab.");
+    box.append(button("View changes", () => {
+      before?.();
+      viewerApi.openTaskChanges(workspaceId, entryId);
+    }, "task-changes-open"), note);
+    return box;
+  }
+
   function entry(row, item) {
     const article = node("article", "input-history-entry");
     const text = node("details", "input-history-content");
@@ -543,7 +557,7 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
       queued.textContent = t("Queued at") + " · " + displayTime(item.queued_at);
       text.append(queued);
     }
-    if (task) text.append(taskDetail(task));
+    if (task) text.append(taskDetail(task), taskChangesAction(item.id, scope.workspace_id));
     article.append(go, text, historyHideButton("Hide this sent input", () => hide({ entry_id: item.id })));
     taskKeys.set(article, taskKey(task));
     return article;
@@ -574,7 +588,10 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
       + (task ? " · " + t(task.label) : ""));
     const text = article.querySelector(".input-history-content");
     text.querySelector(".input-history-task-detail")?.remove();
-    if (task) text.append(taskDetail(task));
+    const actions = text.querySelector(".input-history-changes");
+    if (!task) actions?.remove();
+    else if (actions) actions.before(taskDetail(task));
+    else text.append(taskDetail(task), taskChangesAction(item.id, scope.workspace_id));
   }
 
   function card(row, open, container) {
@@ -746,7 +763,7 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
           const item = result.items[0];
           prompt.textContent = item ? item.prompt : t("Could not load sent inputs.");
           const task = item && window.wincmuxInputHistoryTask(item.task);
-          if (task) prompt.after(taskDetail(task));
+          if (task) prompt.after(taskDetail(task), taskChangesAction(row.id, selected.workspace_id, () => archive.close()));
           loaded = Boolean(item);
         } catch {
           prompt.textContent = t("Could not load sent inputs.");

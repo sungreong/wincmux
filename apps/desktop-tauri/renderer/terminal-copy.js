@@ -59,7 +59,7 @@ window.wincmuxTerminalCopy = (() => {
     const dialog = document.createElement("dialog");
     dialog.className = "selection-transfer";
     dialog.setAttribute("data-i18n-ignore", "");
-    const title = tr("Add selection to an agent draft");
+    const title = source.title || tr("Add selection to an agent draft");
     dialog.setAttribute("aria-label", title);
     const heading = document.createElement("strong");
     heading.textContent = title;
@@ -143,6 +143,17 @@ window.wincmuxTerminalCopy = (() => {
     const copyButton = action(tr("Copy"), () => copy(raw));
     const cancel = action(tr("Cancel"), () => dialog.close());
     dialog.append(heading, status, search, list, empty, copyButton, cancel);
+    if (source.preview) {
+      const details = document.createElement("details");
+      details.className = "transfer-preview";
+      const summary = document.createElement("summary");
+      summary.textContent = tr("Check the content to add");
+      const content = document.createElement("pre");
+      content.textContent = [...source.fields.filter(([,value]) => value)
+        .map(([label,value]) => tr(label) + ": " + value), "", raw].join("\n");
+      details.append(summary, content);
+      search.before(details);
+    }
     document.body.append(dialog);
     dialog.onclose = () => dialog.remove();
     dialog.showModal();
@@ -168,9 +179,15 @@ window.wincmuxTerminalCopy = (() => {
               || input.attachments?.busy()) return failed();
             const header = source.fields.filter(([,value]) => value)
               .map(([label,value]) => tr(label) + ": " + value).join("\n");
-            dialog.close();
             if (input.commands?.mode() === "command") input.commands.modeBar.querySelector('[value="message"]').click();
-            editor.value += (editor.value ? "\n\n" : "") + header + "\n\n" + raw;
+            const added = (editor.value ? "\n\n" : "") + header + "\n\n" + raw;
+            // Refuse instead of truncating, and leave the existing draft as it is.
+            if (source.limit && new Blob([editor.value, added]).size > source.limit) {
+              status.textContent = source.tooLong;
+              return;
+            }
+            dialog.close();
+            editor.value += added;
             editor.dispatchEvent(new Event("input", {bubbles:true}));
             editor.setSelectionRange(editor.value.length, editor.value.length);
             if (window.wincmuxInput.mode === "dock") editor.focus();
