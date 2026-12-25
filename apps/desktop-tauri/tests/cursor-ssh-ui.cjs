@@ -42,6 +42,21 @@ async function run() {
       await click('authSubmit');
     }
     await wait("!!document.querySelector('.pane .xterm-helper-textarea')",'SSH terminal');
+    if (process.argv.includes('--task-changes')) {
+      const check = require('./remote-task-changes-ui.cjs');
+      const first = await check('ssh',ev,docker,'/root');
+      await main.eval("window.__TAURI__.core.invoke('open_docker_workspace')");
+      const second = await connect(port,child,t=>t.url.includes('ssh-workspace.html')&&t.url.includes('docker'));
+      try {
+        docker(['mkdir','-p','/project']);
+        const evaluate = s=>second.eval(s);
+        await until(()=>evaluate("Array.from(document.querySelector('#container')?.options??[]).some(o=>o.value==='"+container+"')"),"Docker container");
+        await evaluate("document.querySelector('#container').value='"+container+"';document.querySelector('#container').dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#directory').value='/project';document.querySelector('#targetForm').requestSubmit()");
+        await until(()=>evaluate("!!document.querySelector('.pane .xterm-helper-textarea')"),'docker terminal');
+        assert.notEqual(await check('docker',evaluate,docker,'/project'),first);
+      } finally {second.close();}
+      return;
+    }
     if (env.WINCMUX_QA_QUICK === '1') {
       return await require('./remote-quick-ui.cjs')({docker,click,wait,ev});
     }

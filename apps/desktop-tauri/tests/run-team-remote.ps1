@@ -1,4 +1,4 @@
-param([switch]$SshMcp, [switch]$Focus, [switch]$Composer, [switch]$Appearance, [switch]$AccountDefaults, [switch]$CursorChat, [switch]$LiveScope, [switch]$BuiltinSkills, [switch]$CodeGraph)
+param([switch]$SshMcp, [switch]$Focus, [switch]$Composer, [switch]$Appearance, [switch]$AccountDefaults, [switch]$CursorChat, [switch]$LiveScope, [switch]$BuiltinSkills, [switch]$CodeGraph, [switch]$TaskChanges)
 $ErrorActionPreference = "Stop"
 $fixture = "wincmux-team-" + [guid]::NewGuid().ToString("N")
 $keyPath = Join-Path ([IO.Path]::GetTempPath()) ($fixture + ".key")
@@ -9,7 +9,7 @@ if ($SshMcp) {
 $id = docker run @isolation --rm -d --name $fixture -p "127.0.0.1::22" --entrypoint sleep wincmux-team-ssh-fixture:168 900
 if ($LASTEXITCODE -ne 0) { throw "SSH fixture creation failed" }
 try {
-  if ($Focus -and $env:WINCMUX_FOCUS_FILES_GIT -eq '1') {
+  if ($TaskChanges -or ($Focus -and $env:WINCMUX_FOCUS_FILES_GIT -eq '1')) {
     docker exec $id apk add --no-cache git
     if ($LASTEXITCODE -ne 0) { throw "Test Git installation failed" }
   }
@@ -33,7 +33,10 @@ cp /tmp/fixture-key.pub /root/.ssh/authorized_keys
   $env:WINCMUX_ACTIVITY_SSH_FINGERPRINTS = ($fingerprints | ForEach-Object { $_.Split(" ")[1] }) -join " "
   $env:WINCMUX_ACTIVITY_CONTAINER = $id
   $env:WINCMUX_TEAM_HOOK_TEST = "1"
-  if ($SshMcp) {
+  if ($TaskChanges) {
+    node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs" --task-changes
+    if ($LASTEXITCODE) { throw "Task change test failed" }
+  } elseif ($SshMcp) {
     node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs" --ssh-mcp
   } elseif ($CodeGraph) {
     node --experimental-websocket "$PSScriptRoot/cursor-ssh-ui.cjs" --codegraph

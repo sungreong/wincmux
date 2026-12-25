@@ -1,0 +1,48 @@
+/* SSH·Docker per-request change comparison. Scoped to the dialog and its opener. */
+.remote-task-open { min-height: 28px; padding: 3px 8px; font-size: 11px; }
+#remoteTaskChangesDialog {
+  box-sizing: border-box;
+  width: min(1100px, calc(100vw - 24px));
+  height: min(760px, calc(100dvh - 24px));
+  padding: var(--space-4, 12px);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-dialog, 10px);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-menu);
+  font: var(--type-body, 12px)/1.5 var(--font-ui, sans-serif);
+}
+#remoteTaskChangesDialog[open] { display: flex; flex-direction: column; gap: 6px; }
+#remoteTaskChangesDialog::backdrop { background: var(--backdrop); }
+.remote-task-head { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }
+.remote-task-head h2 { margin: 0 6px 0 0; font-size: 14px; }
+.remote-task-where { flex: 1 1 120px; min-width: 0; overflow: hidden; color: var(--text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+#remoteTaskChangesDialog button { min-height: 32px; padding: 4px 10px; }
+#remoteTaskChangesDialog button[aria-pressed="true"] { background: var(--surface-selected); }
+#remoteTaskChangesDialog button[hidden], .remote-task-tools[hidden] { display: none; }
+.remote-task-close { width: 32px; padding: 0; }
+.remote-task-status { min-height: 18px; margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+#remoteTaskChangesDialog .warning { color: #f5cf8b; }
+.remote-task-body { display: grid; flex: 1; grid-template-columns: minmax(220px, 34%) minmax(0, 1fr); gap: 8px; min-height: 0; }
+.remote-task-side { display: grid; grid-template-rows: minmax(80px, 40%) auto minmax(0, 1fr); gap: 6px; min-width: 0; min-height: 0; }
+.remote-task-records, .remote-task-files { margin: 0; padding: 0; overflow: auto; list-style: none; border-top: 1px solid var(--border-default); }
+.remote-task-records li, .remote-task-files li { border-bottom: 1px solid var(--border-default); }
+#remoteTaskChangesDialog .remote-task-record, #remoteTaskChangesDialog .remote-task-file {
+  display: grid; width: 100%; min-width: 0; padding: 4px 6px; border: 0; border-radius: 0;
+  background: transparent; color: inherit; text-align: start;
+}
+.remote-task-file { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.remote-task-name, .remote-task-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-task-record small, .remote-task-file small { color: var(--text-secondary); }
+.remote-task-kind { border-radius: 3px; padding: 0 4px; font-size: 10px; color: #f5cf8b; background: #46391d; }
+.remote-task-kind.added { color: #a8d9b6; background: #183b2c; }
+.remote-task-kind.deleted { color: #f0a8a8; background: #4a2529; }
+.remote-task-tools { display: flex; flex-wrap: wrap; gap: 3px; }
+.remote-task-empty { padding: 6px; color: var(--text-secondary); }
+.remote-task-diff { min-width: 0; min-height: 0; margin: 0; overflow: auto; padding: 6px; border: 1px solid var(--border-default); font: 12px/1.45 var(--font-mono, monospace); white-space: pre; }
+.remote-task-diff .add { color: #a8d9b6; background: #183b2c66; }
+.remote-task-diff .del { color: #f0a8a8; background: #4a252966; }
+.remote-task-diff .hunk { color: var(--text-secondary); }
+@media (max-width: 640px) {
+  .remote-task-body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+}
