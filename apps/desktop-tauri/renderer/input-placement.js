@@ -1,7 +1,7 @@
 "use strict";
 window.wincmuxInput = (() => {
   const key = "wincmux.input.placement";
-  const modes = { dock:"Below terminal", float:"Floating window", modal:"Open as dialog", off:"Hide input" };
+  const modes = { dock:"Below terminal", float:"Floating input", modal:"Open as dialog", off:"Hide input" };
   const t = text => window.wincmuxI18n.t(text);
   const pref = name => localStorage.getItem(key+"."+name) !== "off";
   const bridge = (op,data={}) => window.__TAURI__.core.invoke("input_bridge",{op,data});
@@ -28,6 +28,10 @@ window.wincmuxInput = (() => {
     document.documentElement.classList.toggle("input-undocked",mode!=="dock");
     document.documentElement.dataset.inputMode = mode;
     for(const n of document.querySelectorAll(".placement-select")) n.value=mode;
+    for(const n of document.querySelectorAll(".floating-opener")) {
+      n.title=t(mode==="off" ? "Open floating input window" : "Open terminal input (Ctrl+Alt+Enter)");
+      n.setAttribute("aria-label",n.title);
+    }
     for(const n of document.querySelectorAll("[data-input-pref]")) n.checked=pref(n.dataset.inputPref);
     adapter?.closeDialog();
     window.dispatchEvent(new Event("wincmux:inputdock"));
@@ -85,7 +89,7 @@ window.wincmuxInput = (() => {
     detach.type="button";
     detach.className="composer-icon-button detach-input";
     detach.innerHTML=paneIcon.floatInput;
-    detach.title=t("Move to floating window");
+    detach.title=t("Move to floating input");
     detach.setAttribute("aria-label",detach.title);
     detach.onclick=()=>{choose?.();change("float");};
     const toolbar=panel.querySelector(".composer-toolbar-actions,.remote-composer-actions");
@@ -108,21 +112,34 @@ window.wincmuxInput = (() => {
     return adapter?.open();
   }
   const queueNodes = root => Array.from(root?.querySelectorAll(".composer-queue-row") || []);
-  const rowData = node => ({
-    id:node.dataset.queueId || node.querySelector("[data-queue-item]")?.dataset.queueItem,
-    text:[...node.querySelectorAll("strong,span,small")].map(el=>el.textContent).filter(Boolean).join(" · "),
-    buttons:[...node.querySelectorAll("button")].map(b=>({title:b.getAttribute("aria-label")||b.title||b.textContent,icon:b.dataset.queueIcon,disabled:b.disabled}))
-  });
+  const rowData = node => {
+    const buttons=[...node.querySelectorAll("button")].map(b=>{
+      const title=b.getAttribute("aria-label")||b.title||b.textContent;
+      return {title,hint:b.title||title,icon:b.dataset.queueIcon,disabled:b.disabled};
+    });
+    const status=node.querySelector("strong")?.textContent || node.dataset.queueStatus || "";
+    const cancelled=node.classList.contains("composer-cancelled-row");
+    return {
+      id:node.dataset.queueId || node.querySelector("[data-queue-item]")?.dataset.queueItem,
+      text:[...node.querySelectorAll("strong,span,small")].map(el=>el.textContent).filter(Boolean).join(" · "),
+      body:node.dataset.queueBody || node.querySelector("span")?.textContent || "",
+      status:status.split(" · ").map(t).join(" · "),
+      detail:node.querySelector("small")?.textContent || "",
+      kind:cancelled ? "cancelled" : buttons.some(b=>b.icon==="start") ? "paused" : buttons.some(b=>b.icon==="insert") ? "failed" : "waiting",
+      buttons
+    };
+  };
   let editId = "", lastGeneration = -1, lastSerial = 0, revision = 0;
   function sync(force=false) {
     if(!active || mode!=="float") return;
     const s=source();
     const data=s ? {
-      key:s.key,info:s.info,text:s.editor.value,editId, shell:!!s.shell,
+      key:s.key,info:s.info,windowSerial:window.wincmuxFocus?.windowSerial,text:s.editor.value,editId, shell:!!s.shell,
       busy:!!(s.editor.readOnly || s.editor.disabled || s.busy || s.attachments?.busy()),
       error:s.error?.hidden ? "" : s.error?.textContent,
       label:s.label?.textContent,command:s.commands?.mode()==="command",
-      choices:s.commands?.mode()==="command" ? s.commands.choices() : [],
+      commandProvider:s.commands?.provider(),
+      terminalActions:!!s.terminalActions,
       schedule:!!s.schedule,
       standalone:s.standalone ? {ready:s.standalone.ready(),unresolved:s.standalone.unresolved?.()} : null,
       quick:!!s.commands && !s.commands.modeBar.hidden, images:s.attachments?.list() || [],
@@ -139,8 +156,12 @@ window.wincmuxInput = (() => {
     const valid=()=>active && mode==="float" && generation===data.generation && data.key===targetKey();
     if(!s || !valid() || s.busy || s.editor.disabled || s.editor.readOnly) throw Error(t("Input target changed"));
     const {action,text}=data;
-    if(action==="edit" || action==="send" || action==="insert"){
-      if(action!=="edit" && !text?.trim() && !s.attachments?.hasImages())throw Error(t("Input target changed"));
+    if(["edit","send","insert","singleLine","submitTerminal"].includes(action)){
+      if(action==="singleLine" || action==="submitTerminal"){
+        if(!s.terminalActions || data.command || data.due || s.editor.value!==text)throw Error(t("Input target changed"));
+        if(action==="singleLine" ? !/[\n\t]/.test(text) : text!=="" || s.attachments?.hasImages())throw Error(t("Input target changed"));
+      }
+      if(action!=="edit" && action!=="submitTerminal" && !text?.trim() && !s.attachments?.hasImages())throw Error(t("Input target changed"));
       if(typeof text!=="string" || (s.shell && /[\r\n]/.test(text)))throw Error(t("Enter a single shell command."));
       if(action!=="edit" && (s.commands?.mode()==="command")!==data.command) throw Error(t("Input target changed"));
       // A delayed edit must never restore a draft after its send was accepted.
@@ -181,10 +202,19 @@ window.wincmuxInput = (() => {
         current.buttons.length!==expected.buttons.length || current.buttons.some((button,i)=>
           button.icon!==expected.buttons[i].icon || button.title!==expected.buttons[i].title || button.disabled!==expected.buttons[i].disabled
         ))throw Error(t("Input target changed"));
+      // The refusal shown beside the docked queue is not visible in the floating window.
+      if(current.buttons[data.button]?.icon==="insert" && s.editor.value.trim())throw Error(t("There is unsent text in the input. Check it before restoring."));
       row.querySelectorAll("button")[data.button]?.click();
+    } else if(action==="skills" && s.commands && !s.commands.modeBar.hidden && ["claude","codex"].includes(data.provider)){
+      const result=await window.wincmuxAgentCommandInput.workspaceLoader(data.provider);
+      if(!valid())throw Error(t("Input target changed"));
+      return result;
+    } else if(action==="workspace-skills" && s.commands && !s.commands.modeBar.hidden){
+      const button=document.getElementById("workspaceSkillsBtn");
+      if(!button || button.disabled)throw Error(t("Input target changed"));
+      button.click();
     } else if(action==="mode" && s.commands && !s.commands.modeBar.hidden){
       s.commands.modeBar.querySelector(data.command?'[value="command"]':'[value="message"]').click();
-      if(data.command)await s.commands.reloadSkills();
     } else if(action==="attach" && s.attachments) {
       const raw=atob(data.bytes);
       const file=new File([Uint8Array.from(raw,c=>c.charCodeAt(0))],data.name,{type:data.mime});
@@ -192,6 +222,14 @@ window.wincmuxInput = (() => {
       if(s.error && !s.error.hidden && s.error.textContent)throw Error(s.error.textContent);
     } else if(action==="preview" && s.attachments){
       return s.attachments.preview(data.image);
+    } else if(action==="image-read" && s.attachments){
+      return s.attachments.read(data.image);
+    } else if(action==="image-save" && s.attachments){
+      return s.attachments.saveCopy(data.image,data.copy);
+    } else if(action==="image-replace" && s.attachments){
+      await s.attachments.replace(data.pairs);
+    } else if(action==="image-delete" && s.attachments){
+      await s.attachments.deleteFile(data.image);
     } else if(action==="remove") {
       s.attachments?.remove(data.image);
     } else throw Error(t("Input target changed"));
@@ -240,9 +278,9 @@ window.wincmuxInput = (() => {
     opener.type="button";
     opener.className=toolbar.className+" floating-opener";
     opener.innerHTML=paneIcon.edit;
-    opener.title=t("Open terminal input (Ctrl+Alt+Enter)");
-    opener.setAttribute("aria-label",t("Open terminal input"));
-    opener.onclick=open;
+    opener.title=t(mode==="off" ? "Open floating input window" : "Open terminal input (Ctrl+Alt+Enter)");
+    opener.setAttribute("aria-label",opener.title);
+    opener.onclick=()=>mode==="off" ? change("float") : open();
     toolbar.before(opener);
     if(adapter.local) opener.querySelector("svg").classList.add("toolbar-btn-icon");
     window.addEventListener("focus",activate);

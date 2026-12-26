@@ -10,7 +10,7 @@ async function run() {
   const root = path.resolve(__dirname, '../../..');
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wincmux-local-shell-'));
   const port = await portNumber();
-  const child = spawn(path.join(root, 'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'), ['--benchmark-hidden'], {
+  const child = spawn(process.env.WINCMUX_VIEWER_TEST_EXE || path.join(root, 'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'), ['--benchmark-hidden'], {
     windowsHide: true, stdio: 'ignore', env: {
       ...process.env,
       WINCMUX_TAURI_DATA_DIR: path.join(temp, 'data'),

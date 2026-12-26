@@ -3,6 +3,7 @@
   const $ = id=>document.getElementById(id);
   const t = text=>window.wincmuxI18n.t(text);
   const {bridge,select,pref,key} = window.wincmuxInput;
+  const updateCaption=window.wincmuxCaption.bind(bridge);
   const editor=$("draft");
   const pending=new Map(), cursors=new Map(), unfinished=new Map(), scheduled=new Map();
   const uploading=new Set();
@@ -10,14 +11,14 @@
   async function fold(value){
     compact=await bridge("compact",{value,narrow:innerWidth<=450});
     document.body.classList.toggle("compact",compact);
-    $("compact").textContent=compact?"+":"−";
+    $("compact").innerHTML=compact?paneIcon.add:paneIcon.subtract;
     $("compact").setAttribute("aria-expanded",String(!compact));
     hint($("compact"),t(compact?"Expand window":"Collapse window"));
     if(!compact)editor.focus();
   }
   $("compact").onclick=()=>fold(!compact).catch(displayError);
   let state={}, generation=-1, composing=false, delayed, focus=true, pinned=false;
-  let error="", dirty="", lastQueue="", lastImages="", lastChoices="", fileKey;
+  let error="", dirty="", lastQueue="", lastImages="", fileKey;
   const hint=(node,text)=>{node.title=text;node.setAttribute("aria-label",text);};
   const caption=(id,text)=>{ $(id).textContent=text; $(id).title=text; };
   function displayError(reason){
@@ -26,14 +27,27 @@
   }
   function controls(){
     const valid=!!state.key;
-    const sending=[...pending.values()].some(x=>x.key===state.key && x.action!=="edit");
+    const sending=hasPendingWrite();
     const disabled=!valid || sending || state.busy || uploading.has(state.key);
     editor.readOnly=!!disabled;
     editor.disabled=!valid && !composing;
     const blocked=disabled || composing || delayed || (!editor.value.trim() && !state.images?.length);
     $("send").disabled=!!blocked;
     $("insert").disabled=!!blocked;
+    const multiline=/[\n\t]/.test(editor.value);
+    const localActions=state.terminalActions && !state.command && $("time").hidden;
+    $("singleLine").hidden=!localActions || !multiline;
+    $("singleLine").disabled=!!blocked;
+    $("submitTerminal").hidden=!localActions || !!editor.value || !!state.images?.length;
+    $("submitTerminal").disabled=!!(disabled || composing || delayed);
+    hint($("insert"),t(multiline?"Insert with line breaks and indentation. Do not submit.":"Insert input without submitting."));
     $("attach").disabled=$("mode").disabled=$("pin").disabled=!!disabled;
+    for(const button of $("images").querySelectorAll("button"))button.disabled=!!disabled;
+    if(removed && removed.key!==state.key)removed=null;
+    if(removed && !disabled && !state.images?.some(item=>item.id===removed.id)){
+      workspaceImages.focusThumbnail($("images"),removed.index,editor);
+      removed=null;
+    }
     $("send").querySelector("strong").textContent=t(!$("time").hidden?"예약 전송":state.shell?"Run command":state.command?"CLI 명령 실행":
       state.info?.status==="working" || /queue input|add to queue|대기열에 추가/i.test(state.label)?"Queue input":"Send");
     const note=error || state.error;
@@ -47,6 +61,7 @@
     if(!task)return;
     clearTimeout(task.timer);
     pending.delete(id);
+    if(reason && task.action==="remove" && removed?.key===task.key)removed=null;
     if(task.receipt){
       task.receipt(reason,result);
       controls();
@@ -56,11 +71,6 @@
     if(task.key===state.key && task.generation===generation){
       if(reason)displayError(reason);
       else {
-        if(task.action==="preview" && result?.url){
-          $("previewImage").src=result.url;
-          $("previewName").textContent=result.name;
-          $("preview").showModal();
-        }
         if(task.action==="send" && !state.text) {
           scheduled.delete(state.key);
           $("time").hidden=true;
@@ -69,19 +79,84 @@
       }
     }
   }
-  const blocked=()=>!state.key || composing || !!delayed || [...pending.values()].some(x=>x.key===state.key && x.action!=="edit");
+  const hasPendingWrite=()=>[...pending.values()].some(x=>x.key===state.key && !["edit","skills"].includes(x.action));
+  const blocked=()=>!state.key || composing || !!delayed || hasPendingWrite();
   function action(action,params={},receipt) {
-    if(blocked())return;
+    if(blocked() && action!=="skills")return;
     error="";
     const data={id:crypto.randomUUID(),serial:++serial,key:state.key,generation,action,...params};
     if(action==="edit")dirty=data.id;
-    if(action==="send" || action==="insert")dirty="";
+    if(["send","insert","singleLine","submitTerminal"].includes(action))dirty="";
     let resolve;
     const completed=action==="attach" ? new Promise(done=>{resolve=done;}) : undefined;
-    pending.set(data.id,{key:data.key,generation,action,resolve,receipt,timer:setTimeout(()=>finish(data.id,"No receipt. Check the terminal before retrying."),action==="attach"?90000:15000)});
+    pending.set(data.id,{key:data.key,generation,action,resolve,receipt,timer:setTimeout(()=>finish(data.id,"No receipt. Check the terminal before retrying."),/^(attach|preview|image-)/.test(action)?90000:15000)});
     controls();
     void bridge("action",data).catch(reason=>finish(data.id,reason));
     return completed;
+  }
+  function request(owner,name,params){
+    return new Promise((resolve,reject)=>{
+      if(owner!==state.key)throw Error(t("Input target changed"));
+      if(blocked() && name!=="skills")throw Error(t("Terminal input is in progress. Try again."));
+      action(name,params,(reason,result)=>reason?reject(Error(t(String(reason?.message||reason)))):resolve(result));
+    });
+  }
+  const commandTools=$("commandTools");
+  const commands=window.wincmuxAgentCommandInput.create(editor,"codex",true,true,document.body);
+  window.wincmuxAgentCommandInput.setWorkspaceLoader(provider=>request(state.key,"skills",{provider}));
+  commandTools.append(commands.panel);
+  const choices=commands.panel.querySelector(".agent-command-saved");
+  choices.id="choices";
+  commandTools.addEventListener("workspace-skills",async()=>{
+    try{
+      await request(state.key,"workspace-skills",{});
+      document.querySelector(".agent-command-manager")?.close();
+      await hide();
+    }catch(reason){displayError(reason);}
+  });
+  const previewIds={attachmentPreview:"preview",attachmentTitle:"previewName",attachmentClose:"previewClose",attachmentDelete:"previewDelete"};
+  const showPreview=window.workspaceImages.bindPreview(name=>$(previewIds[name]));
+  const imageEditors=".image-markup,.image-size-dialog,.asset-confirm";
+  let previewOwner, previewTrigger;
+  // Keep unfinished edits while another terminal is selected. Saving still requires the original target.
+  function leavePreview(){
+    if(previewOwner!==state.key && ![...document.querySelectorAll(imageEditors)].some(d=>d.open))$("preview").close();
+  }
+  document.addEventListener("close",e=>{
+    if(!e.target.matches("#preview,"+imageEditors))return;
+    leavePreview();
+    if(previewTrigger && !document.querySelector("dialog[open]")){
+      const restore=previewOwner===state.key && previewTrigger?.isConnected && !previewTrigger.disabled;
+      (restore ? previewTrigger : editor).focus();
+      previewTrigger=null;
+    }
+  },true);
+  async function openPreview(image,trigger){
+    if(blocked() || state.busy)return;
+    const owner=state.key;
+    const read=id=>request(owner,"image-read",{image:id});
+    try{
+      const result=await request(owner,"preview",{image});
+      await showPreview({
+        ...result,
+        showError:displayError,
+        ready:()=>{
+          if(owner!==state.key || !state.images?.some(entry=>entry.id===image))return false;
+          previewOwner=owner;
+          previewTrigger=trigger;
+          return true;
+        },
+        store:{
+          read,
+          async replace(pairs){
+            const copies=[];
+            for(const [id,load] of pairs)copies.push([id,await request(owner,"image-save",{image:id,copy:await load()})]);
+            await request(owner,"image-replace",{pairs:copies});
+          },
+          remove:id=>request(owner,"image-delete",{image:id})
+        }
+      });
+    }catch(reason){if(owner===state.key)displayError(reason);}
   }
   // The host window owns the terminal; this window only shows the shared dialog and waits for its receipt.
   const quickTarget=()=>state.key ? {
@@ -105,56 +180,101 @@
     if(lastQueue===hash)return;
     lastQueue=hash;
     const root=$("queue");
-    const expanded=root.querySelector("details")?.open && root.dataset.key===state.key;
+    const same=root.dataset.key===state.key;
+    const expanded=root.querySelector("details")?.open && same;
+    const scroll=same ? root.querySelector(".rows")?.scrollTop || 0 : 0;
+    const active=root.contains(document.activeElement) ? document.activeElement : null;
+    const held=active && {same,summary:active.matches("summary"),role:active.dataset.role,...active.closest(".row")?.dataset};
     root.replaceChildren();
     root.dataset.key=state.key;
-    if(!rows.length)return;
+    if(!rows.length){
+      if(held)editor.focus();
+      return;
+    }
     const list=document.createElement("div");
     list.className="rows";
     if(rows.length>1) {
       const details=document.createElement("details"), summary=document.createElement("summary");
       details.open=!!expanded;
       const count=document.createElement("b"), preview=document.createElement("span");
-      count.textContent=t("Waiting input ("+rows.length+")");
-      preview.className="cut"; preview.textContent=rows[0].text;
+      const cancelled=rows.filter(item=>item.kind==="cancelled").length;
+      count.textContent=t("Waiting input ("+(rows.length-cancelled)+")"+(cancelled ? " · Cancelled ("+cancelled+")" : ""));
+      preview.className="cut"; preview.textContent=preview.title=rows[0].text;
       preview.dataset.i18nIgnore="";
       summary.append(count,preview);details.append(summary,list);root.append(details);
     }else root.append(list);
     rows.forEach((item,index)=>{
       const row=document.createElement("div");
       row.className="row";
-      const label=document.createElement("span");
-      label.dataset.i18nIgnore="";
-      label.title=label.textContent=item.text;
-      row.append(label);
+      row.dataset.id=item.id || item.body;
+      row.dataset.index=index;
+      row.dataset.kind=item.kind;
+      const body=document.createElement("span"), meta=document.createElement("small"), actions=document.createElement("div");
+      body.className="queue-body cut"; meta.className="queue-meta cut"; actions.className="queue-actions";
+      body.dataset.i18nIgnore=meta.dataset.i18nIgnore="";
+      body.title=body.textContent=item.body;
+      const status=document.createElement("strong");
+      status.textContent=item.status;
+      meta.append(status);
+      if(item.detail)meta.append(" · "+item.detail);
+      meta.title=meta.textContent;
+      row.append(body,meta,actions);
       item.buttons.forEach((info,button)=>{
         const b=document.createElement("button");
         hint(b,info.title);
+        if(info.hint!==info.title){
+          b.title=info.hint;
+          b.setAttribute("aria-description",info.hint);
+        }
+        b.dataset.role=info.icon==="start" ? "pause" : info.icon || button;
         if(info.icon && paneIcon[info.icon])b.innerHTML=paneIcon[info.icon];
         else b.textContent=info.title.split(":")[0];
-        b.disabled=info.disabled;
-        b.onclick=()=>action("queue",{index,button,expected:item});
-        row.append(b);
+        // Native disabling would drop focus while the host updates this entry.
+        b.setAttribute("aria-disabled",String(!!info.disabled));
+        b.onkeydown=e=>{if(e.key==="Enter" && e.repeat)e.preventDefault();};
+        b.onclick=()=>{
+          if(info.disabled)return;
+          const owner=state.key, start=generation;
+          action("queue",{index,button,expected:item},reason=>{
+            if(owner!==state.key || start!==generation)return;
+            if(reason){
+              displayError(reason);
+              $("state").scrollIntoView({block:"nearest"});
+            }else if(info.icon==="insert" && (document.activeElement===document.body || root.contains(document.activeElement)))editor.focus();
+          });
+        };
+        actions.append(b);
       });
       list.append(row);
     });
+    list.scrollTop=scroll;
+    if(held)focusQueue(root,held);
   }
+  // Keep the same entry focused after an update; if it is gone, use its neighbour but never its send button.
+  function focusQueue(root,held){
+    const summary=root.querySelector("summary"), nodes=[...root.querySelectorAll(".row")];
+    if(!held.same)return editor.focus();
+    if(summary && (held.summary || !summary.parentElement.open))return summary.focus({preventScroll:true});
+    const kept=nodes.find(node=>node.dataset.id===held.id);
+    const row=kept || nodes[Math.min(Number(held.index)||0,nodes.length-1)];
+    const buttons=[...row.querySelectorAll("button")];
+    const target=kept && buttons.find(b=>b.dataset.role===held.role) || buttons.find(b=>b.dataset.role!=="send");
+    (target || summary || editor).focus({preventScroll:!!kept});
+  }
+  let removed;
   function renderImages(images){
-    const hash=JSON.stringify(images.map(i=>i.id));
+    const hash=JSON.stringify([state.key,images.map(i=>i.id)]);
     if(hash===lastImages)return;
     lastImages=hash;
     $("images").hidden=!images.length;
-    $("images").replaceChildren(...images.map(item=>{
-      const img=new Image(),b=document.createElement("button");
-      img.alt=item.title;img.src=item.thumbnail;
-      hint(b,t("Remove image")+" · "+item.title);
-      const tile=document.createElement("span"),view=document.createElement("button");
-      hint(view,t("Preview attachment")+" · "+item.title);
-      view.append(img);
-      view.onclick=()=>action("preview",{image:item.id});
-      tile.append(view,b);
-      b.innerHTML=paneIcon.close;
-      b.onclick=()=>action("remove",{image:item.id});
+    $("images").replaceChildren(...images.map((item,index)=>{
+      const {tile,button,remove}=workspaceImages.thumbnail(item,index,images.length,editor.readOnly);
+      button.onclick=()=>void openPreview(item.id,button);
+      remove.onclick=()=>{
+        if(blocked())return;
+        removed={key:state.key,index,id:item.id};
+        action("remove",{image:item.id});
+      };
       return tile;
     }));
   }
@@ -174,13 +294,14 @@
       if(state.key)cursors.set(state.key,[editor.selectionStart,editor.selectionEnd]);
       dirty="";error="";
       $("menu").hidePopover();
-      $("preview").close();
     }
     state=next;
+    if(changed)leavePreview();
     generation=msg.generation;
     revision=next.revision||0;
     pinned=!!msg.pinned;
     const info=state.info||{};
+    void updateCaption({role:"float",serial:state.windowSerial,pinned,kind:info.kind,name:info.title,provider:info.provider,workspace:info.workspace});
     const env={local:t("Local"),ssh:"SSH",docker:"Docker","ssh-docker":"SSH · Docker"}[info.kind];
     document.documentElement.style.setProperty("--tone",info.kind==="ssh"?"#7cdac2":info.kind?.includes("docker")?"#c2affb":"#9ab9df");
     const agent={codex:"Codex",claude:"Claude","cursor-agent":"Cursor",shell:t("Shell")}[info.provider]||info.provider;
@@ -220,12 +341,14 @@
     $("mode").textContent=t(state.command?"Message":"Command / skill");
     $("attach").hidden=!state.key || !!state.shell || !!state.command;
     $("insert").hidden=$("attach").hidden || !$("time").hidden;
-    $("choices").hidden=!state.command;
-    const hash=JSON.stringify(state.choices);
-    if(hash!==lastChoices){
-      lastChoices=hash;
-      $("choices").replaceChildren(new Option(t("Select command or skill"),""));
-      for(const c of state.choices||[])$("choices").add(new Option(c.group+" · "+c.label,c.value));
+    if(changed || commandTools.dataset.provider!==(state.commandProvider||"") || commandTools.hidden===!!state.command){
+      commands.resetTarget();
+      document.querySelector(".agent-command-manager[open]")?.close();
+      commandTools.dataset.provider=state.commandProvider||"";
+      commands.setProvider(state.commandProvider);
+      commands.setActive(!!state.quick);
+      choices.hidden=commandTools.hidden=!state.command;
+      if(state.command)void commands.reloadSkills();
     }
     renderQueue(state.rows||[]);
     renderImages(state.images||[]);
@@ -253,10 +376,6 @@
     if(e.ctrlKey || state.shell)e.preventDefault();
     if(e.ctrlKey && !e.altKey && !e.shiftKey && !e.repeat)$("send").click();
   };
-  $("choices").onchange=()=>{
-    if($("choices").value){editor.value=$("choices").value;edit();editor.focus();}
-    $("choices").value="";
-  };
   $("mode").onclick=()=>action("mode",{command:!state.command});
   $("schedule").onclick=()=>{
     $("menu").hidePopover();
@@ -270,8 +389,13 @@
   $("due").oninput=()=>scheduled.set(state.key,$("due").value);
   $("cancelTime").onclick=()=>{
     scheduled.delete(state.key);
-    $("time").hidden=true;$("insert").hidden=false;
+    $("time").hidden=true;$("insert").hidden=$("attach").hidden;
     editor.focus();controls();
+  };
+  for(const id of ["singleLine","submitTerminal"])$(id).onclick=()=>{
+    if($(id).hidden || blocked())return;
+    $("menu").hidePopover();
+    action(id,{text:editor.value,command:false});
   };
   for(const id of ["insert","send"])$(id).onclick=()=>{
     const due=$("time").hidden ? null : new Date($("due").value).getTime();
@@ -279,7 +403,6 @@
     action(id,{text:editor.value,command:!!state.command,due});
   };
   $("pin").onclick=()=>bridge("pin",{generation,value:!pinned}).catch(displayError);
-  $("preview").onclose=()=>{$("previewImage").removeAttribute("src");editor.focus();};
   async function attach(files,original){
     if(!files.length || state.command || state.shell || !state.key)return;
     if(original!==state.key)return displayError("Input target changed");
@@ -330,8 +453,17 @@
   $("dock").onclick=()=>hide("dock");
   $("back").onclick=()=>hide();
   document.addEventListener("keydown",e=>{
-    if(e.key==="Escape" && !$("preview").open && !$("menu").matches(":popover-open") && !composing && !e.isComposing){
-      e.preventDefault();void hide();
+    if(e.key==="Escape" && !document.querySelector("dialog[open]") && !$("menu").matches(":popover-open") && !composing && !e.isComposing){
+      e.preventDefault();
+      if(e.repeat)return;
+      if(!$("time").hidden){$("cancelTime").click();return;}
+      const expanded=e.target.closest?.("details[open]") || document.querySelector("#details[open]:not([hidden])");
+      if(expanded){
+        expanded.open=false;
+        expanded.querySelector("summary")?.focus();
+        return;
+      }
+      void hide();
     }
   });
   window.addEventListener("storage",()=>{$("top").checked=pref("top");});

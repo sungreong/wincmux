@@ -18,7 +18,13 @@ module.exports = async (page, mode, legacy) => {
     return state[0];
   },mode+" image list");
   await require("./image-language-ui.cjs")(page,"#wsInputAssets",
-    ["Select an input asset","Review long text","New Text","Import Image","Asset list density","Images"]);
+    ["Select an input asset","Select a title to preview","Delete all","New Text","Import Image","Asset list density","Images","Clear search to enable Delete all.","Search by name or path"]);
+  const beforeCancel = await ev("assetRows().length");
+  await ev("assetAction('delete-all').click()");
+  assert.ok(await ev("!!assetEl('.asset-confirm[open]')"));
+  await ev("assetEl('.asset-confirm[open] button:not(.confirm-delete)').click()");
+  await until(()=>ev("!assetAction('delete-all').disabled"),mode+" cancel delete all");
+  assert.equal(await ev("assetRows().length"),beforeCancel);
   if(legacy) assert.ok(await ev('assetRows().some(a=>a.id==='+JSON.stringify(legacy)+')'),mode+' legacy file');
   await ev(`assetEl('[data-input-action="asset-mode"][data-mode="detail"]').click();
     window.assetTestId=assetRows().find(a=>a.title==='${mode==="local"?"another.png":"second.png"}').id;
@@ -52,6 +58,14 @@ module.exports = async (page, mode, legacy) => {
   await until(()=>ev('assetEl("#inputAssetViewer img")?.naturalWidth===480 && assetEl("#inputAssetViewer").dataset.assetId!==assetTestId'),mode+" library copy");
   assert.ok(await ev('assetEl("#inputAssetViewer img").src.split(",")[1]')===copy);
   assert.ok(await ev('!!assetRow(assetTestId)'),mode+" kept library original");
+  assert.ok(await ev(`[...document.querySelectorAll('[data-input-action="asset-mode"]')].every(b=>b.offsetHeight>=32)`));
+  await ev(`assetAction('new-text').focus();assetAction('new-text').click()`);
+  assert.ok(await ev(`assetEl('#inputAssetPromptOverlay').matches(':modal')
+    && assetEl('#inputAssetPasteDirectBtn').hidden && assetEl('#inputAssetPromptCloseBtn svg')!==null`));
+  for (const type of ["keyDown","keyUp"]) {
+    await page.request("Input.dispatchKeyEvent",{type,key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+  }
+  await until(()=>ev(`assetEl('#inputAssetPromptOverlay').hidden && document.activeElement===assetAction('new-text')`),mode+" cancel and restore focus");
   await ev(`assetAction('new-text').click();
     assetEl('#inputAssetPromptTitleInput').value='테스트 메모';
     assetEl('#inputAssetPromptPreview').value='한글  두 칸\\n다음 줄';
@@ -60,9 +74,59 @@ module.exports = async (page, mode, legacy) => {
   await ev(`window.textTestId=assetRows().find(a=>a.title==='테스트 메모').id;
     assetRow(textTestId).querySelector('[data-input-action=view]').click()`);
   await until(()=>ev("assetEl('.input-asset-editor')?.value==='한글  두 칸\\n다음 줄'"),mode+" text read");
-  await ev(`assetRow(textTestId).querySelector('[data-input-action=delete]').click();assetEl('.asset-confirm[open] .confirm-delete').click()`);
+  await ev(`window.searchWidth=assetEl("#inputAssetSearch").offsetWidth;
+  window.filterAssets=value=>{
+    const field=assetEl("#inputAssetSearch");
+    field.focus();
+    field.value=value;
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+  };
+  window.visibleAssets=()=>[...document.querySelectorAll("#inputAssetBrowser [data-input-asset-id]")].filter(r=>r.offsetHeight);
+  assetEl(".input-asset-title-edit").value="작성 중인 제목";
+  filterAssets("검색되지않는항목999")`);
+  assert.equal(await ev("visibleAssets().length"),0);
+  assert.ok(await ev("assetAction('delete-all').disabled && document.activeElement===assetEl('#inputAssetSearch')"));
+  assert.ok(await ev('assetEl("#inputAssetDeleteHint").offsetHeight && assetEl("#inputAssetSearchStatus span:last-child").offsetHeight'));
+  await ev('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",isComposing:true,bubbles:true}))');
+  assert.equal(await ev('assetEl("#inputAssetSearch").value'),"검색되지않는항목999");
+  await capture("assets-empty");
+  assert.ok(await ev('assetEl("#inputAssetSearch").offsetWidth===searchWidth'));
+  await ev('assetEl("#wsInputAssets").style.maxWidth="320px"');
+  try {
+    assert.ok(await ev(`(()=>{
+      const box=assetEl(".input-asset-search"), input=assetEl("#inputAssetSearch").getBoundingClientRect();
+      const clear=assetAction("clear-search").getBoundingClientRect();
+      return box.scrollWidth<=box.clientWidth+1 && clear.right<=input.right+1 && clear.width>=24 &&
+        assetEl("#inputAssetSearchStatus").getBoundingClientRect().top>=input.bottom-1;
+    })()`),mode+" narrow search layout");
+  } finally {
+    await ev('assetEl("#wsInputAssets").style.removeProperty("max-width")');
+  }
+  await ev('filterAssets(assetRows().find(a=>a.id===textTestId).relative_path.toUpperCase())');
+  assert.equal(await ev("visibleAssets()[0]?.dataset.inputAssetId===textTestId"),true);
+  await ev('assetAction("clear-search").click()');
+  assert.ok(await ev('document.activeElement===assetEl("#inputAssetSearch") && !assetAction("delete-all").disabled'));
+  await ev('filterAssets("메모")');
+  assert.deepEqual(await ev("visibleAssets().map(r=>r.dataset.inputAssetId)"),[await ev("textTestId")]);
+  assert.equal(await ev('assetEl(".input-asset-title-edit").value'),"작성 중인 제목");
+  await ev('assetAction("refresh").click()');
+  await until(()=>ev('assetEl("#inputAssetSearch")?.value==="메모" && assetEl(".input-asset-title-edit")?.value==="작성 중인 제목"'),mode+" refresh preserves query and title");
+  await ev('assetEl("#inputAssetSearch").focus()');
+  await capture("assets-filter");
+  for(const type of ["keyDown","keyUp"]) {
+    await page.request("Input.dispatchKeyEvent",{type,key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+  }
+  assert.ok(await ev("assetEl('#inputAssetSearch').value==='' && document.activeElement===assetEl('#inputAssetSearch') && visibleAssets().length===assetRows().length && !assetAction('delete-all').disabled"),mode+" Escape clears only the filter");
+  await ev(`window.neighbourId=(()=>{
+    const rows=visibleAssets(), index=rows.indexOf(assetRow(textTestId));
+    return (rows[index+1]||rows[index-1]).dataset.inputAssetId;
+  })()`);
+  await ev(`assetRow(textTestId).querySelector('[data-input-action=more]').click();
+    assetRow(textTestId).querySelector('[data-input-action=delete]').click();assetEl('.asset-confirm[open] .confirm-delete').click()`);
   await until(()=>ev("!assetRows().some(a=>a.id===textTestId) && !!assetAction('view')"),mode+" text deleted");
-  await ev(`assetRow(assetTestId).querySelector('[data-input-action=insert-path]').click()`);
+  await until(()=>ev("document.activeElement===assetRow(neighbourId).querySelector('[data-input-action=view]')"),mode+" deletion restores adjacent focus");
+  await ev(`assetRow(assetTestId).querySelector('[data-input-action=more]').click();
+    assetRow(assetTestId).querySelector('[data-input-action=insert-path]').click()`);
   if(mode!=="local"){
     await until(()=>ev('!assetEl("#inputAssetsDialog").open'),mode+" path inserted");
   } else await ev('assetEl("#wsInfoCloseBtn").click()');

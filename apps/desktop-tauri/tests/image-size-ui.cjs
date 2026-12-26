@@ -6,9 +6,10 @@ const {until}=require("./benchmark.cjs");
 module.exports=async(page,mode)=>{
   const ev=s=>page.eval(s);
   const local=mode==="local";
+  const tiles=mode==="floating"?"#images img":".attachment-preview";
   await ev(`window.sizeEl=s=>document.querySelector(".image-size-dialog[open] "+s);
     window.previewEl=s=>document.querySelector('dialog[open]:has(> .image-preview-head) '+s);
-    window.previewItem=n=>document.querySelectorAll('.attachment-preview')[n].click()`);
+    window.previewItem=n=>document.querySelectorAll('${tiles}')[n].click()`);
   const shot=async name=>{
     const dir=process.env.WINCMUX_VIEWER_SCREENSHOT_DIR;
     if(dir){

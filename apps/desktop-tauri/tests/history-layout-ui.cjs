@@ -22,7 +22,7 @@ module.exports = async (page, mode, child) => {
     const views = document.getElementById("noticeViews");
     const clone = views.cloneNode(true);
     views.replaceWith(clone);
-    clone.querySelectorAll(".notice-age-filters,.history-hide-feedback").forEach(el=>el.remove());
+    clone.querySelectorAll("#noticeHidden,.notice-age-filters,.history-hide-feedback").forEach(el=>el.remove());
     window.wincmuxNotificationPanel.workspaceLabel(panel.querySelector("#markLatestReadBtn"),"WinCMux-긴-워크스페이스-이름-테스트");
     notificationTimeline(clone.querySelector("ul"),request,()=>items,()=>{},()=>{},()=> "Resume conversation");
     document.querySelector("#noticeTimeline").click();
@@ -52,7 +52,11 @@ module.exports = async (page, mode, child) => {
     const panel = list.closest("#notificationPanel,#workspaceAlertDialog");
     const issues=[];
     const aligned = sel=>{
-      const elements=[...panel.querySelector(sel).children].filter(n=>n.clientWidth);
+      const elements=[...panel.querySelector(sel).children].filter(n=>n.clientWidth && !n.matches("input[type=search]"));
+      if(sel===".notice-age-filters"){
+        const field=panel.querySelector(sel+" input[type=search]");
+        if(!field?.clientWidth || field.getBoundingClientRect().bottom>panel.getBoundingClientRect().bottom+1) issues.push("search clipped");
+      }
       const y=elements.map(n=>n.getBoundingClientRect()).map(r=>r.top+r.height/2);
       if (y.length<3 || Math.max(...y)-Math.min(...y)>2) issues.push(sel+" wraps");
     };

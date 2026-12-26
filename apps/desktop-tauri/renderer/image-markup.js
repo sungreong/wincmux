@@ -61,8 +61,11 @@ window.imageMarkup = (() => {
     dialog.prepend(row);
     return (name,stamp)=>{
       title.textContent=name;
-      title.title=name;
-      date.replaceChildren(...(stamp ? [t("Uploaded")," "+stamp] : []));
+      title.title=stamp ? name+" · "+stamp : name;
+      date.title=stamp || "";
+      const prefix=document.createElement("span");
+      prefix.textContent=t("Uploaded");
+      date.replaceChildren(...(stamp ? [prefix," "+stamp] : []));
       date.hidden=!stamp;
     };
   }
@@ -165,8 +168,13 @@ window.imageMarkup = (() => {
         el.setAttribute("aria-pressed", String(el.dataset.tool === tool));
       }
       label.hidden = tool !== "symbol";
-      if (!label.hidden) { label.focus(); label.select(); }
+      if (!label.hidden) {
+        if(properties.popover)properties.showPopover({source:adjust});
+        label.focus();
+        label.select();
+      }
       status.textContent = t(stamps.has(tool) ? "Click to place" : "Drag to draw");
+      status.setAttribute("role","status");
     }
     for (const [name,key] of Object.entries(tools)) {
       const el = button(key, () => select(name));
@@ -188,7 +196,31 @@ window.imageMarkup = (() => {
     width.oninput=()=>{value.textContent=width.value+" px";};
     width.oninput();
     properties.append(color,width,value,label);
+    const adjust=button("Settings");
+    adjust.className="markup-adjust";
+    const adjustLabel=t("Ink color")+" · "+t("Line width")+" · "+t("Symbol / text");
+    adjust.title=adjustLabel;
+    adjust.setAttribute("aria-label",adjustLabel);
+    adjust.replaceChildren(document.createElement("i"));
+    const swatch=()=>{adjust.firstChild.style.background=color.value;};
+    swatch();
+    color.addEventListener("input",swatch);
     bar.append(properties);
+    const compact=matchMedia("(max-height: 265px)");
+    function arrange(){
+      if(compact.matches){
+        properties.before(adjust);
+        properties.popover="auto";
+        adjust.popoverTargetElement=properties;
+      }else{
+        properties.removeAttribute("popover");
+        adjust.popoverTargetElement=null;
+        adjust.remove();
+      }
+    }
+    arrange();
+    compact.addEventListener("change",arrange);
+    dialog.addEventListener("close",()=>compact.removeEventListener("change",arrange),{once:true});
     stage.append(canvas);
     foot.append(back,forward,status,cancel,save);
     dialog.append(bar,stage,foot);
@@ -242,7 +274,7 @@ window.imageMarkup = (() => {
       ready = true;
       refresh();
     };
-    source.onerror = () => { status.textContent = t("Could not read the image."); };
+    source.onerror = () => { status.setAttribute("role","alert"); status.textContent = t("Could not read the image."); };
     source.src = url;
 
     function point(event) {
@@ -300,6 +332,7 @@ window.imageMarkup = (() => {
         await commit({...image,width:output.width,height:output.height});
         dialog.close();
       } catch (err) {
+        status.setAttribute("role","alert");
         status.textContent = err.message;
         busy = false;
         refresh();

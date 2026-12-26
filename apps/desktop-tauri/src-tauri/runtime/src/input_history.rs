@@ -421,7 +421,7 @@ pub fn entries(db: &Connection, p: &Value) -> Result<Value> {
            (SELECT COUNT(*) FROM input_history other
             WHERE other.workspace_id=?1 AND other.session_id=?3
               AND other.output_offset=h.output_offset) AS offset_count
-         FROM captured h WHERE session_id=?3 AND conversation_id=?4
+         FROM captured h WHERE session_id=?3 AND (?14 OR conversation_id=?4)
            AND (?5='' OR instr(lower(prompt),lower(?5))>0 OR (?12 AND
              (instr(lower(session_id),lower(?5))>0 OR instr(lower(conversation_id),lower(?5))>0)))
            AND (?13 IS NULL OR id=?13)
@@ -442,7 +442,8 @@ pub fn entries(db: &Connection, p: &Value) -> Result<Value> {
             p["before"]["id"].as_i64(),
             limit + 1,
             p["search_ids"] == true,
-            p["entry_id"].as_i64()
+            p["entry_id"].as_i64(),
+            p["session_wide"] == true
         ],
     )?;
     items.iter_mut().for_each(nest_task);
@@ -990,6 +991,38 @@ mod tests {
             &json!({"workspace_id":"w","batch_id":hidden["batch_id"]}),
         )?;
         assert_eq!(jump_entry(&db, "w", first_id)?["prompt"], "repeat");
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_history_spans_conversations_but_not_other_sessions_or_workspaces() -> Result<()> {
+        let db = store::open(Path::new(":memory:"))?;
+        for (i, (workspace, session, chat)) in [
+            ("w", "s", "first"),
+            ("w", "s", "second"),
+            ("w", "other", "second"),
+            ("other", "s", "first"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            record(
+                &db,
+                &json!({"event_id":format!("item-{i}"),"workspace_id":workspace,
+                    "session_id":session,"conversation_id":chat,"provider":"claude",
+                    "prompt":format!("test-{i}"),"sent_at":i+1}),
+            )?;
+        }
+        let mut params = json!({"workspace_id":"w","session_id":"s","conversation_id":"first"});
+        assert_eq!(entries(&db, &params)?["items"].as_array().unwrap().len(), 1);
+        params["session_wide"] = json!(true);
+        params["limit"] = json!(1);
+        let first = entries(&db, &params)?;
+        assert_eq!(first["items"][0]["prompt"], "test-1");
+        params["before"] = first["next"].clone();
+        let second = entries(&db, &params)?;
+        assert_eq!(second["items"][0]["prompt"], "test-0");
+        assert!(second["next"].is_null());
         Ok(())
     }
 

@@ -86,14 +86,9 @@ window.workspaceImages = (() => {
     };
   }
 
-  function bindComposer({ editor, getTarget, commandMode, showError, changed, adapter, lookup = $ }) {
-    const add = lookup("terminalImageAdd");
-    const picker = lookup("terminalImageFiles");
-    const strip = lookup("terminalImages");
-    const progress = document.createElement("span");
-    progress.setAttribute("role", "status");
-    progress.hidden = true;
-    strip.before(progress);
+  // The docked, dialog and floating inputs share this preview and its editors.
+  // The caller supplies storage so SSH and Docker images never fall back to a local path.
+  function bindPreview(lookup) {
     const preview = lookup("attachmentPreview");
     const full = preview.querySelector("img");
     const deleteButton = lookup("attachmentDelete");
@@ -110,6 +105,75 @@ window.workspaceImages = (() => {
       draw.onclick = null;
       draw.onresizeImage = null;
     };
+    return async function show({ item, items, dataUrl, store, showError, ready }) {
+      const original={};
+      const url = await scaled(dataUrl, 1600, 1600,original);
+      if (preview.open || !ready()) return;
+      setHeading(item.name,item.uploaded);
+      dimensions.textContent = imageSize.describe(original.width,original.height,item.size);
+      dimensions.title = dimensions.textContent;
+      full.src = url;
+      full.alt = item.title;
+      const commit=async (image, batch) => {
+        await store.replace(batch ? batch.map((read,i)=>[items[i].id,read]) : [[item.id,()=>image]]);
+        preview.close();
+      };
+      draw.onclick=()=>window.imageMarkup.open(dataUrl,item.name,commit);
+      draw.onresizeImage=action=>imageSize.open(action,dataUrl,item.name,commit,false,items.map(entry=>({
+        title:entry.name,
+        read:entry.id===item.id ? null : ()=>store.read(entry.id)
+      })));
+      deleteButton.onclick = async () => {
+        if (!await imageSize.confirmDelete(item.name,"Delete the workspace copy and remove the attachment?")) return;
+        deleteButton.disabled = true;
+        try {
+          await store.remove(item.id);
+          preview.close();
+        } catch (error) {
+          preview.close();
+          showError(String(error?.message ?? error));
+        } finally { deleteButton.disabled = false; }
+      };
+      preview.showModal();
+    };
+  }
+
+  function thumbnail(item,index,count,disabled) {
+    const tile=document.createElement("div");
+    tile.className="attachment-tile";
+    const action=(label,cls)=>{
+      const button=document.createElement("button");
+      button.type="button";
+      button.className=cls;
+      button.disabled=disabled;
+      button.title=window.wincmuxI18n.t(label)+" "+(index+1)+"/"+count+" · "+item.title;
+      button.setAttribute("aria-label",button.title);
+      tile.append(button);
+      return button;
+    };
+    const button=action("Preview attachment","attachment-preview");
+    const img=new Image();
+    img.src=item.thumbnail;
+    img.alt=item.title;
+    button.append(img);
+    const remove=action("Remove image","attachment-remove");
+    window.imageMarkup.decorate(remove,"close",remove.title,true);
+    return {tile,button,remove};
+  }
+  function focusThumbnail(strip,index,editor){
+    const buttons=strip.querySelectorAll(".attachment-preview");
+    (buttons[Math.min(index,buttons.length-1)] || editor).focus();
+  }
+
+  function bindComposer({ editor, getTarget, commandMode, showError, changed, adapter, lookup = $ }) {
+    const add = lookup("terminalImageAdd");
+    const picker = lookup("terminalImageFiles");
+    const strip = lookup("terminalImages");
+    const progress = document.createElement("span");
+    progress.setAttribute("role", "status");
+    progress.hidden = true;
+    strip.before(progress);
+    const preview = bindPreview(lookup);
     const drafts = new WeakMap();
     const current = () => {
       const target = getTarget();
@@ -117,6 +181,43 @@ window.workspaceImages = (() => {
       return draft?.sessionId === target?.sessionId ? draft : undefined;
     };
     const t = key => window.wincmuxI18n.t(key);
+    function find(draft, id) {
+      const item = draft?.items.find(entry => entry.id === id);
+      if (!item || current() !== draft) fail("Image paste target changed. Paste again.");
+      return item;
+    }
+    async function readImage(draft, id) {
+      find(draft,id);
+      draft.destination.validate();
+      const result = await adapter.read(draft.destination, id);
+      draft.destination.validate();
+      find(draft,id);
+      return result.data_url;
+    }
+    // Replacements apply together, after every edited copy has been saved.
+    async function locked(draft, work) {
+      if (!draft || current() !== draft || editor.readOnly || draft.busy) fail("Image paste target changed. Paste again.");
+      draft.busy = true;
+      render();
+      try { return await work(); }
+      finally {
+        draft.busy = false;
+        render();
+        changed();
+      }
+    }
+    const saveCopy = async (draft, image) => attachment(image,await save(adapter,draft.destination,image));
+    const replaceImages = (draft, pairs) => {
+      for (const [item,next] of pairs.map(([id,next])=>[find(draft,id),next])) Object.assign(item,next);
+    };
+    async function deleteImage(draft, id) {
+      const item = find(draft,id);
+      draft.destination.validate();
+      await adapter.remove(draft.destination, id);
+      draft.items = draft.items.filter(entry => entry !== item);
+      render();
+      changed();
+    }
     function attachment(image, result) {
       const stamp = result.cliPath.split(/[\\/]/).pop().match(/^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})(\d{2})_/);
       const uploaded = stamp ? stamp[1] + " " + stamp.slice(2).join(":") : "";
@@ -131,87 +232,32 @@ window.workspaceImages = (() => {
       progress.hidden = !draft?.busy;
       if (draft?.busy) progress.textContent = t("Saving images…");
       for (const [index, item] of (draft?.items ?? []).entries()) {
-        const tile = document.createElement("div");
-        tile.className = "attachment-tile";
-        const action = (label, className) => {
-          const button = document.createElement("button");
-          button.className = className;
-          button.type = "button";
-          button.disabled = editor.readOnly || draft.busy;
-          button.title = t(label) + " " + (index + 1) + " · " + item.title;
-          button.setAttribute("aria-label", button.title);
-          tile.append(button);
-          return button;
-        };
-        const button = action("Preview attachment", "attachment-preview");
-        const img = new Image();
-        img.src = item.thumbnail;
-        img.alt = item.title;
-        const remove = action("Remove image", "attachment-remove");
-        window.imageMarkup.decorate(remove,"close",remove.title,true);
-        button.append(img);
-        const detach = () => {
+        const {tile,button,remove}=thumbnail(item,index,draft.items.length,editor.readOnly || draft.busy);
+        remove.onclick = () => {
           draft.items = draft.items.filter(entry => entry !== item);
           render();
           changed();
-          editor.focus();
+          focusThumbnail(strip,index,editor);
         };
-        remove.onclick = detach;
         button.onclick = async () => {
           try {
-            draft.destination.validate();
-            const result = await adapter.read(draft.destination, item.id);
-            const original={};
-            const url = await scaled(result.data_url, 1600, 1600,original);
-            draft.destination.validate();
-            if (!draft.items.includes(item) || preview.open || editor.readOnly) return;
-            setHeading(item.name,item.uploaded);
-            dimensions.textContent = imageSize.describe(original.width,original.height,item.size);
-            full.src = url;
-            full.alt = item.title;
-            const targets=draft.items.slice();
-            const commit=async (image, batch) => {
-              if (current() !== draft || !draft.items.includes(item) || editor.readOnly || draft.busy) {
-                fail("Image paste target changed. Paste again.");
-              }
-              draft.busy = true;
-              try {
-                const replacements=[];
-                for(const [i,read] of (batch||[()=>image]).entries()){
-                  const next=await read();
-                  const saved=await save(adapter,draft.destination,next);
-                  replacements.push([batch?targets[i]:item,attachment(next,saved)]);
+            const dataUrl = await readImage(draft,item.id);
+            await preview({
+              item, items:draft.items.slice(), dataUrl, showError,
+              ready:()=>draft.items.includes(item) && !editor.readOnly,
+              store:{
+                read:id=>readImage(draft,id),
+                replace:pairs=>locked(draft,async()=>{
+                  const copies=[];
+                  for(const [id,read] of pairs)copies.push([id,await saveCopy(draft,await read())]);
+                  replaceImages(draft,copies);
+                }),
+                async remove(id) {
+                  await deleteImage(draft,id);
+                  editor.focus();
                 }
-                for(const [old,next] of replacements)Object.assign(old,next);
-                preview.close();
-              } finally {
-                draft.busy = false;
-                render();
-                changed();
               }
-            };
-            draw.onclick=()=>window.imageMarkup.open(result.data_url,item.name,commit);
-            draw.onresizeImage=action=>imageSize.open(action,result.data_url,item.name,commit,false,targets.map(entry=>({
-              title:entry.name,
-              read:entry===item ? null : async()=>{
-                draft.destination.validate();
-                return (await adapter.read(draft.destination,entry.id)).data_url;
-              }
-            })));
-            deleteButton.onclick = async () => {
-              if (!await imageSize.confirmDelete(item.name,"Delete the workspace copy and remove the attachment?")) return;
-              deleteButton.disabled = true;
-              try {
-                draft.destination.validate();
-                await adapter.remove(draft.destination, item.id);
-                preview.close();
-                detach();
-              } catch (error) {
-                preview.close();
-                showError(String(error?.message ?? error));
-              } finally { deleteButton.disabled = false; }
-            };
-            preview.showModal();
+            });
           } catch (error) { showError(String(error?.message ?? error)); }
         };
         strip.append(tile);
@@ -254,24 +300,38 @@ window.workspaceImages = (() => {
       if (current()?.busy) return showError(t("Wait for the images to finish saving."));
       void attach(files, getTarget());
     });
-    if (adapter === local) window.addEventListener("wincmux:languagechange", render);
     return {
       render,
       hasImages: () => !!current()?.items.length,
       busy: () => !!current()?.busy,
       attachFile: file => attach([file],getTarget()),
       list: () => (current()?.items || []).map(({id,title,thumbnail})=>({id,title,thumbnail})),
+      // The floating window runs the same preview; these calls keep storage with this terminal.
       async preview(id) {
         const draft=current();
-        const item=draft?.items.find(entry=>entry.id===id);
-        if(!item)fail("Image paste target changed. Paste again.");
-        draft.destination.validate();
-        const result=await adapter.read(draft.destination,id);
-        const url=await scaled(result.data_url,1600,1600);
-        draft.destination.validate();
-        if(current()!==draft || !draft.items.includes(item))fail("Image paste target changed. Paste again.");
-        return {url,name:item.name};
+        const dataUrl=await readImage(draft,id);
+        const info=({id,name,title,uploaded,size})=>({id,name,title,uploaded,size});
+        return {item:info(find(draft,id)),items:draft.items.map(info),dataUrl};
       },
+      read: id => readImage(current(),id),
+      async saveCopy(id,image) {
+        const draft=current();
+        find(draft,id);
+        return locked(draft,async()=>{
+          const copy=await saveCopy(draft,image);
+          (draft.copies??=new Map()).set(copy.id,copy);
+          return copy.id;
+        });
+      },
+      replace(pairs) {
+        const draft=current();
+        return locked(draft,()=>{
+          const copies=pairs.map(([id,copy])=>[id,draft.copies?.get(copy) || fail("Image paste target changed. Paste again.")]);
+          replaceImages(draft,copies);
+          draft.copies.clear();
+        });
+      },
+      deleteFile: id => deleteImage(current(),id),
       remove(id) {
         const draft=current();
         if (!draft || draft.busy) return;
@@ -291,5 +351,5 @@ window.workspaceImages = (() => {
     };
   }
 
-  return { local, remote, capture, save, reference, bindComposer, scaled, readFile };
+  return { local, remote, capture, save, reference, bindComposer, bindPreview, thumbnail, focusThumbnail, scaled, readFile };
 })();

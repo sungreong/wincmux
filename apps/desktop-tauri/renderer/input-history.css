@@ -10,10 +10,11 @@
 .panel-right > .input-history { grid-row: 3 / -1; }
 .workspace-alert-dialog > .input-history { max-height: 55vh; }
 .input-history [hidden], .input-history[hidden] { display: none !important; }
-.input-history-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: start; justify-content: space-between; }
-.input-history-toolbar .notice-view-tabs { margin-bottom: 0; }
+.input-history-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; }
+.input-history .input-history-toolbar .notice-view-tabs { margin-bottom: 0; }
+.input-history .input-history-toolbar .notice-view-tabs > button { min-height: 32px; }
 .input-history-tools, .input-history-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-.input-history-icon { position: relative; flex: 0 0 auto; width: 32px; height: 32px; padding: 0; }
+.input-history-icon { display: inline-grid; place-items: center; position: relative; flex: 0 0 auto; width: 32px; height: 32px; padding: 0; }
 .input-history-icon svg, .input-history-content > summary svg { width: 16px; height: 16px; }
 .input-history-icon:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--accent-hover); background: var(--surface-selected); }
 .input-history-icon[aria-disabled="true"] { opacity: .45; cursor: default; }
@@ -79,7 +80,7 @@
 .input-history-table :is(th, td) { padding: 6px; border-bottom: 1px solid var(--border-default); text-align: start; }
 .input-history-table thead th { position: sticky; top: 0; background: var(--surface-panel); }
 .input-history-table thead th:first-child { width: 5.5em; }
-.input-history-table thead th:last-child { width: 7.5em; }
+.input-history-table thead th:last-child { width: clamp(7.5em, 16vw, 11em); }
 .input-history-table :is(time, small, th) { color: var(--text-secondary); font-size: var(--type-label); }
 .input-history-table .input-history-date { background: var(--surface-input); }
 .input-history-table time { white-space: nowrap; }
@@ -269,7 +270,7 @@
   background: var(--surface-selected);
   color: var(--accent-hover);
 }
-.input-history .input-history-tools > button:hover { background: var(--surface-hover); }
+.input-history .input-history-tools > button:not([aria-disabled=true]):hover { background: var(--surface-hover); }
 .input-history .input-history-tools > button.history-hide:hover { color: var(--danger); }
 .input-history .input-history-tools > button:focus-visible {
   outline: var(--focus-ring);

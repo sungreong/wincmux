@@ -19,14 +19,16 @@ window.imageSize = (() => {
     dialog.addEventListener("close",()=>dialog.remove(),{once:true});
     return dialog;
   }
-  function confirmDelete(title,message) {
+  function confirmDelete(title,message,label="Delete") {
     const dialog=modal("Confirm deletion","asset-confirm");
     const name=node("strong",title);
     name.dataset.i18nIgnore="";
     const cancel=node("button",t("Cancel"));
-    const ok=node("button",t("Delete"),"confirm-delete");
+    const ok=node("button",t(label),"confirm-delete");
     const actions=node("section");
     cancel.autofocus=true;
+    dialog.addEventListener("pointerdown", event => event.stopPropagation());
+    dialog.addEventListener("keydown", event => event.stopPropagation());
     cancel.onclick=()=>dialog.close();
     ok.onclick=()=>dialog.close("delete");
     actions.append(cancel,ok);
@@ -130,6 +132,7 @@ window.imageSize = (() => {
       if(!img.naturalWidth)return;
       const selected=crop||bounds();
       after.textContent="…";
+      status.setAttribute("role","status");
       status.textContent="";
       try {
         const next=await encode(img,selected,Number(scale.value),quality.value);
@@ -143,7 +146,7 @@ window.imageSize = (() => {
         if(all.checked)status.textContent=t("Preview shows this image. Scale and quality apply to all.");
         if(next.blob.size>20*1024*1024)throw Error(t("The image exceeds 20 MiB."));
         save.disabled=false;
-      }catch(e){ if(id===generation)status.textContent=e.message; }
+      }catch(e){ if(id===generation){status.setAttribute("role","alert");status.textContent=e.message;} }
     }
     function pos(e) {
       const r=img.getBoundingClientRect();
@@ -200,6 +203,7 @@ window.imageSize = (() => {
         else await commit(await read(files[0]));
         dialog.close();
       } catch(e) {
+        status.setAttribute("role","alert");
         status.textContent=e.message;
         busy=coordinates.inert=bar.inert=cancel.disabled=save.disabled=false;
       }
@@ -218,6 +222,28 @@ window.imageSize = (() => {
     options.append(hint);
     if(cropping)options.append(coordinates);
     dialog.append(bar,options,stage,stats,foot);
+    const compact=matchMedia("(max-height: 265px), (max-height: 420px) and (max-width: 500px)");
+    const settings=node("div",null,"size-settings");
+    const toggle=node("button",t("Settings"),"size-toggle");
+    const close=node("button",t("Close"));
+    close.onclick=()=>settings.hidePopover();
+    settings.popover="auto";
+    toggle.popoverTargetElement=settings;
+    function arrange(){
+      if(compact.matches){
+        dialog.querySelector("h2").after(toggle,settings);
+        settings.append(bar,options,close);
+        options.prepend(before);
+      }else{
+        stage.before(bar,options);
+        stats.prepend(before);
+        toggle.remove();
+        settings.remove();
+      }
+    }
+    arrange();
+    compact.addEventListener("change",arrange);
+    dialog.addEventListener("close",()=>compact.removeEventListener("change",arrange),{once:true});
     save.disabled=true;
     paint();
     dialog.showModal();

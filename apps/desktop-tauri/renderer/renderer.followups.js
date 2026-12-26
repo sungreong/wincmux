@@ -90,6 +90,7 @@
   const dismissButton = (item, refresh, onSuccess) => {
     const button = document.createElement('button');
     button.type = 'button'; button.textContent = '지우기'; named(button, '실패 기록 지우기', item);
+    button.dataset.queueIcon = 'close';
     button.addEventListener('click', async () => {
       button.disabled = true;
       try { await rpc('followup.dismiss', { id: item.id }); onSuccess?.(); await refresh(); }
@@ -166,6 +167,7 @@
         if (item.status === 'failed') {
           const restore = document.createElement('button');
           restore.type = 'button'; restore.textContent = '입력창에 복원'; named(restore, '입력창에 복원', item);
+          restore.dataset.queueIcon = 'insert';
           restore.addEventListener('click', () => {
             const editor = document.getElementById('terminalPromptText');
             if (!editor || editor.value.trim()) {
@@ -320,7 +322,7 @@
     panel.dataset.paneId = paneId;
     panel.dataset.sessionId = sessionId;
     panel.setAttribute('aria-label', '이 터미널의 후속 입력');
-    panel.innerHTML = `<form class="followup-form"><header><h2>후속 입력 · 이 터미널</h2><button type="button" data-close aria-label="닫기">✕</button></header>
+    panel.innerHTML = `<form class="followup-form"><header><h2>후속 입력 · 이 터미널</h2><button type="button" data-close aria-label="닫기" data-dismiss-icon title="닫기">${typeof paneIcon === "undefined" ? "×" : paneIcon.close}</button></header>
       <p class="followup-target"></p><fieldset class="followup-modes"><legend>보낼 때</legend>
         <label><input type="radio" name="delivery_mode" value="after_completion" checked> 현재 작업 완료 후</label>
         <label><input type="radio" name="delivery_mode" value="at_time"> 지정 시각 이후</label></fieldset>

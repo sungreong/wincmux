@@ -7,6 +7,8 @@
 <link rel="stylesheet" href="./design-tokens.css">
 <link rel="stylesheet" href="./floating-input.css">
 <link rel="stylesheet" href="./quick-requests.css">
+<link rel="stylesheet" href="./input-assets.css">
+<link rel="stylesheet" href="./agent-command-picker.css">
 </head>
 <body>
 <header>
@@ -14,13 +16,15 @@
   <strong id="workspace" class="cut" data-i18n-ignore></strong>
   <span id="title" class="cut" data-i18n-ignore></span>
   <button id="pin" title="Pin input target" aria-label="Pin input target" aria-pressed="false"></button>
-  <button id="compact" title="Collapse window" aria-label="Collapse window" aria-expanded="true">−</button>
+  <button id="compact" title="Collapse window" aria-label="Collapse window" aria-expanded="true" data-pane-icon="subtract"></button>
   <button id="dock" title="Move below terminal" aria-label="Move below terminal" data-pane-icon="dockInput"></button>
   <button id="options" data-pane-icon="more" title="Input window options" aria-label="Input window options" popovertarget="menu"></button>
 </header>
 <div id="menu" popover>
   <label id="placement">Input position</label>
   <label><input id="top" type="checkbox">Always on top</label>
+  <button id="singleLine" data-pane-icon="insert" hidden>Insert as one line</button>
+  <button id="submitTerminal" data-pane-icon="send" hidden>Submit terminal input</button>
   <button id="schedule" hidden>후속 입력 예약</button>
   <button id="back">Back to terminal</button>
 </div>
@@ -33,9 +37,9 @@
 <main>
   <div id="queue"></div>
   <article>
-    <div id="time" hidden><input id="due" type="datetime-local" aria-label="후속 입력 시각"><button id="cancelTime" data-pane-icon="close" title="Close" aria-label="Close"></button></div>
-    <select id="choices" aria-label="Select command or skill" hidden></select>
-    <div id="images" hidden></div>
+    <div id="time" hidden><input id="due" type="datetime-local" aria-label="후속 입력 시각"><button id="cancelTime" data-pane-icon="close" title="Cancel scheduling" aria-label="Cancel scheduling"></button></div>
+    <div id="commandTools" hidden></div>
+    <div id="images" class="terminalImages" hidden></div>
     <textarea id="draft" aria-label="Message or command" placeholder="Type a message…" disabled></textarea>
     <footer>
       <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
@@ -53,17 +57,27 @@
     <span id="tracking">Follow selected terminal</span>
   </div>
 </main>
-<dialog id="preview">
-  <form method="dialog"><strong id="previewName" data-i18n-ignore></strong><button aria-label="Close" data-pane-icon="close"></button></form>
+<dialog id="preview" class="attachmentPreview" aria-labelledby="previewName">
+  <strong id="previewName" data-i18n-ignore></strong>
   <img id="previewImage" alt="">
+  <div>
+    <button type="button" id="previewDelete">저장된 이미지 삭제</button>
+    <button type="button" id="previewClose" autofocus>닫기</button>
+  </div>
 </dialog>
 <script src="./i18n.catalog.js"></script>
 <script src="./i18n.js"></script>
 <script src="./pane-icons.js"></script>
 <script src="./provider-catalog.js"></script>
 <script src="./builtin-skills.js"></script>
+<script src="./agent-command-input.js"></script>
+<script src="./agent-command-manager.js"></script>
 <script src="./quick-requests.js"></script>
 <script src="./input-placement.js"></script>
+<script src="./workspace-images.js"></script>
+<script src="./image-markup.js"></script>
+<script src="./image-size.js"></script>
+<script src="./window-caption.js"></script>
 <script src="./floating-input.js"></script>
 </body>
 </html>

@@ -8,6 +8,12 @@ process.stdin.setRawMode(true);
 process.stdin.setEncoding('utf8');
 let pending = '';
 let completed = 0;
+function receipt(prompt) {
+  const encoded = Buffer.from(prompt).toString('base64');
+  const index = process.argv.indexOf('--receipt-file');
+  if (index >= 0) require('node:fs').appendFileSync(process.argv[index + 1], encoded + '\n');
+  return encoded;
+}
 // Emulate CLIs which swallow Enter while applying a queued paste.
 let painting = false;
 function paintDraft(data, redraw) {
@@ -39,7 +45,7 @@ if (process.argv.includes('--osc-codex')) {
     if (painting) return;
     const prompt = pending.slice(0, enter);
     pending = '';
-    process.stdout.write('\x1b[5;1H\x1b[2KRECEIVED:' + Buffer.from(prompt).toString('base64') +
+    process.stdout.write('\x1b[5;1H\x1b[2KRECEIVED:' + receipt(prompt) +
       '\x1b]7501;state=working\x07\x1b[9;1HWorking · esc to interrupt\x1b[10;1H\x1b[2K› Ask Codex to do anything\x1b[10;3H');
   });
 } else if (startupGemini) {
@@ -123,7 +129,7 @@ process.stdin.on('data', data => {
   if (enter >= 0 && !painting) {
     const prompt = pending.slice(0, enter);
     pending = pending.slice(enter + 1);
-    process.stdout.write(`RECEIVED:${Buffer.from(prompt).toString('base64')}\r\n`);
+    process.stdout.write(`RECEIVED:${receipt(prompt)}\r\n`);
   }
 });
 }

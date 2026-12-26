@@ -8,14 +8,16 @@ button:disabled {opacity:.5;cursor:default}
 button:hover:not(:disabled),button[aria-pressed=true] {background:var(--surface-hover);color:var(--tone)}
 button:focus-visible,summary:focus-visible {outline:var(--focus-ring)}
 svg {width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-header,footer,#status,.row {display:flex;align-items:center;gap:3px}
-header {padding:6px 9px 0 12px}
+body > header,footer,#status {display:flex;align-items:center;gap:3px}
+body > header {padding:4px 12px 0}
+body > header button {width:32px;height:32px;padding:0;flex:none;}
 .cut {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
 #kind {color:var(--tone);padding:3px 7px;border-radius:5px;font-weight:650;font-size:12px;background:color-mix(in srgb,var(--tone) 12%,transparent)}
 #workspace {flex:1;font-size:14px;margin:0 5px}
 #title {max-width:39%;margin-right:4px}
 #menu {margin:0;inset:40px 8px auto auto;padding:10px;min-width:175px;max-width:90vw;background:var(--surface-panel);color:inherit;border:1px solid var(--border-strong);border-radius:8px;box-shadow:var(--shadow-menu)}
-#menu:popover-open {display:grid;gap:7px}
+#menu:popover-open {display:grid;gap:7px;max-height:calc(100vh - 46px);overflow:auto;overscroll-behavior:contain}
+#menu > button {justify-content:flex-start}
 #menu label {display:flex;align-items:center;gap:6px;min-height:26px}
 select {background:var(--surface-control);border:1px solid var(--border-strong);border-radius:5px;height:32px;max-width:100%;padding:0 6px}
 #details {padding:0 10px 4px;border-bottom:1px solid var(--border-default);font-size:12px;color:var(--text-secondary)}
@@ -31,46 +33,63 @@ main {flex:1;display:flex;flex-direction:column;gap:8px;padding:10px 12px 7px}
 #queue summary {min-height:38px;padding:0 10px}
 #queue summary b {flex:none}
 #queue .rows {max-height:min(32vh,240px);overflow:auto}
-.row {padding:4px 6px 4px 10px}
+/* Message on the first line; its state and any warning on the second. */
+.row {display:grid;grid-template:"body actions" 16px "meta actions" 16px / minmax(0,1fr) auto;column-gap:8px;align-items:center;min-height:42px;padding:4px 6px 4px 10px}
+.queue-body {grid-area:body;line-height:16px}
+.queue-meta {grid-area:meta;font-size:12px;line-height:16px;color:var(--text-secondary)}
+.queue-actions {grid-area:actions;display:flex;gap:3px}
+.row[data-kind=paused] strong {color:var(--warning)}
+.row[data-kind=failed] .queue-meta {color:var(--danger)}
 .row+.row,summary+.rows {border-top:1px solid var(--border-default)}
-.row>span {flex:1;min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.row button {border-color:var(--border-strong);min-width:34px;min-height:34px}
+.row button {border-color:var(--border-strong);width:32px;height:32px;padding:0}
+.row button:focus-visible {outline-offset:-2px}
+.row button[aria-disabled=true] {opacity:.5;cursor:default}
 article {flex:1;display:flex;flex-direction:column;gap:5px;background:var(--surface-input);border:1px solid var(--border-strong);border-radius:8px;min-width:0;padding:6px}
 article:focus-within {border-color:var(--tone)}
 textarea {width:100%;flex:1;resize:none;background:transparent;border:0;padding:5px 6px;outline:none;font-size:14px;line-height:1.6;min-height:44px}
-#images {display:flex;overflow-x:auto;gap:5px}
-#images button {padding:2px;border-color:var(--border-default)}
-#images img {width:52px;height:38px;object-fit:contain}
-#mode,small,#status {font-size:12px;color:var(--text-secondary)}
-small {margin-left:auto}
-#send {margin-left:5px;background:var(--tone);color:#101923;padding:0 11px;min-height:34px}
+#images button {min-width:0;min-height:0}
+#mode,footer small,#status {font-size:12px;color:var(--text-secondary)}
+footer {min-width:0}
+footer button {flex:none;white-space:nowrap}
+footer small {margin-left:auto}
+#mode {flex:0 1 auto;min-width:0;display:block;overflow:hidden;text-overflow:ellipsis}
+#send {margin-left:5px;background:var(--tone);color:#101923;padding:0 11px;min-height:32px}
 #send:hover:not(:disabled) {background:var(--tone);filter:brightness(1.12);color:#101923}
 #send span {display:flex}
 #status {justify-content:space-between;gap:9px}
 #state {overflow-wrap:anywhere}
 #state:before {content:"";display:inline-block;background:var(--tone);margin-right:7px;width:7px;height:7px;border-radius:50%}
-#state.error {color:var(--danger)}
+#state.error {color:var(--danger);text-wrap:balance;word-break:keep-all}
+#state.error:before {background:currentColor}
 #tracking {flex:none}
 @media(max-width:450px){
   main {padding:7px}
-  header {flex-wrap:wrap;padding-left:8px}
+  body > header {flex-wrap:wrap;padding-inline:8px}
   #title {order:5;flex-basis:100%;max-width:100%;margin:2px 4px 0;font-size:12px;color:var(--text-secondary)}
-  small {display:none}
+  footer small {display:none}
   #send {margin-left:auto;padding:0 6px}
-  #status,.row {flex-wrap:wrap}
-  .row>span {flex-basis:100%}
+  #status {flex-wrap:wrap}
+  .row {grid-template:"body body" 16px "meta actions" 28px / minmax(0,1fr) auto;row-gap:2px;min-height:0;padding:3px 6px}
+  .row button {width:28px;height:28px;min-width:28px;min-height:28px}
 }
 
 #compact {font-size:18px}
+#commandTools .agent-command-row {display:flex;align-items:center;gap:4px}
+#commandTools .agent-command-row button {padding:0;flex:none}
+#commandTools .agent-command-compact > :not(.agent-command-row,.agent-command-scope),
+#commandTools :is(.agent-command-save,.agent-command-remove,.agent-command-provider) {display:none}
+#choices {flex:1;min-width:0}
+#commandTools .agent-command-scope {margin:4px 0 0;color:var(--text-secondary);font-size:12px;overflow-wrap:anywhere}
+.agent-command-manager {margin:auto;width:min(560px,94vw);max-height:94vh;overflow:auto;background:var(--surface-panel);color:inherit;border:1px solid var(--border-default);border-radius:var(--radius-dialog);padding:12px}
+.agent-command-manager::backdrop {background:#0009}
+.agent-command-manager summary {display:none}
+.agent-command-manager textarea {outline-offset:1px}
+.agent-command-manager {overscroll-behavior:contain}
 #time {display:flex;align-items:center}
 #due {flex:1;min-width:0;height:32px;color:inherit;background:var(--surface-control);border:1px solid var(--border-strong)}
 body.compact main,body.compact #details {display:none}
 body.compact {overflow:hidden}
+html:has(dialog[open]),body:has(dialog[open]) {overflow:hidden}
 #tracking {max-width:50%}
 
-#images > span {display:inline-flex;align-items:center;gap:2px}
-#preview {width:fit-content;max-width:94vw;padding:8px;color:inherit;background:var(--surface-panel);border:1px solid var(--border-default);border-radius:8px}
-#preview::backdrop {background:rgb(0 0 0 / 60%)}
-#preview form {display:flex;align-items:center;justify-content:space-between;gap:6px}
-#previewName {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#previewImage {display:block;max-width:88vw;max-height:65vh;object-fit:contain}
+.asset-confirm .confirm-delete:hover:not(:disabled) {background:var(--danger);color:var(--text-on-accent);filter:brightness(1.12)}

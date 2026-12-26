@@ -46,7 +46,13 @@ impl Route {
         }
     }
     fn refresh(&self, app: &AppHandle) {
-        for host in HOSTS {
+        let windows = app.webview_windows();
+        for host in HOSTS.into_iter().chain(
+            windows
+                .keys()
+                .map(String::as_str)
+                .filter(|id| crate::focus::independent(id)),
+        ) {
             let _ = notify(
                 app,
                 host,
@@ -65,7 +71,9 @@ pub fn window_event(window: &tauri::Window, event: &WindowEvent) {
             let _ = window.hide();
             let _ = notify(window.app_handle(), LABEL, json!({"type":"hidden"}));
         }
-    } else if HOSTS.contains(&label) && matches!(event, WindowEvent::Destroyed) {
+    } else if (HOSTS.contains(&label) || crate::focus::independent(label))
+        && matches!(event, WindowEvent::Destroyed)
+    {
         let app = window.app_handle().clone();
         let label = label.to_owned();
         tauri::async_runtime::spawn(async move {
@@ -86,7 +94,7 @@ async fn show(app: &AppHandle, bridge: &Bridge, data: &Value) -> Result<(), Stri
     } else {
         let win =
             WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("floating-input.html".into()))
-                .title("WinCMux")
+                .title("플로팅 입력창 · WinCMux")
                 .visible(false)
                 .focused(false)
                 .background_color(tauri::window::Color(23, 26, 31, 255))
@@ -138,8 +146,11 @@ pub async fn input_bridge(
 ) -> Result<Value, String> {
     let app = window.app_handle();
     let label = window.label();
-    let host = HOSTS.contains(&label);
+    let host = HOSTS.contains(&label) || crate::focus::independent(label);
     let floating = label == LABEL;
+    if floating && op == "caption" {
+        return crate::focus::set_caption(&window, data["text"].as_str().unwrap_or_default());
+    }
     if !host && !floating {
         return Err("Invalid input window".into());
     }

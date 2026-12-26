@@ -55,7 +55,9 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
     if (scope?.workspace_id) return visibility.hide({ workspace_id: scope.workspace_id, ...filters });
   };
   const scopes = node("div", "notice-view-tabs");
-  const current = button("Current pane", () => changeScope(false));
+  scopes.setAttribute("role", "group");
+  scopes.setAttribute("aria-label", "Input scope");
+  const current = button("Current terminal", () => changeScope(false));
   const workspace = button("This workspace", () => changeScope(true));
   scopes.append(current, workspace);
   const tools = node("div", "input-history-tools");
@@ -268,7 +270,7 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
     tab.setAttribute("aria-label", tab.title);
     tab.setAttribute("aria-pressed", String(selected));
     view.setAttribute("aria-label", t("Sent inputs"));
-    current.textContent = t("Current pane");
+    current.textContent = t("Current terminal");
     workspace.textContent = t("This workspace");
     current.setAttribute("aria-pressed", String(!all));
     workspace.setAttribute("aria-pressed", String(all));
@@ -291,8 +293,8 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
     archiveCount.title = t("Ended conversations in this workspace");
     archiveSearch.placeholder = t("Search prompts or IDs");
     archiveSearch.setAttribute("aria-label", archiveSearch.placeholder);
-    describe(archiveSession, "Pane session");
-    archiveSession.options[0].text = t("All pane sessions");
+    describe(archiveSession, "Terminal session");
+    archiveSession.options[0].text = t("All terminal sessions");
     archiveFilterSummary.textContent = t("Filter and sort");
     archiveSortLabel.textContent = sortLabel.textContent;
     archiveOrder.options[0].text = order.options[0].text;
@@ -325,7 +327,7 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
       const name = pane?.pane_name || row.pane_name || t("Terminal") + " " + row.session_id.slice(0, 8);
       meta.textContent = [provider, pane?.group_name || row.group_name, t(name)].filter(Boolean).join(" · ");
       meta.title = meta.textContent + " · " + displayTime(row.sent_at);
-      badge.textContent = t(!pane ? "Session ended" : pane.session_id === session ? "Current pane" : "Open");
+      badge.textContent = t(!pane ? "Session ended" : pane.session_id === session ? "Current terminal" : "Open");
       badge.dataset.live = String(Boolean(pane));
       for (const control of details.querySelectorAll("[data-history-jump]")) control.disabled = !pane;
     }
@@ -865,7 +867,7 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
   function openArchive() {
     archiveSearch.value = archiveFrom.value = archiveUntil.value = "";
     archiveOrder.value = "newest";
-    archiveSession.replaceChildren(new Option(t("All pane sessions"), ""));
+    archiveSession.replaceChildren(new Option(t("All terminal sessions"), ""));
     archiveFilters.open = false;
     archiveHeader.after(visibility.feedback);
     archive.showModal();
@@ -881,12 +883,12 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
       });
       if (!archive.open || selected !== scope) return;
       const previous = archiveSession.value;
-      archiveSession.replaceChildren(new Option(t("All pane sessions"), ""),
+      archiveSession.replaceChildren(new Option(t("All terminal sessions"), ""),
         ...items.map(row => new Option(archivePaneName(row), row.session_id)));
       if (items.some(row => row.session_id === previous)) archiveSession.value = previous;
       else if (previous) void resetArchive();
     } catch {
-      if (archive.open && selected === scope) archiveStatus.textContent = t("Could not load pane sessions.");
+      if (archive.open && selected === scope) archiveStatus.textContent = t("Could not load terminal sessions.");
     }
   }
 
@@ -1014,6 +1016,7 @@ window.wincmuxInputHistory = function ({ picker, panel, select, request, context
   window.addEventListener("wincmux:languagechange", labels);
   labels();
   return {
+    showWorkspace() { changeScope(true); },
     openEntry(row, item, workspace) {
       return jumpTo(row, item, workspace);
     },

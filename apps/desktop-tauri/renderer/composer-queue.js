@@ -20,9 +20,12 @@
       ? `Waiting input (${count}) · Cancelled (${cancelled})`
       : `Waiting input (${count})`;
   };
-  window.wincmuxQueueRow = ({className, status, preview, name, send, toggle, cancel, paused}) => {
+  window.wincmuxQueueRow = ({className, status, statusText, preview, name, send, toggle, cancel, paused}) => {
     const row = document.createElement("div");
     row.className = className + " composer-queue-row";
+    // The floating input shows the message and its state on separate lines.
+    row.dataset.queueBody = name ?? preview;
+    if (statusText) row.dataset.queueStatus = statusText;
     const label = document.createElement("span");
     label.textContent = label.title = preview;
     if (status) row.append(status);
@@ -45,6 +48,7 @@
     action(cancel, "close", "취소");
     return row;
   };
+  let cancelledSerial = 0;
   window.wincmuxCancelledInputs = ({getEditor, report, onChange}) => {
     let entries = [];
     let notice = "";
@@ -53,7 +57,7 @@
       get count() { return entries.length; },
       add(text) {
         if (typeof text !== "string" || !text.trim()) return;
-        entries.unshift({text});
+        entries.unshift({id:`cancelled-${++cancelledSerial}`, text});
         notice = "";
         onChange();
       },
@@ -70,8 +74,11 @@
         for (const [index, entry] of entries.entries()) {
           const row = document.createElement("div");
           row.className = "composer-cancelled-row composer-queue-row";
+          row.dataset.queueId = entry.id;
+          row.dataset.queueBody = entry.text;
           const label = document.createElement("span");
           const cancelledLabel = window.wincmuxI18n?.t("Cancelled") ?? "취소됨";
+          row.dataset.queueStatus = cancelledLabel;
           label.textContent = label.title = `${cancelledLabel} · ${entry.text}`;
           const subject = shortPreview(entry.text);
           const restore = makeButton("복원", () => {
@@ -103,6 +110,7 @@
           });
           for (const [control, title, icon] of [[restore, "입력창에 복원", "insert"], [drop, "취소 기록 삭제", "close"]]) {
             control.className = "composer-icon-button";
+            control.dataset.queueIcon = icon;
             control.type = "button";
             control.innerHTML = paneIcon[icon];
             control.title = `${title}: ${subject}`;

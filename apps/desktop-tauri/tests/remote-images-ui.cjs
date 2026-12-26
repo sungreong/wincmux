@@ -157,8 +157,14 @@ module.exports = async (page, mode, project, exec, container, pipe, port, child)
         document.getElementById("attach").click();
       })()`);
       await until(()=>floating.eval('document.querySelectorAll("#images img").length===3 && !document.getElementById("draft").readOnly'),mode+" floating upload");
-      await floating.eval('document.querySelector("#images span:last-child img").click()');
+      await floating.eval('document.querySelector("#images .attachment-tile:last-child img").click()');
       await until(()=>floating.eval('document.getElementById("preview").open && document.getElementById("previewImage").naturalWidth===480'),mode+" floating preview");
+      for(const [button,editor] of [[".image-crop",".image-size-dialog"],[".image-compress",".image-size-dialog"],[".markup-open",".image-markup"]]){
+        await floating.eval(`document.querySelector("#preview ${button}").click()`);
+        await until(()=>floating.eval(`!!document.querySelector("${editor}[open]")`),mode+" floating "+button);
+        await floating.eval(`document.querySelector("${editor}").close()`);
+        await until(()=>floating.eval(`!document.querySelector("${editor}") && document.querySelector("#preview").open`),mode+" back to preview");
+      }
       await floating.eval('(()=>{document.getElementById("preview").close();const s=document.getElementById("placementChoice");s.value="modal";s.dispatchEvent(new Event("change"));})()');
       await until(()=>ev('!!formImage.closest(".remote-input-dialog[open]")'),mode+" floating to modal");
       console.log(mode+" modal to floating upload, preview and return passed");

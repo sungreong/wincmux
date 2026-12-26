@@ -78,8 +78,9 @@ module.exports = async function annotate(page, mode) {
   await until(()=>ev('Math.abs(ink("canvas").getBoundingClientRect().width-Math.min(ink("canvas").parentElement.clientWidth,ink("canvas").parentElement.clientHeight*1.6))<2'),mode+" fit");
   const original = await ev("pixels()");
   const draw = async (name,x,y,u=x,v=y) => {
-    const rect = await ev(`(()=>{
+    const rect = await ev(`(async()=>{
       ink('[data-tool=${name}]').click();
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
       return ink('canvas').getBoundingClientRect().toJSON()
     })()`);
     const mouse = (type,px,py)=>page.request("Input.dispatchMouseEvent", {

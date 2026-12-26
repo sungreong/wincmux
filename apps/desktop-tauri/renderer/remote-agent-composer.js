@@ -180,7 +180,8 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
         else if (receipt?.draft_left) report("취소했지만 이미 붙여넣은 초안이 터미널 입력창에 남아 있습니다. 직접 지우거나 제출하세요.");
       });
       queue.append(window.wincmuxQueueRow({
-        className: "remote-composer-item", preview: `${delivery}${when} · ${item.preview}`, name: item.preview, send, paused: item.paused,
+        className: "remote-composer-item", statusText: delivery + when,
+        preview: `${delivery}${when} · ${item.preview}`, name: item.preview, send, paused: item.paused,
         toggle, cancel
       }));
     }

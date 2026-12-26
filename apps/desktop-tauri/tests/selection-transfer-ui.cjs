@@ -21,7 +21,7 @@ async function main() {
     WEBVIEW2_USER_DATA_FOLDER:path.join(temp,"webview"),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-address=127.0.0.1 --remote-debugging-port="+port+" --disable-background-timer-throttling --disable-renderer-backgrounding"
   }});
-  let page, assets;
+  let page, assets, host;
   const ev = async s => {
     try { return await page.eval(s); }
     catch (error) { throw new Error(s.slice(0,120) + " — " + error.message); }
@@ -44,6 +44,17 @@ async function main() {
     assert.equal(await ev("window.__TAURI__.window.getCurrentWindow().isVisible()"),false);
     const ws = await ev("rpc('workspace.create',"+JSON.stringify({name:"Transfer QA",path:temp,backend:"custom"})+")");
     await ev("loadWorkspaces().then(()=>switchWorkspace("+JSON.stringify(ws.workspace.id)+"))");
+    if (process.argv.includes("--desk")) {
+      host = page;
+      const label = await ev("wincmuxFocus.open('workspace')");
+      assert.match(label, /^desk-/);
+      page = await connect(port,child,target=>target.url.includes("workspaceWindow="));
+      await page.request("Runtime.enable");
+      await until(()=>ev('typeof state!=="undefined" && state.bootstrapReady'),"desk bootstrap",20000);
+      assert.equal(await ev("state.selectedWorkspaceId"),ws.workspace.id);
+      assert.equal(await ev("window.__TAURI__.webviewWindow.getCurrentWebviewWindow().label"),label);
+      console.log("Testing independent workspace window");
+    }
     const initial = await until(()=>ev("state.paneViews.keys().next().value"),"pane");
     const fixture = path.join(temp,"fixture.cjs");
     fs.writeFileSync(fixture, 'process.stdin.setRawMode(true); process.stdin.on("data",d=>require("fs").appendFileSync(process.argv[2],d)); console.log("READY");');
@@ -179,6 +190,20 @@ async function main() {
     await until(()=>ev('qaCopy==="etur"'),"partial original text retained");
     assert.equal(await ev("qaEditor.value"),code);
     await key("Escape",27);
+    const doc = path.join(temp,"selection.md");
+    fs.writeFileSync(doc,"# Notes\n\n**Markdown selection**");
+    await ev("window.wincmuxWorkspaceViewer.revealPath("+JSON.stringify(doc)+",state.selectedWorkspaceId)");
+    await until(()=>ev('!!document.querySelector("#viewerPreview .workspace-viewer-markdown p")'),"Markdown preview");
+    await ev('getSelection().selectAllChildren(document.querySelector("#viewerPreview .workspace-viewer-markdown p"))');
+    await until(()=>ev('!!document.querySelector("'+actions+'")'),"Markdown controls");
+    await ev('document.querySelector("'+actions+' button").click()');
+    assert.equal(await ev("qaCopy"),"Markdown selection");
+    await ev('document.querySelector("'+actions+' button:last-child").click()');
+    await until(()=>ev('document.querySelectorAll(".transfer-targets button").length===2'),"Markdown picker");
+    await ev('[...document.querySelectorAll(".transfer-targets button")].find(b=>b.textContent.includes("Claude")).click()');
+    await until(()=>ev('qaEditor.value.includes("selection.md") && qaEditor.value.endsWith("Markdown selection")'),"Markdown draft");
+    assert.ok((await ev("qaEditor.value")).startsWith(code));
+    console.log("PASS rendered Markdown copy and transfer");
     await ev('document.getElementById("viewerClose").click()');
     console.log("PASS selected code, repeated lines, indentation, file path, same-agent draft");
     await sleep(350);
@@ -204,9 +229,11 @@ async function main() {
     throw error;
   } finally {
     if(page) {
-      await page.eval("rpc('runtime.shutdown_all',{confirmed:true})",3000).catch(()=>{});
-      await page.eval("window.__TAURI__.window.getCurrentWindow().close()",1500).catch(()=>{});
-      page.close();
+      const root = host || page;
+      await root.eval("rpc('runtime.shutdown_all',{confirmed:true})",3000).catch(()=>{});
+      await root.eval("window.__TAURI__.window.getCurrentWindow().close()",1500).catch(()=>{});
+      if (page !== root) page.close();
+      root.close();
       assets?.close();
     }
     await sleep(500);

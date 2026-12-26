@@ -149,19 +149,28 @@ async function run() {
     const floating=await connect(port,child,p=>p.url.includes("floating-input.html"));
     try {
       await until(()=>floating.eval('!!document.querySelector("#queue .row button")'),"floating queue");
-      await floating.eval('document.querySelector("#queue .row button:nth-of-type(2)").click()');
+      await floating.eval('document.querySelector("#queue .row button:nth-of-type(2)").focus();document.activeElement.click()');
       await until(()=>cdp.eval(`rpc("followup.list",{session_id:${JSON.stringify(sid)}}).then(r=>r.items[0]?.status==="paused")`),"pause from floating");
       await until(()=>floating.eval('document.querySelector("#queue .row button:nth-of-type(2)")?.title.includes("재개")'),"resume available");
+      await until(()=>floating.eval('document.activeElement===document.querySelector("#queue .row button:nth-of-type(2)")'),"pause keeps focus on resume");
       await floating.eval('document.querySelector("#queue .row button:nth-of-type(2)").click()');
       await until(()=>cdp.eval(`rpc("followup.list",{session_id:${JSON.stringify(sid)}}).then(r=>r.items[0]?.status==="pending")`),"resume from floating");
       await floating.eval('document.querySelector("#mode").click()');
       await until(()=>floating.eval('!document.querySelector("#choices").hidden && document.querySelector("#choices").options.length>1'),"quick commands");
+      await floating.eval('document.querySelector("#commandTools .agent-picker-trigger").click()');
+      await until(()=>floating.eval('!!document.querySelector(".agent-command-picker[open] .agent-picker-results button")'),"floating skill search");
+      await require("./floating-picker-ui.cjs")(cdp,floating);
+      await floating.eval('document.querySelector("#commandTools .agent-command-manage").click()');
+      await until(()=>floating.eval('!!document.querySelector(".agent-command-manager[open] .agent-command-save")'),"floating command manager");
+      await floating.eval('document.querySelector(".agent-manager-close").click()');
       await floating.eval('document.querySelector("#mode").click()');
       await until(()=>floating.eval('document.querySelector("#choices").hidden'),"message mode");
       fs.writeFileSync(path.join(root,"artifacts","terminal-input","floating-queue.png"),Buffer.from((await floating.request("Page.captureScreenshot",{format:"png"})).data,"base64"));
+      if(process.argv.includes("--floating-tools"))await require("./floating-queue-ui.cjs")(cdp,floating,sid);
       await floating.eval('document.querySelector("#dock").click()');
       await until(()=>cdp.eval('document.getElementById("terminalPromptText").offsetHeight>0'),"dock with queue");
     }finally{floating.close();}
+    if(process.argv.includes("--floating-tools"))return;
     await cdp.eval(`rpc('session.write',{session_id:${JSON.stringify(sid)},data:'#finish#'})`);
     await until(() => cdp.eval(`state.agentStates.get(${JSON.stringify(sid)})?.terminal_completed_count > 0`), 'rendered completion').catch(async error => {
       throw Error(`${error.message}; agent=${JSON.stringify(await cdp.eval(`rpc('agent.list')`))}; tail=${JSON.stringify(await cdp.eval(`rpc('session.tail',{session_id:${JSON.stringify(sid)}})`))}; ui=${JSON.stringify(await cdp.eval(`state.agentStates.get(${JSON.stringify(sid)})`))}`);
@@ -253,9 +262,12 @@ async function run() {
     const claudeCall = (method, params = {}) => cdp.eval(`rpc(${JSON.stringify(method)},${JSON.stringify({ session_id: claudeSid, ...params })})`);
     const claudeState = async () => (await claudeCall('agent.list')).items.find(item => item.session_id === claudeSid);
     const claudeOutput = async () => (await claudeCall('session.tail')).output;
+    await until(async () => /PS [^\r\n>]+>/.test(await claudeOutput()), 'PowerShell prompt before fixture launch');
     await claudeCall('session.write', { data: launch });
     await until(async () => (await claudeOutput()).includes('Claude fixture loading'), 'Claude launched inside PowerShell');
-    assert.equal((await claudeState()).state, 'working', 'launch looks busy before the first prompt appears');
+    await until(async () => (await claudeState())?.state === 'working', 'launch looks busy before the first prompt appears').catch(async error=>{
+      throw Error(error.message+' '+JSON.stringify(await claudeState()));
+    });
     const reserved = await claudeCall('followup.schedule', { prompt: 'Explicit reservation', delivery_mode: 'after_completion' });
     const firstClaudePrompt = '안녕 Claude';
     await cdp.eval(`(() => {
@@ -281,7 +293,8 @@ async function run() {
     const codexCall = (method, params = {}) => cdp.eval(`rpc(${JSON.stringify(method)},${JSON.stringify({ session_id: codexSid, ...params })})`);
     const codexReceipt = async prompt => (await codexCall('session.tail')).output.includes('RECEIVED:' + Buffer.from(prompt).toString('base64'));
     await until(async () => (await codexCall('agent.list')).items.some(item => item.session_id === codexSid && item.terminal_ready), 'Codex prompt ready');
-    await cdp.eval(`(() => { ${composer}.value='Codex UI first'; document.getElementById('terminalPromptSend').click(); })()`);
+    await until(() => cdp.eval(`!${composer}.disabled && !${composer}.readOnly && !document.getElementById('terminalPromptSend').disabled`), 'Codex composer is ready');
+    await cdp.eval(`(() => { ${composer}.value='Codex UI first'; ${composer}.dispatchEvent(new Event('input',{bubbles:true})); document.getElementById('terminalPromptSend').click(); })()`);
     await until(() => codexReceipt('Codex UI first'), 'Codex UI button submits to ready terminal');
     await until(() => cdp.eval('!document.getElementById("terminalPromptText").readOnly'), 'Codex composer available');
     await cdp.eval(`(() => {

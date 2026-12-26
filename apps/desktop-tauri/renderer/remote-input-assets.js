@@ -101,15 +101,14 @@ window.bindRemoteInputAssets = ({ rpc, invoke, focused, reveal, report }) => {
     }
   });
   ui.bindInputAssetPrompt();
-  const overlay = el("inputAssetPromptOverlay");
   dialog.addEventListener("close", () => {
     ui.closeInputAssetPrompt();
-    document.body.append(overlay);
     area.style.display = "none";
     area.replaceChildren();
     area.dataset.assets = "[]";
     assets.clear();
   });
+  el("inputAssetsClose").innerHTML = paneIconMarkup("close");
   el("inputAssetsClose").onclick = () => dialog.close();
   el("inputAssetsBtn").onclick = async () => {
     try {
@@ -117,18 +116,10 @@ window.bindRemoteInputAssets = ({ rpc, invoke, focused, reveal, report }) => {
       const ws = workspace();
       el("inputAssetsLocation").textContent = ws.path;
       status.textContent = "";
-      dialog.append(overlay);
       dialog.showModal();
       await ui.loadInputAssets(ws);
     } catch (error) { report(error); }
   };
-  document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && !overlay.hidden && !document.querySelector(".asset-zoom[open],.image-markup[open],.image-size-dialog[open],.asset-confirm[open]")) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      ui.closeInputAssetPrompt();
-    }
-  }, true);
   return {
     async preview(record) {
       try {
