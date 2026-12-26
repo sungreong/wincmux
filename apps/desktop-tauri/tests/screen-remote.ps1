@@ -1,3 +1,4 @@
+param([switch]$IndependentWindows)
 $ErrorActionPreference = "Stop"
 $fixture = "wincmux-team-" + [guid]::NewGuid().ToString("N")
 $keyPath = Join-Path ([IO.Path]::GetTempPath()) ($fixture + ".key")
@@ -36,8 +37,16 @@ cp /tmp/fixture-key.pub /root/.ssh/authorized_keys
   $env:WINCMUX_ACTIVITY_SSH_FINGERPRINTS = ($fingerprints | ForEach-Object { $_.Split(" ")[1] }) -join " "
   $env:WINCMUX_ACTIVITY_CONTAINER = $id
   $env:WINCMUX_TEAM_MOCK_CLAUDE = '1'
-  node --experimental-websocket (Join-Path $PSScriptRoot 'team-view-ui.cjs') --remote-live-scope
-  if ($LASTEXITCODE -ne 0) { throw "Team UI verification failed" }
+  if ($IndependentWindows) {
+    $env:WINCMUX_DESK_TEST = "1"
+    if (-not $env:WINCMUX_ACTIVITY_TEST_EXE) {
+      $env:WINCMUX_ACTIVITY_TEST_EXE = (Resolve-Path (Join-Path $PSScriptRoot '../src-tauri/target/release/wincmux-tauri.exe')).Path
+    }
+    node --experimental-websocket (Join-Path $PSScriptRoot 'workspace-focus.cjs') --remote
+  } else {
+    node --experimental-websocket (Join-Path $PSScriptRoot 'team-view-ui.cjs') --remote-live-scope
+  }
+  if ($LASTEXITCODE -ne 0) { throw "Remote UI verification failed" }
 } finally {
   docker stop -t 1 $id | Out-Null
   if (Test-Path -LiteralPath $keyPath) { Remove-Item -LiteralPath $keyPath }

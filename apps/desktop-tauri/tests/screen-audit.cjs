@@ -4,7 +4,8 @@ const path = require("node:path");
 const {spawnSync} = require("node:child_process");
 const {createHash} = require("node:crypto");
 const root = path.resolve(__dirname,"../../..");
-const exe = path.join(__dirname,"../src-tauri/target/release/wincmux-tauri.exe");
+const customTarget = process.env.WINCMUX_SCREEN_TARGET_DIR;
+const exe = path.resolve(customTarget || path.join(__dirname,"../src-tauri/target"),"release/wincmux-tauri.exe");
 const version = require("../../../package.json").version;
 const suites = [
   ["screen-flows","버튼 클릭·복귀·겹침·접근성 이름"],
@@ -32,36 +33,83 @@ const suites = [
   ["screen-remote","격리된 Docker와 SSH 연결·팀 보기·대기열"]
 ].map(([script,title,...args])=>({id:[script,...args.map(v=>v.slice(2))].join("-"),script,title,args}));
 const argv = process.argv.slice(2);
+const extended = [
+  ["floating-input-ui","분리 입력창·고정·재결합"],
+  ["workspace-focus","독립 작업창·파일 탐색·편집"],
+  ["workspace-focus","창 관리·일괄 닫기·복원","--batch"],
+  ["terminal-management-ui","터미널 더보기·고정·정리"],
+  ["workspace-skills-ui","스킬 관리와 연결"],
+  ["account-profiles-ui","도구 계정과 사용량"],
+  ["workspace-images-ui","입력 자료·주석·크기·삭제"],
+  ["workspace-sidebar","작업공간 테마","--appearance"],
+  ["workspace-sidebar","작업공간 그룹","--groups"],
+  ["workspace-sidebar","작업공간 복제","--clone"],
+  ["workspace-viewer","파일 탐색·검색·미리보기·Git"],
+  ["error-notifications-ui","알림과 완료 기록 배치","--history-layout"],
+  ["error-notifications-ui","전송 이력과 요청 상태","--input-history-task"],
+  ["error-notifications-ui","요청별 변경 검토","--task-review"],
+  ["error-notifications-ui","보조 패널과 복귀","--panel-parity"],
+  ["followups","후속 입력과 전달 상태"]
+];
+for(const [script,title,...args] of extended){
+  const id=[script,...args.map(value=>value.slice(2))].join("-");
+  suites.push({id,title,args,script,extended:true});
+}
+const windows = [
+  ["workspace-focus-desk-parity","workspace-focus","독립 창 도구 모음",["--desk-parity"]],
+  ["workspace-focus-desk","workspace-focus","독립 작업공간 두 창"],
+  ["workspace-focus-history","workspace-focus","터미널 창 전송 이력과 비교",["--history"]],
+  ["selection-transfer-ui","selection-transfer-ui","선택 영역 전송"],
+  ["selection-transfer-ui-desk","selection-transfer-ui","독립 창 선택 영역 전송",["--desk"]],
+  ["builtin-skills-ui","builtin-skills-ui","빠른 요청과 내장 스킬"],
+  ["screen-remote-desk","screen-remote","독립 SSH·Docker 창",["-IndependentWindows"]],
+  ["workspace-viewer-web-preview","workspace-viewer","Vite 별도 미리보기 창",["--web-preview"]]
+];
+for(const [id,script,title,args=[]] of windows){
+  suites.push({id,script,title,args,extended:true,windows:true});
+}
 if(argv.includes("--list")){console.table(suites.map(({id,title})=>({id,title})));process.exit(0);}
-const selection = argv.filter(arg=>arg!=="--remote");
+const selection = argv.filter(arg=>!["--remote","--extended","--windows"].includes(arg));
 if(selection.some(id=>!suites.some(item=>item.id===id)))throw Error("Unknown case. Use --list.");
 if(!fs.existsSync(exe))throw Error("Release EXE required. Run npm run build first.");
 const sha = createHash("sha256").update(fs.readFileSync(exe)).digest("hex");
 const out = path.join(root,"artifacts","screen-audit",new Date().toISOString().replace(/[:.]/g,"-"));
 fs.mkdirSync(out,{recursive:true});
 console.log(out);
+const inventory = require("./screen-inventory.cjs").check();
+fs.writeFileSync(path.join(out,"inventory.json"), JSON.stringify(inventory,null,2));
 const records = [];
 function save(){
   const counts=["PASS","FAIL","SKIP","PENDING"].map(status=>status+" "+records.filter(row=>row.status===status).length).join(" · ");
   const lines=["# WinCMux 화면 검사","","패키지 "+version+" · "+counts,"","검사 실행 파일 SHA-256 `"+sha+"`","",
     "각 항목은 별도 앱 데이터로 실행한다. 레이아웃 검사에는 모의 데이터가 포함된다. 실제 계정의 모델 응답, OS 권한 창, 설치 마법사는 범위 밖이다.","",
+    "[소스 위치 목록](inventory.json) · "+inventory.items.length+"곳 · 검토 대기 "+inventory.changes.length+"건. 실행 결과는 아래 표를 확인합니다.","",
     "| 검사 | 결과 | 초 | 로그 및 캡처 |","|---|---|---:|---|"];
   for(const row of records){
     const links=row.files.map(f=>"["+f+"]("+row.id+"/"+encodeURIComponent(f)+")").join(" ");
     lines.push("| "+row.title+" | "+row.status+" | "+row.seconds+" | "+(links||row.reason||"")+" |");
   }
   fs.writeFileSync(path.join(out,"report.md"),lines.join("\n")+"\n");
-  fs.writeFileSync(path.join(out,"results.json"),JSON.stringify({version,sha,records},null,2));
+  fs.writeFileSync(path.join(out,"results.json"),JSON.stringify({version,exe,sha,records},null,2));
 }
 for(const s of suites){
   if(selection.length&&!selection.includes(s.id))continue;
+  const flag=s.windows?"--windows":"--extended";
+  if(!selection.length&&s.extended&&!argv.includes(flag)){
+    records.push({...s,status:"SKIP",reason:flag+" 옵션 필요",seconds:0,files:[]});
+    continue;
+  }
   records.push({...s,status:"PENDING",seconds:0,files:[]});
 }
 save();
 for(const row of records) {
+  if(row.status==="SKIP")continue;
   const remote=row.script==="screen-remote";
   if(remote&&!argv.includes("--remote")) {
     row.status="SKIP";row.reason="--remote 옵션 필요";save();continue;
+  }
+  if(row.id==="workspace-viewer-web-preview"&&!process.env.WINCMUX_VITE_FIXTURE_MODULES){
+    row.status="SKIP";row.reason="WINCMUX_VITE_FIXTURE_MODULES 필요";row.files=[];save();continue;
   }
   const folder=path.join(out,row.id);
   fs.mkdirSync(folder);
@@ -69,9 +117,20 @@ for(const row of records) {
   for(const key of Object.keys(env)){
     if(/^WINCMUX_.*(_TEST_EXE|_SCREENSHOT)$|^WINCMUX_(CAPTURE_|TEAM_|ACTIVITY_)/.test(key))delete env[key];
   }
+  for(const suite of ["ACTIVITY","VIEWER","I18N","FOLLOWUP","TERMINAL_MANAGEMENT","REMOTE_LAYOUT"]){
+    env["WINCMUX_"+suite+"_TEST_EXE"]=exe;
+  }
+  if(row.extended){
+    for(const key of ["WINCMUX_QA_CLAUDE_EXE","WINCMUX_TEST_LOCAL_CLIPBOARD","WINCMUX_TERMINAL_MANAGEMENT_DOCKER","WINCMUX_FOCUS_FILES","WINCMUX_BATCH_TEST"])delete env[key];
+    for(const key of ["WINCMUX_DESK_TEST","WINCMUX_FOCUS_MCP","WINCMUX_VIEWER_EDIT","WINCMUX_TEST_INJECT_SOURCE","WINCMUX_DESK_FILES"])delete env[key];
+    if(row.id==="workspace-focus-desk")env.WINCMUX_DESK_TEST="1";
+    env.WINCMUX_TERMINAL_MANAGEMENT_SCREENSHOTS=folder;
+    if(row.id==="workspace-focus")env.WINCMUX_FOCUS_FILES="1";
+  }
+  const needsExe=["floating-input-ui","error-notifications-ui","composer-width-ui","remote-directory-ui"].includes(row.script);
   const command=remote?"pwsh":process.execPath;
-  const args=remote?["-NoProfile","-File",path.join(__dirname,"screen-remote.ps1")]:
-    ["--experimental-websocket",path.join(__dirname,row.script+".cjs"),...row.args];
+  const args=remote?["-NoProfile","-File",path.join(__dirname,"screen-remote.ps1"),...row.args]:
+    ["--experimental-websocket",path.join(__dirname,row.script+".cjs"),...(needsExe?[exe]:[]),...row.args];
   const start=Date.now();
   const result=spawnSync(command,args,{cwd:root,windowsHide:true,env,encoding:"utf8",timeout:240000,maxBuffer:8*1024*1024});
   row.seconds=Math.round((Date.now()-start)/100)/10;
@@ -89,4 +148,4 @@ for(const row of records) {
   console.log(row.status,row.id,row.seconds+"s");
   save();
 }
-if(records.some(r=>r.status==="FAIL"))process.exitCode=1;
+if(inventory.changes.length||records.some(r=>r.status==="FAIL"))process.exitCode=1;
