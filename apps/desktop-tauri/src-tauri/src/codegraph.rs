@@ -13,7 +13,8 @@ pub async fn codegraph_action(window: tauri::WebviewWindow, params: Value) -> Re
     if !matches!(
         window.label(),
         "main" | "ssh-workspace" | "docker-workspace"
-    ) {
+    ) && !crate::focus::independent(window.label())
+    {
         return Err("Open a workspace first.".into());
     }
     execute(window.app_handle(), params, false).await

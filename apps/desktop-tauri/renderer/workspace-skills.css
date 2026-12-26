@@ -344,7 +344,7 @@
   padding: var(--space-2);
   border-bottom: 1px solid var(--border-default);
   text-align: start;
-  vertical-align: top;
+  vertical-align: middle;
   overflow-wrap: anywhere;
 }
 .workspace-skill-table thead th { position: sticky; inset-block-start: var(--skill-heading-offset, 0px); z-index: 2; background: var(--surface-panel); color: var(--text-secondary); font-size: var(--type-label); word-break: keep-all; }
@@ -541,7 +541,7 @@
 [data-document-info] .workspace-skill-history li { background: transparent; border: 0; border-radius: 0; padding: 2px; }
 @container (max-width: 550px) {
   .workspace-skills-dialog [data-library] article {
-    grid-template-columns: 2rem minmax(0, 1.5fr) minmax(0, 1fr) auto;
+    grid-template-columns: 3rem minmax(0, 1.5fr) minmax(0, 1fr) auto;
     gap: 4px;
     padding-inline-end: 0;
   }
@@ -549,7 +549,7 @@
   .workspace-skills-dialog [data-library] .workspace-skill-number { width: 100%; padding: 0; }
 }
 @container (max-width: 340px) {
-  .workspace-skills-dialog [data-library] article { grid-template-columns: 20px minmax(0, 1.7fr) minmax(0, 1fr) auto; }
+  .workspace-skills-dialog [data-library] article { grid-template-columns: 3rem minmax(0, 1.7fr) minmax(0, 1fr) auto; }
   .workspace-skills-dialog [data-library] .workspace-skill-row-icon { width: 26px; }
 }
 .workspace-skill-size-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -585,7 +585,6 @@
 }
 /* Installed skill list: readable names, aligned number/action columns, compact toolbar. */
 .workspace-skills-dialog .workspace-skill-table tbody th[scope="row"] { font-weight: var(--weight-strong); min-width: 0; }
-.workspace-skills-dialog .workspace-skill-table :is(td, th):first-child:not([colspan]) { vertical-align: top; padding-block-start: 10px; }
 .workspace-skills-dialog .workspace-skill-table .workspace-skill-document-link {
   min-width: 0;
   max-width: 100%;

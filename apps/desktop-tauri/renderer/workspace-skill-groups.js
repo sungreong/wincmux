@@ -117,7 +117,7 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
   modal.setAttribute("aria-labelledby", "workspaceSkillCaptureTitle");
   modal.innerHTML = `
     <header class="workspace-skills-header"><h2 id="workspaceSkillCaptureTitle">Save as skill group</h2>
-      <button type="button" data-close-group aria-label="Close">×</button></header>
+      <button type="button" data-close-group aria-label="Close" data-dismiss-icon title="Close">${paneIcon.close}</button></header>
     <form class="workspace-skill-subdialog-body">
       <label class="workspace-skill-group-field"><span>Group name</span><input name="name" maxlength="64" required></label>
       <label class="workspace-skill-group-field"><span>Group description</span><textarea name="description" rows="2" maxlength="500"></textarea></label>
@@ -131,7 +131,7 @@ window.wincmuxSkillGroups =function(dialog, { center, work, status, library, sho
   editor.setAttribute("aria-labelledby", "workspaceSkillGroupEditorTitle");
   editor.innerHTML = `
     <header class="workspace-skills-header"><h2 id="workspaceSkillGroupEditorTitle"></h2>
-      <button type="button" data-close-group-editor aria-label="Close">×</button></header>
+      <button type="button" data-close-group-editor aria-label="Close" data-dismiss-icon title="Close">${paneIcon.close}</button></header>
     <form data-group-form class="workspace-skill-subdialog-body">
       <fieldset>
         <label class="workspace-skill-group-field"><span>Group name</span><input name="name" maxlength="64" required></label>

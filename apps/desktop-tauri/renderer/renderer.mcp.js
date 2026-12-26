@@ -24,10 +24,24 @@
     error.textContent = String(cause?.message ?? cause);
     error.hidden = false;
   }
-  function render(settings) {
+  const folderStatus = document.getElementById('mcpFolderStatus');
+  const folderChanged = () => developmentFolder.value.trim() !== (lastSettings?.development_folder ?? '');
+  function updateFolderStatus() {
+    folderStatus.textContent = folderChanged() ? window.wincmuxI18n.t('Save to apply the new folder.') : '';
+  }
+  developmentFolder.addEventListener('input', updateFolderStatus);
+  developmentFolder.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || event.repeat) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (folderChanged()) void saveDevelopmentFolder(developmentFolder.value.trim());
+  });
+  function render(settings, resetFolder = false) {
+    const keepDraft = !resetFolder && folderChanged();
     lastSettings = settings;
     enabled.checked = settings.enabled === true;
-    developmentFolder.value = settings.development_folder ?? '';
+    if (!keepDraft) developmentFolder.value = settings.development_folder ?? '';
+    updateFolderStatus();
     stateText.textContent = enabled.checked ? '켜짐 · MCP 도구 요청을 받습니다.' : '꺼짐 · MCP 도구 요청이 차단됩니다.';
     toolbarState.textContent = switchText.textContent = enabled.checked ? 'ON' : 'OFF';
     button.dataset.enabled = String(enabled.checked);
@@ -36,7 +50,7 @@
     renderTools(settings);
   }
   window.addEventListener('wincmux:languagechange', () => {
-    if (lastSettings) { renderInstructions(lastSettings); renderTools(lastSettings); }
+    if (lastSettings) { updateFolderStatus(); renderInstructions(lastSettings); renderTools(lastSettings); }
   });
   function renderInstructions(settings) {
     const path = settings.server_path;
@@ -92,7 +106,7 @@
       const count=disabled.has(group)?0:items.filter(t=>!disabled.has(t.name)).length;
       summary.textContent=(document.documentElement.lang==='en'?group:(titles[group]||group)+' · '+group)+'   '+count+'/'+items.length;
       details.append(summary);
-      if(group!=='system') item.append(toggle(group,titles[group]||group));
+      if(group!=='system') item.append(toggle(group,document.documentElement.lang==='en'?group.replaceAll('_',' '):titles[group]||group));
       for(const tool of items){
         const row=document.createElement('label');
         const name=document.createElement('code');
@@ -110,7 +124,7 @@
   }
   async function refresh() {
     error.hidden = true;
-    try { render(await rpc('mcp.settings.get')); }
+    try { render(await rpc('mcp.settings.get'), true); }
     catch (cause) { showError(cause); }
   }
   async function refreshActivity() {
@@ -169,7 +183,7 @@
   document.getElementById('mcpDevelopmentBrowse').addEventListener('click', async () => {
     try {
       const selected = await window.wincmux.pickFolder();
-      if (selected) developmentFolder.value = selected;
+      if (selected) { developmentFolder.value = selected; updateFolderStatus(); }
     } catch (cause) { showError(cause); }
   });
   async function saveDevelopmentFolder(value) {
@@ -177,7 +191,7 @@
     busy = true;
     error.hidden = true;
     try {
-      render(await rpc('mcp.settings.save', { development_folder: value }));
+      render(await rpc('mcp.settings.save', { development_folder: value }), true);
     } catch (cause) { showError(cause); }
     finally { busy = false; }
   }

@@ -1,28 +1,94 @@
 #codegraphDialog {
-  width:min(540px,calc(100vw - 32px)); max-height:calc(100dvh - 32px);
-  box-sizing:border-box; overflow:auto; padding:20px; margin:auto;
-  color:var(--text-primary);background:var(--surface-panel);border:1px solid var(--border-default);
-  border-radius:var(--radius-dialog);box-shadow:var(--shadow-menu);font-size:13px;
+  width:min(580px,calc(100vw - 24px)); max-width:none; min-width:0;
+  max-height:calc(100dvh - 24px); box-sizing:border-box; overflow:auto;
+  padding:0; margin:auto; color:var(--text-primary); background:var(--surface-panel);
+  border:1px solid var(--border-default); border-radius:var(--radius-dialog);
+  box-shadow:var(--shadow-menu); font-size:13px; font-variant-numeric:tabular-nums;
 }
-#codegraphDialog::backdrop {background:rgb(0 0 0 / 44%)}
-#codegraphDialog :is(header,footer,.cg-row) {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-#codegraphDialog header {font-size:17px;margin-bottom:14px}
-#codegraphDialog :is(button,select,input) {box-sizing:border-box;font:inherit;color:inherit;background:var(--surface-panel);border:1px solid var(--border-default);border-radius:6px;min-height:32px;padding:4px 10px}
-#codegraphDialog :is(button,select) {cursor:pointer}
-#codegraphDialog :disabled {cursor:wait;opacity:.65}
-#codegraphDialog select {width:100%;text-overflow:ellipsis}
-#codegraphDialog form {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
-#codegraphDialog input {flex:1 1 110px;min-width:0}
-#codegraphDialog .cg-clock {font-variant-numeric:tabular-nums;margin-bottom:10px}
-#codegraphDialog .cg-row strong {min-width:0}
-#codegraphDialog button:hover {background:var(--surface-hover)}
-#codegraphDialog :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
-#codegraphDialog .cg-primary {border-color:var(--accent);font-weight:600}
-#codegraphDialog .cg-row {padding:7px 0;overflow-wrap:anywhere}
-#codegraphDialog .cg-row strong {display:flex;gap:10px;align-items:center;font-weight:550}
-#codegraphDialog :is(small,summary) {display:block;color:var(--text-secondary);font-size:12px;overflow-wrap:anywhere;margin:4px 0 8px}
-#codegraphDialog summary {cursor:pointer;display:list-item}
+#codegraphDialog.cg-multi {width:min(1070px,calc(100vw - 24px))}
+#codegraphDialog::backdrop {background:rgb(0 0 0 / 48%)}
+#codegraphDialog [hidden] {display:none!important}
+#codegraphDialog :is(header,footer,.cg-row,.cg-heading,.cg-filter,.cg-pages,form) {
+  display:flex; align-items:center; gap:8px; justify-content:space-between;
+}
+#codegraphDialog #cg-title {margin-right:auto}
+#codegraphDialog .cg-outside {color:var(--warning)}
+#codegraphDialog header {font-size:17px;padding:12px 18px;border-bottom:1px solid var(--border-default)}
+#codegraphDialog :is(button,select,input) {
+  box-sizing:border-box;min-width:0;font:inherit;color:inherit;background:var(--surface-control);
+  border:1px solid var(--border-default);border-radius:var(--radius-control);min-height:32px;padding:4px 10px;
+}
+#codegraphDialog :is(button,select,summary) {cursor:pointer}
+#codegraphDialog :disabled {cursor:default;opacity:.5}
+#codegraphDialog button:enabled:hover {background:var(--surface-hover);color:var(--accent)}
+#codegraphDialog :focus-visible {outline:var(--focus-ring);outline-offset:-2px}
+#codegraphDialog .cg-icon {display:grid;place-items:center;width:32px;padding:0;flex:none}
+#codegraphDialog .cg-primary {background:var(--accent-surface);color:var(--accent);border-color:var(--accent);font-weight:600}
+#codegraphDialog .cg-layout {display:grid;grid-template-columns:minmax(0,1fr)}
+#codegraphDialog.cg-multi .cg-layout {grid-template-columns:minmax(340px, .89fr) minmax(0,1.11fr)}
+#codegraphDialog :is(.cg-browser,.cg-detail) {min-width:0;max-height:calc(100dvh - 84px);overflow:auto;box-sizing:border-box;padding:16px 18px}
+#codegraphDialog .cg-browser {container-type:inline-size;border-right:1px solid var(--border-default);background:var(--surface-terminal)}
+#codegraphDialog .cg-heading {justify-content:flex-start;font-size:14px}
+#codegraphDialog .cg-total {color:var(--accent);font-size:13px}
+#codegraphDialog .cg-filter {margin:12px 0}
+#codegraphDialog .cg-filter label {display:flex;align-items:center;position:relative;flex:1;min-width:0;margin:0}
+#codegraphDialog .cg-filter svg {position:absolute;left:9px;color:var(--text-secondary);pointer-events:none}
+#codegraphDialog .cg-filter input {padding-left:30px;width:100%}
+#codegraphDialog select {width:auto;max-width:44%;text-overflow:ellipsis}
+#codegraphDialog table {width:100%;table-layout:fixed;border-collapse:collapse}
+#codegraphDialog :is(th,td) {text-align:left;vertical-align:middle;border-bottom:1px solid var(--border-default);padding:0}
+#codegraphDialog th {font-size:12px;color:var(--text-secondary);padding:6px 8px;font-weight:500}
+#codegraphDialog :is(th,td):last-child {width:9.5em;text-align:right;padding-inline:4px 8px;overflow-wrap:anywhere}
+#codegraphDialog tbody tr {cursor:pointer}
+#codegraphDialog tbody tr:hover {background:var(--surface-hover)}
+#codegraphDialog tr:has([aria-pressed=true]) {background:var(--surface-selected);box-shadow:inset 3px 0 var(--accent)}
+#codegraphDialog button.cg-pick {display:grid;grid-template-columns:minmax(0,1fr);align-items:center;text-align:left;padding:9px;width:100%;max-width:none;min-height:48px;background:transparent;border:0;gap:3px 9px}
+@container (min-width:390px){
+  #codegraphDialog button.cg-pick {grid-template-columns:minmax(0,36%) minmax(0,1fr)}
+}
+#codegraphDialog .cg-pick > * {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;margin:0}
+#codegraphDialog .cg-badge {font-size:12px;color:var(--text-secondary)}
 #codegraphDialog .cg-ready {color:var(--accent)}
-#codegraphDialog .cg-pending {color:var(--warning,var(--text-primary))}
-#codegraphDialog .cg-feedback {white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}
-#codegraphDialog footer {justify-content:flex-end;border-top:1px solid var(--border-default);padding-top:14px}
+#codegraphDialog .cg-pending {color:var(--warning)}
+#codegraphDialog .cg-pages {justify-content:center;margin-top:4px;gap:8px;font-variant-numeric:tabular-nums}
+#codegraphDialog .cg-pages button.cg-icon {display:grid;place-items:center;width:32px;height:32px;padding:0}
+#codegraphDialog .cg-pages button svg {display:block}
+#codegraphDialog .cg-target {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 10px;padding-bottom:12px;margin-bottom:4px;border-bottom:1px solid var(--border-default)}
+#codegraphDialog .cg-target strong {font-size:16px;overflow-wrap:anywhere}
+#codegraphDialog .cg-env {font-size:12px;color:var(--accent);padding:3px 7px;background:var(--accent-surface);border-radius:4px}
+#codegraphDialog #cg-path {grid-column:1/-1;margin:0}
+#codegraphDialog .cg-row {padding:6px 0;flex-wrap:wrap;overflow-wrap:anywhere}
+#codegraphDialog .cg-row > span {color:var(--text-secondary)}
+#codegraphDialog .cg-row strong {display:flex;align-items:center;gap:10px;min-width:0;font-weight:550}
+#codegraphDialog .cg-metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--surface-terminal);padding:10px 0;margin:5px 0;border-radius:6px}
+#codegraphDialog .cg-metrics div {display:grid;text-align:center;gap:4px;overflow-wrap:anywhere}
+#codegraphDialog .cg-metrics div+div {border-left:1px solid var(--border-default)}
+#codegraphDialog :is(small,.cg-metrics span) {display:block;font-size:12px;line-height:1.5;color:var(--text-secondary);overflow-wrap:anywhere}
+#codegraphDialog small {margin:4px 0 8px}
+#codegraphDialog details {border-top:1px solid var(--border-default);margin-top:6px;padding-top:4px}
+#codegraphDialog summary {display:list-item;padding:6px 0;color:var(--text-primary);overflow-wrap:anywhere}
+#codegraphDialog .cg-users input {width:100%}
+#codegraphDialog ol {margin:4px 0;padding-left:26px}
+#codegraphDialog li {display:list-item;padding:6px 0;overflow-wrap:anywhere;border:0;background:transparent;border-radius:0;cursor:auto}
+#codegraphDialog form {flex-wrap:wrap;margin-top:12px}
+#codegraphDialog form input {flex:1 1 95px}
+#codegraphDialog .cg-feedback {white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0;color:var(--accent)}
+#codegraphDialog .cg-feedback:empty,#codegraphDialog footer:empty,#codegraphDialog .cg-back {display:none}
+#codegraphDialog .cg-clock {margin-bottom:10px}
+#codegraphDialog footer {justify-content:flex-end;flex-wrap:wrap;border-top:1px solid var(--border-default);padding-top:12px;margin-top:12px}
+#codegraphDialog .cg-detail:has(.cg-target[hidden]) {display:grid;place-content:center;text-align:center;min-height:160px}
+@media(max-width:850px){
+  #codegraphDialog.cg-multi {width:min(580px,calc(100vw - 24px))}
+  #codegraphDialog.cg-multi .cg-layout {grid-template-columns:minmax(0,1fr)}
+  #codegraphDialog.cg-multi.cg-selected .cg-browser,
+  #codegraphDialog.cg-multi:not(.cg-selected) .cg-detail {display:none}
+  #codegraphDialog.cg-multi.cg-selected .cg-back {display:block}
+  #codegraphDialog .cg-browser {border:0}
+}
+@media(max-width:490px){
+  #codegraphDialog :is(.cg-detail,.cg-browser,header) {padding:10px 12px}
+  #codegraphDialog .cg-metrics {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:10px}
+  #codegraphDialog .cg-metrics div:nth-child(3) {border:0}
+  #codegraphDialog.cg-multi.cg-selected .cg-back {padding-inline:6px;font-size:12px}
+  #codegraphDialog form label {width:100%}
+}

@@ -16,6 +16,7 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
   const hookCalls = [];
   const launches = [];
   const pro = randomUUID();
+  let signedInId = pro;
   const chat = { id: randomUUID(), provider: 'cursor-agent', title: '한글', cwd: 'C:\\project', cwd_exists: true };
   const signedOut = randomUUID();
   const duplicate = randomUUID();
@@ -65,15 +66,15 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
         'runtime.info': { version: '0.2.6', terminal_count: 1 },
         'workspace.list': { workspaces },
         'account.catalog.list': catalogState === 'unloaded' ? { profiles_loaded: false, default_id: null, profiles: [] }
-          : ['claude', 'cursor-agent'].includes(request.params.provider)
-          ? { profiles_loaded: true, default_id: pro, profiles: [
+          : catalogState === 'all' || ['claude', 'cursor-agent'].includes(request.params.provider)
+          ? { profiles_loaded: true, default_id: catalogState === 'all' ? 'environment' : pro, profiles: [
             { id: pro, name: 'Default Pro', blocked: null },
             { id: signedOut, name: 'Signed out', blocked: null },
             { id: duplicate, name: 'Duplicate', blocked: 'duplicate_account' },
             { id: unknown, name: 'Unknown', blocked: null },
           ] }
           : { profiles_loaded: true, default_id: null, profiles: [] },
-        'account.status': authId === pro ? { authenticated: true, email: 'private@example.com', quota_scope: 'private' }
+        'account.status': authId === signedInId ? { authenticated: true, email: 'private@example.com', quota_scope: 'private' }
           : authId === signedOut ? { authenticated: false, state: 'signed_out' }
           : authId === unknown ? { authenticated: false } : { authenticated: false, state: 'cli_missing' },
         'session.list': { sessions },
@@ -235,6 +236,7 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
     assert.deepEqual(writes, ['\x1b[200~Hello\x1b[201~\r', '\r']);
     const catalog = await call('wincmux_list_account_profiles', { workspace: 'Project', provider: 'claude' });
     assert.equal(catalog.default_id, pro);
+    assert.deepEqual(catalog.available_profiles,[{name:'Default Pro',profile_id:pro}]);
     assert.deepEqual(catalog.profiles.map(({ auth_state, usable }) => [auth_state, usable]), [
       ['signed_in', true], ['signed_out', false], ['blocked', false], ['unknown', null], ['cli_missing', false],
     ]);
@@ -243,6 +245,7 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
     const before = authChecks.length;
     const codex = await call('wincmux_list_account_profiles', { workspace: 'Project', provider: 'codex', check_auth: false });
     assert.equal(codex.default_id, 'environment');
+    assert.equal(codex.available_profiles, null);
     assert.equal(codex.profiles[0].auth_state, 'not_checked');
     assert.equal(authChecks.length, before);
     catalogState = 'unloaded';
@@ -254,9 +257,22 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
     const legacy = await call('wincmux_list_account_profiles', { workspace: 'Project', provider: 'claude', check_auth: false });
     assert.equal(legacy.catalog_supported, false);
     assert.equal(legacy.default_id, 'environment');
+    catalogState = 'all';
+    for (const agent of ['claude','cursor-agent','codex']) {
+      await assert.rejects(call('wincmux_start_terminal', { workspace_id:'w1', agent }), error => {
+        assert.ok(error.message.includes(JSON.stringify({name:'Default Pro',profile_id:pro})));
+        assert.ok(error.message.includes(JSON.stringify({workspace_id:'w1',provider:agent,check_auth:true})));
+        return true;
+      });
+    }
     catalogState = 'loaded';
     for (const [profile_id, message] of [[signedOut, /signed_out/], [duplicate, /duplicate_account/], [randomUUID(), /unavailable/]]) {
-      await assert.rejects(call('wincmux_start_group_terminal', { workspace_id: 'w1', group_id: group.id, agent: 'claude', profile_id }), message);
+      await assert.rejects(call('wincmux_start_group_terminal', { workspace_id: 'w1', group_id: group.id, agent: 'claude', profile_id }), error => {
+        assert.match(error.message, message);
+        assert.ok(error.message.includes(JSON.stringify({name:'Default Pro', profile_id:pro})));
+        assert.doesNotMatch(error.message, /private@example|quota_scope|Unknown/);
+        return true;
+      });
     }
     assert.equal(launches.length, 0);
     assert.equal(hookCalls.length, 0);
@@ -299,7 +315,22 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
     const cursor = { workspace_id: 'w1', agent: 'cursor-agent' };
     const accounts = await call('wincmux_list_account_profiles', { workspace_id: 'w1', provider: cursor.agent });
     assert.equal(accounts.default_id, pro);
-    await assert.rejects(call('wincmux_start_terminal', { ...cursor, profile_id: signedOut }), /signed_out/);
+    const launchCount = launches.length;
+    await assert.rejects(call('wincmux_start_terminal', { ...cursor, profile_id: signedOut }), error => {
+      assert.match(error.message, /signed_out/);
+      assert.ok(error.message.includes(JSON.stringify({name:'Default Pro', profile_id:pro})));
+      assert.ok(error.message.includes(JSON.stringify({workspace_id:'w1',provider:'cursor-agent',check_auth:true})));
+      assert.doesNotMatch(error.message,/private@example|quota_scope|Unknown|Duplicate/);
+      return true;
+    });
+    signedInId = null;
+    await assert.rejects(call('wincmux_list_conversations', { ...cursor, profile_id: signedOut }), error => {
+      assert.match(error.message, /wincmux_list_account_profiles/);
+      assert.ok(!error.message.includes(pro));
+      return true;
+    });
+    signedInId = pro;
+    assert.equal(launches.length, launchCount);
     const saved = await call('wincmux_list_conversations', cursor);
     assert.deepEqual(saved.items, [{ id: chat.id, title: chat.title, cwd_exists: true }]);
     await assert.rejects(call('wincmux_start_terminal', { ...cursor, conversation_id: 'bad; exit' }), /Invalid conversation/);

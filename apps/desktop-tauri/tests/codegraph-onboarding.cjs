@@ -17,8 +17,8 @@ module.exports = async (cdp, first, second, temp) => {
   await ev("loadWorkspaces().then(()=>switchWorkspace("+JSON.stringify(ids[0])+"))");
   await ev('document.querySelector("#terminalRendererSettingsBtn").click()');
   await ev('Array.from(document.querySelectorAll(".settings-tools button")).find(b=>b.textContent==="CodeGraph").click()');
-  await until(()=>ev('document.querySelector("#codegraphDialog select").options.length>=3'),"workspace picker");
-  const inspect = expr => ev('(()=>{const d=document.querySelector("#codegraphDialog"),s=d.querySelector("select"),buttons=[...d.querySelectorAll("button")],find=k=>buttons.find(b=>b.textContent===wincmuxI18n.t(k));return '+expr+'})()');
+  await until(()=>ev('document.querySelectorAll("#codegraphDialog .cg-pick").length>=2'),"workspace picker");
+  const inspect = expr => ev('(()=>{const d=document.querySelector("#codegraphDialog"),buttons=[...d.querySelectorAll("button")],find=k=>buttons.find(b=>b.textContent===wincmuxI18n.t(k));return '+expr+'})()');
   const click = key => inspect('find('+JSON.stringify(key)+')?.click() ?? null');
   const check = key => inspect('!!find('+JSON.stringify(key)+')');
   const shot = async name => {
@@ -30,18 +30,18 @@ module.exports = async (cdp, first, second, temp) => {
   const wait = async (name,fn) => {
     const start=Date.now();
     await fn();
-    await until(()=>inspect("!s.disabled && !!d.querySelector('footer button')"),name,65000);
+    await until(()=>inspect("d.getAttribute('aria-busy')!=='true' && !!d.querySelector('footer button')"),name,65000);
     console.log(name,Date.now()-start,"ms");
   };
-  const select = i => wait("workspace "+i,()=>inspect('(()=>{s.value='+JSON.stringify(ids[i])+';s.dispatchEvent(new Event("change"));})()'));
+  const select = i => wait("workspace "+i,()=>inspect(`[...d.querySelectorAll(".cg-pick")].find(b=>b.dataset.id===${JSON.stringify(ids[i])}).click()`));
   const act = async key => {
     assert.ok(await check(key),key+" missing: "+await inspect("d.innerText"));
     await wait(key,()=>click(key));
   };
-  assert.equal(await inspect("s.value"),"");
+  assert.ok(await inspect('!d.querySelector(".cg-pick[aria-pressed=true]")'));
   await select(0);
   assert.equal(await inspect("d.querySelector('#cg-path').textContent"),first);
-  assert.match(await inspect("s.selectedOptions[0].text"),/project-a\/duplicate/);
+  assert.ok(await inspect('d.querySelector(".cg-pick[aria-pressed=true]").title').then(title=>title.includes(first)));
   await shot("first-use");
   assert.ok(await check("Install and enable"),await inspect("d.innerText"));
   await click("Install and enable");
@@ -62,10 +62,10 @@ module.exports = async (cdp, first, second, temp) => {
   const feedback=()=>inspect("d.querySelector('.cg-feedback').textContent");
   assert.match(await feedback(),/main.*(검색 결과가 없습니다|No matches)/);
   await shot("no-matches");
-  await inspect('(()=>{const i=d.querySelector("input");i.value="locateReceipt";i.dispatchEvent(new Event("input"));i.form.requestSubmit()})()');
+  await inspect('(()=>{const i=d.querySelector("#cg-symbol");i.value="locateReceipt";i.dispatchEvent(new Event("input"));i.form.requestSubmit()})()');
   await wait("custom symbol",async()=>{});
   assert.match(await feedback(),/locateReceipt.*1.*\nlocateReceipt · lib\.js:1/);
-  assert.ok(await inspect("document.activeElement===d.querySelector('input')"));
+  assert.ok(await inspect("document.activeElement===d.querySelector('#cg-symbol')"));
   await shot("search-test");
   try{
     await cdp.request("Emulation.setDeviceMetricsOverride",{width:360,height:740,deviceScaleFactor:1,mobile:false});

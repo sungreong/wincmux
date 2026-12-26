@@ -91,13 +91,13 @@ const tools = [
     required({...skillLookup,tool:{type:'string',description:'Tool name with or without wincmux_ prefix, or an exact skill name.'}},[]),true),
   tool('wincmux_list_windows','List live detached workspace windows, their IDs, environments and pane/session ownership. Excludes main windows.',
     required({workspace_id:wid},[]),true),
-  tool('wincmux_create_window','Open a detached window in an open local, SSH or Docker workspace. Default empty. new starts a shell. pane moves one exact pane_id + session_id. group moves available panes. Use group_name for non-selected groups.',
-    required({workspace_id:wid,mode:{type:'string',enum:['empty','new','pane','group']},group_name:{type:'string'},pane_id:{type:'string'},session_id:sid},['workspace_id']),false),
+  tool('wincmux_create_window','Open a detached window in an open local, SSH or Docker workspace. Use workspace for a full independent window, leaving original panes intact. Default empty. new starts a shell. pane moves one exact pane_id + session_id. group moves available panes. Use group_name for non-selected groups.',
+    required({workspace_id:wid,mode:{type:'string',enum:['workspace','empty','new','pane','group']},group_name:{type:'string'},pane_id:{type:'string'},session_id:sid},['workspace_id']),false),
   tool('wincmux_focus_window','Bring a detached window forward and optionally select a pane.',
     required({window_id:windowId,pane_id:{type:'string'},generation},['window_id']),false),
-  tool('wincmux_move_window','Move all panes into another detached window of the same workspace and close the source window.',
+  tool('wincmux_move_window','Move panes between focus windows in one workspace and close the source. Independent windows cannot be merged.',
     required({window_id:windowId,target_window_id:windowId,generation},['window_id','target_window_id']),false),
-  tool('wincmux_close_window','Close one detached window. Return panes to the workspace by default or keep them in the background. Sessions survive.',
+  tool('wincmux_close_window','Return panes by default or keep them in the background. Independent remote windows require manual confirmation in the app.',
     required({window_id:windowId,action:{type:'string',enum:['return','background']},generation},['window_id']),false),
   tool('wincmux_close_windows','Return panes and close only the listed detached windows in one workspace. Check individual failures. Sessions survive.',
     required({workspace_id:wid,window_ids:{type:'array',items:windowId,minItems:1,maxItems:64,uniqueItems:true}},['workspace_id','window_ids']),false),
@@ -160,11 +160,11 @@ const tools = [
     required({ ...workspaceSelector, session_id: sid, group_id: { type: 'string' } }, ['session_id', 'group_id']), false),
   tool('wincmux_read_terminal', 'Read the visible text grid of a terminal and a bounded recent raw output tail. The grid requires the updated core.',
     required({ window_id: windowId, session_id: sid, max_bytes: { type: 'integer', minimum: 1, maximum: 16000 } }, ['session_id']), true),
-  tool('wincmux_list_account_profiles', 'List local Claude Code, Codex or Cursor profiles, the workspace default, and each CLI login state. Set check_auth=false to skip CLI checks. Login status does not measure usage limits.',
+  tool('wincmux_list_account_profiles', 'List local agent profiles, the workspace default, CLI login states and available_profiles (verified name and profile_id pairs, null when unchecked). Set check_auth=false to skip CLI checks. Login status does not measure usage limits.',
     required({ ...workspaceSelector, provider: { type: 'string', enum: profileAgents }, check_auth: { type: 'boolean' } }, ['provider']), true),
-  tool('wincmux_start_terminal', 'Start a visible PowerShell terminal or agent. Claude, Codex and Cursor use the workspace profile by default and accept profile_id. Without pane_id, use an empty pane or split a pane.',
+  tool('wincmux_start_terminal', 'Start a visible PowerShell terminal or agent. Profile-enabled agents use the workspace default. On account failure, offer the listed signed-in profiles and retry only with the chosen profile_id. Without pane_id, use an empty pane or split a pane.',
     required({ ...workspaceSelector, agent: { type: 'string', enum: terminalAgents }, profile_id: { type: 'string' }, conversation_id: conversationId, pane_id: { type: 'string' }, group_id: { type: 'string' } }, []), false),
-  tool('wincmux_start_group_terminal', 'Open a visible terminal in a pane group. Claude, Codex and Cursor use the workspace profile by default and accept profile_id.',
+  tool('wincmux_start_group_terminal', 'Open a visible terminal in a pane group. Profile-enabled agents use the workspace default. On account failure, offer the listed signed-in profiles and retry only with the chosen profile_id.',
     required({ ...workspaceSelector, group_id: { type: 'string' }, agent: { type: 'string', enum: terminalAgents }, profile_id: { type: 'string' }, conversation_id: conversationId, direction: { type: 'string', enum: ['horizontal', 'vertical'] } }, ['group_id']), false),
   tool('wincmux_list_conversations', 'List recent saved chat titles and IDs for the exact local workspace and agent profile. Use the ID to resume a chat.',
     required({ ...workspaceSelector, agent: { type: 'string', enum: profileAgents }, profile_id: { type: 'string' } }, ['agent']), true),
@@ -389,7 +389,29 @@ async function profileStatus(provider, profile, check = true) {
   return { ...profile, auth_state, usable };
 }
 
-async function launchProfile(workspace_id, agent, requested) {
+function availableProfiles(profiles) {
+  return profiles.filter(p => p.usable === true).map(p => ({
+    name: String(p.name).replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,80), profile_id:p.id
+  }));
+}
+
+async function profileRecovery(workspace_id, provider, catalog, excluded, settings) {
+  if (!allowed(byName.get('wincmux_list_account_profiles'), settings)) {
+    return 'WinCMux에서 선택한 계정의 로그인을 확인하세요. MCP 프로필 조회가 꺼져 있습니다.';
+  }
+  const list = 'wincmux_list_account_profiles ' + JSON.stringify({workspace_id, provider, check_auth:true});
+  // Keep recovery bounded even when the CLI is offline. The list tool checks all profiles.
+  const candidates = catalog.profiles.filter(p => p.id !== excluded && !p.blocked)
+    .sort((a,b) => Number(b.id === catalog.default_id) - Number(a.id === catalog.default_id)).slice(0,4);
+  const checked = await Promise.all(candidates.map(p => profileStatus(provider, p)));
+  const choices = availableProfiles(checked);
+  const hint = choices.length
+    ? '로그인이 확인된 프로필 ' + JSON.stringify(choices) + '\n사용할 계정을 선택한 뒤 같은 요청에 profile_id를 지정해 다시 시도하세요. 기존 대화는 선택한 계정에서 다시 확인하세요.'
+    : '조회한 후보 중 로그인이 확인된 다른 프로필이 없습니다. 전체 목록을 조회하거나 WinCMux에서 계정 로그인을 확인하세요.';
+  return hint + '\n전체 프로필 조회(history) ' + list;
+}
+
+async function launchProfile(workspace_id, agent, requested, settings) {
   checkTerminalAgent(agent);
   if (requested !== undefined) string(requested, 'profile_id');
   if (agent === 'gemini' || agent === 'cursor-agent') {
@@ -405,13 +427,16 @@ async function launchProfile(workspace_id, agent, requested) {
   const profile = catalog.profiles.find(row => row.id === selected)
     ?? (selected == null && catalog.profiles_loaded ? environmentProfile : null);
   if (!profile && !catalog.catalog_supported) throw Error('This core supports only the environment account for ' + agent);
-  if (!profile) throw Error(catalog.profiles_loaded
-    ? 'Account profile is unavailable. List profiles and select an available profile ID.'
-    : 'Account profiles have not loaded. Open the WinCMux main window and retry.');
-  // Environment launches still allow interactive sign-in, including on older cores.
-  const status = await profileStatus(agent, profile, profile.id !== 'environment');
+  if (!profile && !catalog.profiles_loaded) throw Error('Account profiles have not loaded. Open the WinCMux main window and retry.');
+  if (!profile) throw Error('Account profile is unavailable.\n' +
+    await profileRecovery(workspace_id, agent, catalog, selected, settings));
+  // Explicit environment launches still allow interactive sign-in, including on older cores.
+  const interactive = profile.id === 'environment' &&
+    (requested === 'environment' || !catalog.profiles.some(p => p.id !== 'environment' && !p.blocked));
+  const status = await profileStatus(agent, profile, !interactive);
   if (status.usable === false) {
-    throw Error(`Account profile "${profile.name}" cannot launch ${agent}: ${profile.blocked ?? status.auth_state}. Check the account in WinCMux or select another profile.`);
+    throw Error(`Account profile ${JSON.stringify(profile.name)} cannot launch ${agent}: ${profile.blocked ?? status.auth_state}.\n` +
+      await profileRecovery(workspace_id, agent, catalog, selected, settings));
   }
   return { ...status, source: requested ? 'explicit' : catalog.default_id && catalog.profiles_loaded ? 'workspace_default' : 'legacy_environment' };
 }
@@ -873,13 +898,14 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       for (let i = 0; i < catalog.profiles.length; i += 4) {
         profiles.push(...await Promise.all(catalog.profiles.slice(i, i + 4).map(profile => profileStatus(provider, profile, check_auth))));
       }
-      return { workspace_id: workspace.id, workspace_name: workspace.name, provider, ...catalog, profiles };
+      return { workspace_id: workspace.id, workspace_name: workspace.name, provider, ...catalog, profiles,
+        available_profiles: check_auth ? availableProfiles(profiles) : null };
     }
     case 'wincmux_list_conversations': {
       const workspace_id = (await resolveWorkspace(args)).id;
       const agent = args.agent;
       if (!profileAgents.includes(agent)) throw Error('invalid conversation agent');
-      const profile = await launchProfile(workspace_id, agent, args.profile_id);
+      const profile = await launchProfile(workspace_id, agent, args.profile_id, settings);
       const result = await coreCall('conversation.list', {
         workspace_id, include_children: false, refresh: true, ...accountParams(agent, profile)
       });
@@ -914,7 +940,7 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
         if (bound && sessions.sessions.some(session => session.id === bound.session_id && session.status === 'running'))
           throw Error('pane already has a running terminal');
       }
-      const profile = resolvedProfile === undefined ? await launchProfile(workspace_id, agent, args.profile_id) : resolvedProfile;
+      const profile = resolvedProfile === undefined ? await launchProfile(workspace_id, agent, args.profile_id, settings) : resolvedProfile;
       const resume = await resumeSuffix(workspace, agent, profile, args.conversation_id);
       const hook_registration = agent !== 'powershell'
         ? await coreCall('workspace.hooks.ensure', { workspace_id, provider: agent }) : null;
@@ -954,7 +980,7 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
       checkTerminalAgent(agent);
       const listed = await dispatchTool('wincmux_list_terminals', { workspace_id });
       if (!listed.workspaces[0].groups.some(group => group.id === group_id)) throw Error('group_id not found in workspace');
-      const profile = await launchProfile(workspace_id, agent, args.profile_id);
+      const profile = await launchProfile(workspace_id, agent, args.profile_id, settings);
       const panes = listed.workspaces[0].panes;
       const empty = panes.find(pane => pane.status !== 'running');
       let pane_id = empty?.pane_id;

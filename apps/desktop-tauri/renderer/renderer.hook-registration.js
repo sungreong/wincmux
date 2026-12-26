@@ -43,7 +43,7 @@
     });
   }
 
-  async function prepareLocal(paneId, workspace, provider, command, profiles) {
+  async function prepareLocal(paneId, workspace, provider, command, profiles, installInNewPane) {
     const tool = window.wincmuxProviders.find(p => p.id === provider && p.localInstall);
     assertProviderEnabled(provider);
     // Explicit paths and custom wrappers must not be rejected based on PATH.
@@ -53,6 +53,10 @@
     const choice = queue.then(() => installDialog(status));
     queue = choice.catch(() => {});
     const install = await choice;
+    if (installInNewPane) {
+      if (install) await installInNewPane(status.command);
+      return null;
+    }
     const view = state.paneViews.get(paneId);
     if (!view || state.selectedWorkspaceId !== workspace.id) return null;
     if (!install) {

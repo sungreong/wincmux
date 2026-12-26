@@ -384,6 +384,7 @@
 .account-dialog.account-manager .profile-options[hidden] {
   display: none !important;
 }
+.account-dialog.account-manager .profile-usage > p { margin: 0; }
 .account-dialog.account-manager .profile-usage {
   min-width: 0;
   color: #a9b8c9;
@@ -520,6 +521,7 @@
 .account-dialog.account-manager .account-overview .account-usage-heading strong { font-size: .9rem; }
 .account-dialog.account-manager .account-overview .quota-provider:not(.custom-agents) .account-usage-row {
   grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: 4px 12px;
   padding-block: 5px;
 }
@@ -570,18 +572,30 @@
   margin: 0;
 }
 .account-dialog.account-manager .account-overview .quota-window progress { grid-column: 2; grid-row: 1; min-width: 0; }
-.account-dialog.account-manager .account-overview .quota-window b { grid-column: 3; grid-row: 1; min-width: 4ch; text-align: end; color: var(--meter); }
+.account-dialog.account-manager .account-overview .quota-window b { grid-column: 3; grid-row: 1; width: 3.3em; font-variant-numeric: tabular-nums; text-align: end; color: var(--meter); }
 .account-dialog.account-manager .account-overview .profile-usage :is(.quota-window small, .quota-checked) { display: none; }
 @media (min-width: 840px) {
-  .account-dialog.account-manager .account-overview .quota-provider:not(.custom-agents) .account-usage-row {
-    grid-template-columns: minmax(0, 43%) minmax(0, 1fr) auto;
+  /* Share the widest action column, including sign-in and dashboard controls. */
+  .account-dialog.account-manager .account-overview .quota-provider:not(.custom-agents) {
+    display: grid;
+    grid-template-columns: minmax(0, 43%) minmax(0, 1fr) max-content;
+    gap: 0 12px;
   }
-  .account-dialog.account-manager .account-overview .account-usage-row .profile-actions { grid-column: 3; min-width: 67px; }
+  .account-dialog.account-manager .account-overview .quota-provider:not(.custom-agents) > * {
+    grid-column: 1 / -1;
+  }
+  .account-dialog.account-manager .account-overview .quota-provider:not(.custom-agents) .account-usage-row {
+    grid-template-columns: subgrid;
+  }
+  .account-dialog.account-manager .account-overview .account-usage-row .profile-actions {
+    grid-column: 3;
+    max-width: 220px;
+  }
   .account-dialog.account-manager .account-overview .account-usage-row > .profile-usage { grid-column: 2; grid-row: 1; }
 }
 @media (max-width: 640px) {
   .account-dialog.account-manager .account-overview .profile-identity { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .account-dialog.account-manager .account-overview .profile-actions { max-width: 140px; }
+  .account-dialog.account-manager .account-overview .profile-actions { max-width: min(56vw, 220px); }
   .account-dialog.account-manager .account-overview .account-usage-row[data-quota-state=ok] > .profile-usage { gap: 6px 12px; }
 }
 
@@ -633,4 +647,22 @@
 .account-dialog .remember-profile input { min-height:0; width:16px; height:16px; margin:0; }
 @media (max-width:500px) {
   .account-dialog .profile-default-group { grid-template-columns:minmax(0,1fr); }
+}
+
+/* 낮은 창: 32px 클릭 영역과 정보는 유지하고 계정 관리의 세로 여백만 줄입니다. */
+@media (max-height: 600px) {
+  .account-dialog.account-manager {
+    max-height: calc(100dvh - 12px);
+    padding-block: 8px;
+    gap: 4px;
+  }
+  .account-dialog.account-manager > section { gap: 4px; }
+  .account-dialog.account-manager > section > .account-manager-hint { margin: 0; }
+  .account-dialog.account-manager .account-usage-row { padding-block: 4px; gap: 4px; }
+  .account-dialog.account-manager .quota-window { row-gap: 2px; }
+  .account-dialog.account-manager .account-usage-row[data-quota-state="ok"] > .profile-usage { row-gap: 2px; }
+  .account-dialog.account-manager .account-overview .account-usage-heading { padding-block: 3px; }
+  .account-dialog.account-manager .account-overview .quota-provider:not(.custom-agents) .account-usage-row { padding-block: 3px; }
+  .account-dialog.account-manager .account-overview .account-usage-row[data-quota-state="ok"] > .profile-usage { row-gap: 2px; }
+  .account-dialog.account-manager .account-overview .quota-provider > .account-manager-hint { margin-block: 4px; }
 }

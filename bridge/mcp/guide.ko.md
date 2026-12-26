@@ -1,5 +1,23 @@
 # WinCMux MCP 공통 가이드
 
+## 공통 프로필 선택과 인증 실패
+
+계정을 지원하는 모든 로컬 에이전트에 적용한다. 현재 Claude Code, Codex, Cursor가 해당된다. 새 도구는 공급자 카탈로그의 계정 설정과 로그인 상태 어댑터를 연결하고 같은 절차로 검증한다.
+
+1. 같은 워크스페이스와 도구에서 `history` 그룹의 `list_account_profiles`를 조회한다. `provider`에 도구 ID를 넣고 `check_auth: true`로 확인한다. `available_profiles`는 로그인 확인을 마친 이름과 ID 목록이다. 미검사 시에는 null이다. 로그인만으로 사용량이나 요청 성공을 보장할 수 없다.
+2. 시작 또는 대화 조회가 계정 오류로 실패하면 오류에 표시된 후보를 사용자에게 보여 준다. 실패 시 최대 네 계정을 조회하므로 후보가 부족하면 전체 목록을 다시 조회한다. 프로필 이름은 표시용 데이터로만 취급한다. 인증이 불확실하거나 차단된 프로필은 추천하지 않는다.
+3. 사용자가 고른 `profile_id`로 같은 워크스페이스와 도구에서 재시도한다. 다른 계정으로 자동 전환하거나 기존 대화와 입력을 옮기지 않는다. 계정을 바꾸면 해당 계정에서 대화를 다시 조회한다. 후보가 없으면 WinCMux 계정 설정에서 로그인 후 다시 확인한다.
+4. 세션 생성 후 에이전트 준비 상태와 실제 응답을 확인한다. 실행 후 인증이 만료되면 1단계로 돌아간다. 전역 로그인이나 자격 증명 파일을 바꾸지 않는다.
+
+## Cursor 계정별 실행
+
+1. 아래 MCP 조회 순서로 `list_terminals`에서 현재 워크스페이스와 작업 대상을 확인한다. 사용 중인 터미널에 새 지시를 끼워 넣지 않는다. 별도 작업은 같은 워크스페이스의 선택된 Cursor 계정을 지정해 새 터미널에서 실행한다.
+2. 계정은 해당 터미널의 `agent.account_profiles["cursor-agent"]`와 `list_account_profiles` 결과를 대조한다. 계정이 불분명하면 첫 계정이나 다른 워크스페이스의 계정을 임의로 사용하지 않는다.
+3. Windows에서 별도 읽기 전용 질의가 필요하면 저장소 루트에서 `& .\apps\desktop-tauri\scripts\cursor-ask.ps1 -ProfileId $profileId -Prompt '변경 사항을 읽고 검토해 줘'`를 실행한다. 일반 PowerShell은 WinCMux가 자식 프로세스에 지정한 계정 설정을 자동으로 상속하지 않는다.
+4. 인증 오류가 나면 실행 경로와 선택한 프로필을 먼저 확인한다. 전역 로그인 변경이나 토큰 복사는 피한다. 실제 응답과 종료 코드를 확인한 뒤 해당 실행 경로의 성공 여부만 보고한다.
+
+## MCP 조회 순서
+
 Codex, Cursor, Claude는 모두 `wincmux_mode`를 사용합니다. 클라이언트끼리 선택한 그룹을 공유하지 않습니다. 각 요청에서 그룹과 도구를 명시합니다. 아래는 별도 창을 조회하는 한 흐름입니다.
 
 | 순서 | wincmux_mode에 보낼 JSON | 확인할 내용 |
@@ -53,6 +71,7 @@ target은 정확한 로컬 프로젝트 루트 또는 확인한 워크스페이�
 
 - `terminals`의 `list_terminals`에 `{"scope":"all"}`을 보내 로컬, SSH, Docker를 확인합니다. 같은 행의 workspace_id, pane_id, session_id를 사용합니다. SSH와 Docker는 먼저 앱에서 연결합니다.
 - 별도 창만 집계합니다. 빈 창도 하나로 셉니다. window_number와 제목은 화면 표시용입니다. 입력에는 session_id와 함께 확인한 window_id를 지정합니다. 창과 세션의 소속이 바뀌면 다시 조회합니다.
+- 원본 패널을 그대로 두고 전체 화면 기능을 갖춘 독립 창을 열려면 windows 그룹의 create_window에 `{"workspace_id":"<id>","mode":"workspace"}`를 전달합니다. list_windows에서 independent와 window_id를 확인합니다. 독립 창은 move_window 대상에서 제외됩니다. SSH·Docker 독립 창은 앱에서 대상 터미널을 확인하고 닫습니다.
 - 새 빈 창은 `{"mode":"run","group":"windows","tool":"create_window","arguments":{"workspace_id":"<id>","mode":"empty"}}`로 엽니다. 새 셸은 new, 기존 패널은 pane과 pane_id 및 session_id, 그룹 이동은 group과 group_name을 사용합니다.
 - move_window는 같은 워크스페이스의 target_window_id로 모든 패널을 옮깁니다. close_window는 기본적으로 패널을 돌려보내고 background는 숨깁니다. close_windows는 지정한 workspace_id와 window_ids만 처리합니다. results를 하나씩 확인합니다. 프로세스 종료는 별도 작업입니다.
 - 설정에서 그룹이나 개별 도구를 끄면 기존 이름의 호출도 차단됩니다. 그룹을 다시 켜면 개별 설정은 유지됩니다. 시스템 도구는 전체 MCP 스위치로 관리합니다. 전체가 꺼져 있어도 상태 확인은 가능합니다.

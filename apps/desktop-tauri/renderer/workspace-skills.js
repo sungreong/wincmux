@@ -35,7 +35,7 @@ window.wincmuxWorkspaceSkills = {
     dialog.setAttribute("aria-labelledby", "workspaceSkillsTitle");
     dialog.innerHTML = `
       <header class="workspace-skills-header"><div><h2 id="workspaceSkillsTitle">Workspace skills</h2><p data-project></p></div>
-        <button type="button" data-close aria-label="Close">×</button></header>
+        <button type="button" data-close aria-label="Close" data-dismiss-icon title="Close">${paneIcon.close}</button></header>
       <p data-status role="status"></p>
       <dialog data-size-dialog class="workspace-skill-subdialog" aria-labelledby="skillSizeTitle">
         <header class="workspace-skills-header"><h2 id="skillSizeTitle">Review large skills</h2></header>
@@ -82,7 +82,7 @@ window.wincmuxWorkspaceSkills = {
       </div>
       <dialog id="workspaceSkillInstallHelp" class="workspace-skill-subdialog" aria-labelledby="workspaceSkillInstallHelpTitle">
         <header class="workspace-skills-header"><h2 id="workspaceSkillInstallHelpTitle">Installation help</h2>
-          <button type="button" data-close-install-help aria-label="Close">×</button></header>
+          <button type="button" data-close-install-help aria-label="Close" data-dismiss-icon title="Close">${paneIcon.close}</button></header>
         <div class="workspace-skill-subdialog-body">
       <details class="workspace-skill-guide"><summary>Installation examples</summary>
       <div class="workspace-skill-examples" role="group" aria-label="Skill source examples">
@@ -111,7 +111,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
       </dialog>
       <dialog id="workspaceSkillConnections" class="workspace-skill-subdialog" aria-labelledby="workspaceSkillConnectionsTitle">
         <header class="workspace-skills-header"><h2 id="workspaceSkillConnectionsTitle">Manage connections</h2>
-          <button type="button" data-close-connections aria-label="Close">×</button></header>
+          <button type="button" data-close-connections aria-label="Close" data-dismiss-icon title="Close">${paneIcon.close}</button></header>
         <div class="workspace-skill-github workspace-skill-subdialog-body">
         <h3>GitHub authentication</h3>
         <p>Public repositories work without sign-in. For a private repository, connect GitHub on this Windows PC.</p>
@@ -140,7 +140,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
         <button type="button" class="workspace-skill-primary workspace-skill-add-button" data-add-skill aria-haspopup="dialog" aria-controls="workspaceSkillAdd">${paneIcon.add}<span>Add skill</span></button>
         <dialog data-author class="workspace-skill-subdialog" aria-labelledby="workspaceSkillAuthorTitle">
           <header class="workspace-skills-header"><h2 id="workspaceSkillAuthorTitle">Write a skill</h2>
-            <button type="button" data-close-author aria-label="Close">×</button></header>
+            <button type="button" data-close-author aria-label="Close" data-dismiss-icon title="Close">${paneIcon.close}</button></header>
           <form data-library-form class="workspace-skill-subdialog-body">
             <label><span>Skill name</span><input name="skillName" required maxlength="64" placeholder="review-checklist"></label>
             <label><span>Skill description</span><input name="description" required maxlength="300"></label>
@@ -161,7 +161,7 @@ winget install --id OpenJS.NodeJS.LTS -e</pre>
       </div>
         <dialog class="workspace-skill-subdialog" data-skill-document aria-labelledby="workspaceSkillDocumentTitle">
           <header class="workspace-skills-header"><div><h2 id="workspaceSkillDocumentTitle" data-i18n-ignore></h2><small data-document-path></small></div>
-            <button type="button" data-close-document aria-label="Close">×</button></header>
+            <button type="button" data-close-document aria-label="Close" data-dismiss-icon title="Close">${paneIcon.close}</button></header>
           <div class="workspace-skill-subdialog-body" data-document-scroll>
             <div data-document-info></div>
             <div data-document-content></div>

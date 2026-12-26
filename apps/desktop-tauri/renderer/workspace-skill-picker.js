@@ -9,7 +9,7 @@ window.wincmuxSkillPicker = function(dialog, {center, work, status, library, sho
   modal.innerHTML = `
     <header class="workspace-skills-header">
       <h2 id="workspaceSkillPickerTitle">Add to shared library</h2>
-      <button type="button" data-picker-close aria-label="Close">×</button>
+      <button type="button" data-picker-close aria-label="Close" data-dismiss-icon title="Close">${paneIcon.close}</button>
     </header>
     <form id="workspaceSkillTransfer" class="workspace-skill-subdialog-body">
       <div class="workspace-skill-library-target">

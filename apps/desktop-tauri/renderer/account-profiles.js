@@ -455,7 +455,10 @@
     box.className = "account-dialog";
     box.setAttribute("aria-label", title);
     const header = element("header");
-    const close = button("×", () => box.close());
+    const close = button("", () => box.close());
+    close.title = "닫기";
+    close.dataset.dismissIcon = "";
+    close.innerHTML = paneIcon.close;
     close.setAttribute("aria-label", "닫기");
     header.append(element("strong", title), close);
     const detail = element("p", ctx.label);
@@ -476,14 +479,23 @@
     menu.setAttribute("popover", "auto");
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", "Manage");
+    menu.tabIndex = -1; // A click on the padding keeps keys inside the menu.
     let owner = null;
     menu.addEventListener("toggle", () => {
       if (menu.matches(":popover-open")) return;
+      // toggle arrives late: focus may already be in another row, a form or a new dialog.
       owner?.setAttribute("aria-expanded", "false");
-      if (owner?.isConnected) owner.focus({ preventScroll: true });
       owner = null;
     });
     menu.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        event.stopPropagation();
+        const anchor = owner;
+        menu.hidePopover();
+        if (anchor?.isConnected) anchor.focus({ preventScroll: true });
+        return;
+      }
       const items = [...menu.querySelectorAll("button:enabled")];
       const index = items.indexOf(document.activeElement);
       const next = { ArrowDown: (index + 1) % items.length, ArrowUp: (index - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[event.key];

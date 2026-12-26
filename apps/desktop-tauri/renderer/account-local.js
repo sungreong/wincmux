@@ -120,5 +120,5 @@
     btn.setAttribute("aria-label",btn.title);
     pair.append(card,btn); return pair;
   }
-  window.wincmuxLocalAccounts = {attach,sync,launchChoice,workspace:id=>accounts.workspace(context(id)),selection:id=>accounts.selection(context(id))};
+  window.wincmuxLocalAccounts = {attach,sync,launchChoice,workspace:id=>accounts.workspace(context(id)),selection:(id,overrides)=>accounts.selection(context(id),overrides)};
 })();

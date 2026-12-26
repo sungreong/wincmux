@@ -1615,7 +1615,7 @@ pub async fn workspace_skill_action(
     path: String,
     params: Value,
 ) -> std::result::Result<Value, String> {
-    if window.label() != "main" {
+    if window.label() != "main" && !window.label().starts_with("desk-") {
         return Err("Open a local workspace first.".into());
     }
     let root = wincmux_runtime::store::path(&path).map_err(|error| error.to_string())?;
@@ -1633,7 +1633,8 @@ pub async fn workspace_skill_center(
     if !matches!(
         window.label(),
         "main" | "ssh-workspace" | "docker-workspace"
-    ) {
+    ) && !crate::focus::independent(window.label())
+    {
         return Err("Open a workspace window first.".into());
     }
     let library = window

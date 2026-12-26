@@ -273,13 +273,28 @@ async function run() {
         fs.writeFileSync(path.join(artifacts,label+".png"),Buffer.from((await cdp.request("Page.captureScreenshot",{format:"png",clip})).data,"base64"));
       };
       try {
-        for(const width of [1120,840,740,360]){
-          await cdp.request("Emulation.setDeviceMetricsOverride",{width,height:820,deviceScaleFactor:1,mobile:false});
+        for(const [width,height] of [[1120,820],[840,820],[740,820],[360,820],[840,550],[740,550]]){
+          await cdp.request("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
           await ev("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))");
-          assert.ok(await ev(`innerWidth===${width} && innerHeight===820 && [...document.querySelectorAll(".account-dialog[open],.account-overview article,.account-overview .quota-window")].every(n=>n.scrollWidth<=n.clientWidth+1)`),"bounds "+width);
+          assert.ok(await ev(`innerWidth===${width} && innerHeight===${height} && [...document.querySelectorAll(".account-dialog[open],.account-overview article,.account-overview .quota-window")].every(n=>n.scrollWidth<=n.clientWidth+1)`),"bounds "+width);
           assert.equal(await ev('document.querySelector(".account-overview .quota-checked").offsetHeight'),0);
-          if(width>=840)assert.ok(await ev('document.querySelector(".account-overview article").offsetHeight<=48'));
-          await capture("overview-"+width);
+          assert.ok(await ev(`(()=>{
+            const center=el=>{const r=el.getBoundingClientRect();return r.y+r.height/2;};
+            const rows=[...document.querySelectorAll(".account-overview .claude .account-usage-row")];
+            const usage=rows.map(row=>row.querySelector(".profile-usage"));
+            return rows.length>=2 && rows.every((row,i)=>{
+              const y=center(row.querySelector(".profile-actions"));
+              if(Math.abs(y-center(row.querySelector(".profile-identity")))>1)return false;
+              return innerWidth<840 || (row.offsetHeight<=48 && Math.abs(y-center(usage[i]))<=1
+                && usage[i].offsetWidth===usage[0].offsetWidth);
+            });
+          })()`),"centered account rows "+width);
+          await capture("overview-"+width+"-"+height);
+          if(height===550)console.log("Short account window",width,await ev(`(()=>{
+            const box=document.querySelector(".account-dialog[open]").getBoundingClientRect();
+            const row=document.querySelector(".account-usage-row").getBoundingClientRect();
+            return {row:row.height,offset:row.top-box.top,height:box.height};
+          })()`));
         }
       } finally { await cdp.request("Emulation.clearDeviceMetricsOverride"); }
       await ev('document.querySelector(".account-dialog[open] nav button:nth-child(2)").click()');
@@ -510,6 +525,14 @@ async function run() {
         return visible && !clipped && before.height===after.height && before.y===after.y &&
           !document.querySelector(".profile-menu-actions:popover-open");
       })()`),"menu opens without stretching the usage button");
+      await ev(`window.accountTrigger=document.querySelector(".account-dialog[open] [data-account-id=alias] .profile-options");
+        accountTrigger.focus();accountTrigger.click();
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))`);
+      await until(()=>ev('document.activeElement===accountTrigger && accountTrigger.getAttribute("aria-expanded")==="false"'),"menu Escape restores focus");
+      await ev(`accountTrigger.click();document.querySelector(".profile-menu-actions:popover-open").hidePopover();
+        window.nextTrigger=document.querySelector(".account-dialog[open] [data-account-id=wrong] .profile-options");nextTrigger.focus()`);
+      await until(()=>ev('accountTrigger.getAttribute("aria-expanded")==="false"'),"popover dismissed");
+      assert.ok(await ev('document.activeElement===nextTrigger'),"late toggle leaves the other row focused");
       assert.equal(await ev('document.querySelectorAll(".claude .account-environment").length'),0);
       assert.equal(await ev('document.querySelector(".claude [data-account-id=alias] progress").value'),16);
       await ev('document.querySelector(".account-dialog[open]").close();openCacheTest()');

@@ -14,7 +14,7 @@ module.exports=async(cdp,folder,app)=>{
   await ev("rpc('mcp.settings.save',{enabled:true})");
   await ev('document.getElementById("ws-actions-'+workspace.id+'").querySelector("button[title=CodeGraph]").click()');
   const wait=async label=>{
-    try {await until(()=>ev('!document.querySelector("#codegraphDialog select").disabled && !!document.querySelector("#codegraphDialog footer button")'),label,30000);}
+    try {await until(()=>ev('document.querySelector("#codegraphDialog").getAttribute("aria-busy")!=="true" && !!document.querySelector("#codegraphDialog footer button")'),label,30000);}
     catch(e){throw Error(e+" "+await ev('document.querySelector("#codegraphDialog").innerText'));}
   };
   const click=async key=>ev('(()=>{const buttons=[...document.querySelectorAll("#codegraphDialog button")]; const b=buttons.find(b=>b.textContent===wincmuxI18n.t('+JSON.stringify(key)+')); if(!b)throw Error(document.querySelector("#codegraphDialog").innerText); b.click()})()');

@@ -49,7 +49,7 @@ pub fn inherited_tokens(key: &str) -> &'static [&'static str] {
             "CODEX_ACCESS_TOKEN",
             "CODEX_IDENTITY_TOKEN_FILE",
         ],
-        "CURSOR_CONFIG_DIR" => &["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"],
+        "CURSOR_CONFIG_DIR" => &["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "CURSOR_API_KEY_FILE"],
         _ => &[],
     }
 }
