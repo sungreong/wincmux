@@ -2,6 +2,12 @@
 
 [README](README.md) · [한국어](CHANGELOG.kr.md) · [GitHub Releases](https://github.com/sungreong/wincmux/releases)
 
+## [0.2.323](docs/releases/0.2.323.md) Terminal and editor updates
+
+- Wide empty panes show tool names. Keyboard help adapts to the window width.
+- Crop, compress and annotate attachments in the floating editor.
+- Compact panes now reduces empty cards to a name and status. Scheduled alerts separates automatic detection settings from individual alerts.
+
 ## [0.2.311](https://github.com/sungreong/wincmux/releases/tag/v0.2.311) — Agent search and MCP start guidance (2026-12-25)
 
 - **Add selection to an agent draft** now opens in the center of the window. With two or more agents, search by terminal name, group, agent, or list number. Use the arrow keys, Home, and End to move, Enter to choose, and Esc to clear the search.

@@ -2,6 +2,12 @@
 
 [README](README.kr.md) · [English](CHANGELOG.md) · [GitHub Releases](https://github.com/sungreong/wincmux/releases)
 
+## [0.2.323](docs/releases/0.2.323.md) 터미널과 입력창 개선
+
+- 넓은 빈 터미널에 실행 도구 이름을 표시하고, 단축키 도움말을 창 너비에 맞춰 정렬했습니다.
+- 플로팅 입력창에서도 첨부 이미지를 자르고 압축하거나 그림을 넣을 수 있습니다.
+- 터미널 간소화에서 비어 있는 카드의 높이를 줄이고, 예약 알림에서 설정과 개별 등록을 구분했습니다.
+
 ## [0.2.311](https://github.com/sungreong/wincmux/releases/tag/v0.2.311) 에이전트 검색과 MCP 시작 안내 (2026-12-25)
 
 - **에이전트 입력 초안에 선택 영역 추가** 창이 화면 중앙에 열립니다. 에이전트가 둘 이상이면 터미널 이름, 그룹, 도구, 목록 번호로 검색할 수 있습니다. 방향키와 Home·End로 이동하고 Enter로 선택하며, Esc로 검색어를 지웁니다.

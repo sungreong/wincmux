@@ -21,20 +21,26 @@ Every feature, shortcut, and update note is in the **[feature guide](docs/featur
 
 ## Quick start
 
-1. Download and run the **[WinCMux 0.2.311 installer](https://github.com/sungreong/wincmux/releases/download/v0.2.311/WinCMux-0.2.311-x64-setup.exe)**. [SHA-256](https://github.com/sungreong/wincmux/releases/download/v0.2.311/WinCMux-0.2.311-x64-setup.exe.sha256) · [Update notes](https://github.com/sungreong/wincmux/releases/tag/v0.2.311)
+1. Download and run the Windows x64 `-setup.exe` from the [latest public release](https://github.com/sungreong/wincmux/releases/latest). If you already use WinCMux, check the [update instructions](docs/features.md#closing-and-updating) first.
 2. Choose **Add workspace** in the sidebar and select a project folder. Start PowerShell, Codex CLI, Claude Code, or Cursor in an empty pane.
 3. Split the terminal. Try running a development server on the left and tests on the right. Each pane keeps its own session and draft.
 
 ![Atlas Web with a development server on the left and test results on the right](assets/readme/terminal-en.png)
 
-*Screenshots show WinCMux 0.2.294 with a sample project and simulated terminal output.*
+*The split terminal above shows a sample project in 0.2.294.*
 
-The desktop app runs without Node.js. Install and sign in to each agent CLI in the environment where you plan to use it. Open **Display settings** to switch between English and Korean or adjust the terminal font size.
+### Choose a launch tool
+
+In 0.2.323, a spacious empty pane shows tool names alongside their icons. Select a tool to start it or use the adjacent arrow to choose an account. **Manage list** lets you reorder tools and change the default. Narrow split panes use icons to save space.
+
+![An empty pane with tool and account choices, folder and Git shortcuts](assets/readme/launcher-en.png)
+
+The desktop app runs without Node.js. Install and sign in to each agent CLI in the environment where you plan to use it. Open **Settings** to switch between English and Korean or adjust the terminal font size.
 
 ### Work across windows
 
-- Choose **Move selected pane to new window** to keep a running terminal visible on another monitor. Use **Move group to new window** to take the whole group with you.
-- For longer prompts, choose **Move to floating window** in the message editor. Your draft stays with the pane when you dock the editor again.
+- Choose **Move selected terminal to new window** to keep a running terminal visible on another monitor. Use **Move group to new window** to take the whole group with you.
+- For longer prompts, choose **Move to floating input** in the message editor. Your draft stays with the pane when you dock the editor again.
 - Select terminal output or code in the file viewer and add it to an agent’s draft. With several agents running, search the list by name, group, agent, or number. Existing text and attachments stay in place, and nothing is sent until you send it. [Selection details](docs/features.md#prompts-and-sending)
 
 ### Send a message
@@ -72,7 +78,7 @@ In Brief and Summary views, click a terminal name to open its activity and messa
 ## Send images
 
 1. In the agent’s message editor, use **Attach images** to select one or more files, or paste a screenshot with **Ctrl+V**.
-2. Click a thumbnail and choose **Crop**, **Compress**, or **Draw on image**. **Save copy** replaces the attachment with your edit and keeps the original.
+2. Click a thumbnail in the docked or floating editor and choose **Crop**, **Compress**, or **Draw on image**. **Save copy** replaces the attachment with your edit and keeps the original.
 3. Add a question and press **Ctrl+Enter**. For example, “Which edge cases are missing from the tests I highlighted?”
 
 ![An annotated test report with a rectangle, arrow, and label in the image editor](assets/readme/markup-en.png)
@@ -144,7 +150,7 @@ The default action, `save`, stores the files. Use `insert` to enter the paths an
 - **Close window** keeps local shells, agents, and development servers running in the background. Reopen WinCMux to reconnect.
 - **Fully quit** stops local terminals and their child processes. Save your work and fully quit before updating or uninstalling.
 - SSH and Docker sessions belong to their workspace windows. Running processes do not survive a reboot or sign-out.
-- Updating from a version before 0.2.310 upgrades the database to v26. The installer is not code-signed. [Update checklist](docs/features.md#closing-and-updating)
+- WinCMux 0.2.323 uses database schema v27 and backs up older databases before migration. [Update checklist](docs/features.md#closing-and-updating)
 
 ## Development
 

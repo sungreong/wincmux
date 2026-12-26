@@ -1,8 +1,8 @@
 # WinCMux feature guide
 
-[Getting started](../README.md) · [한국어](features.kr.md) · [0.2.311 update notes (Korean)](releases/0.2.311.md)
+[Getting started](../README.md) · [한국어](features.kr.md) · [0.2.323 update notes (Korean)](releases/0.2.323.md)
 
-This guide describes WinCMux 0.2.311. For installation and first launch, see [Quick start](../README.md#quick-start).
+This guide describes WinCMux 0.2.323. For installation and first launch, see [Quick start](../README.md#quick-start).
 
 | I want to | Go to |
 | --- | --- |
@@ -20,9 +20,9 @@ This guide describes WinCMux 0.2.311. For installation and first launch, see [Qu
 
 Open a project folder as a workspace and split the terminal. For example, run a development server on the left and tests on the right. Group related terminals and pin the workspaces you use most.
 
-- **Move selected pane to new window** moves one running terminal into its own window. **Move group to new window** moves every terminal in the group.
-- In the separate window, choose **Return this pane** to send it back to its workspace without restarting the session.
-- To move only the message editor, choose **Move to floating window**. Set the default in **Display settings → Terminal → Input position**: **Below terminal**, **Floating window**, **Open as dialog**, or **Hide input**.
+- **Move selected terminal to new window** moves one running terminal into its own window. **Move group to new window** moves every terminal in the group.
+- Returning a terminal to its original workspace keeps the session running.
+- To move only the message editor, choose **Move to floating input**. Set the default in **Settings → Terminal → Input position**: **Below terminal**, **Floating input**, **Open as dialog**, or **Hide input**.
 
 ## Prompts and sending
 
@@ -83,6 +83,8 @@ To reuse a request as a command, open **Workspace skills → Built-in skills**, 
 
 ## Team view and notifications
 
+In **Compact panes**, switch between cards and a table. **Needs attention** filters the list to blocked or failed work. In **Scheduled alerts**, use **Apply settings** for automatic detection and **Register alert** to schedule an individual alert.
+
 - Use **All tasks** to follow progress and **Workspace cards** to browse terminals and groups by project. [Team view and display density](../README.md#team-view)
 - With the app focused, select the terminal or click its status badge to acknowledge a completed result. Reopening the window alone does not mark it read.
 - When approval is needed, open the original terminal from the notification and respond there. A pause in output does not mean the task finished. Hover over the status badge to see why WinCMux chose that status. [Agent hooks](agent-hooks.md)
@@ -105,12 +107,12 @@ Use **Agent Assets** to find project instructions and configuration files and sa
 [Connections and resuming conversations](../README.md#ssh-and-docker) · [Account selection and usage (Korean)](account-selection/account-selection.md)
 
 - Register named Claude Code, Codex, and Cursor profiles and set a workspace default. Usage windows and reset times vary by tool.
-- Cursor usage was verified with a mock CLI and may not appear if a remote CLI formats its screen differently. The built-in Gemini CLI launcher has been disabled since 0.2.310 and remains disabled in 0.2.311.
+- Cursor usage was verified with a mock CLI and may not appear if a remote CLI formats its screen differently. The built-in Gemini CLI launcher has been disabled since 0.2.310 and remains disabled in 0.2.323.
 - Register other agents in the all-accounts view. See [Custom agent accounts](#custom-agent-accounts).
 
 ## CodeGraph and MCP
 
-Open **Display settings → Management tools → CodeGraph**, or the CodeGraph button on a workspace, to check the environment and workspace path and prepare the index. After searching for a symbol, choose **Recheck status → Latest search by client** to see when each agent searched.
+Open **Settings → Management tools → CodeGraph**, or the CodeGraph button on a workspace, to check the environment and workspace path and prepare the index. After searching for a symbol, choose **Recheck status → Latest search by client** to see when each agent searched.
 
 In an MCP client, use `wincmux_mode` in the order groups → tools → describe → run. `codegraph_lookup` in the `code_search` group returns definitions, callers, and impact. MCP never installs or enables CodeGraph. On SSH and Docker, you can grant [temporary pane-scoped access](#start-with-mcp-on-ssh-and-docker).
 
@@ -138,8 +140,8 @@ Approval from **Allow once and start** covers only the connection, folder, group
 Before updating:
 
 - Save your files and choose **Fully quit**. The installer and uninstaller do not proceed while terminals are running.
-- Updating from a version before 0.2.310 upgrades the database to v26. Restoring a backup taken before the upgrade is the only way back to an earlier version.
-- The installer is not code-signed. Verify the download with its [SHA-256 checksum](https://github.com/sungreong/wincmux/releases/download/v0.2.311/WinCMux-0.2.311-x64-setup.exe.sha256).
+- When opening an older database, WinCMux saves a `wincmux.pre-v27-*.bak` backup beside it before migrating to schema v27. To roll back, use a backup compatible with the older app.
+- The installer is unsigned. If a matching `.sha256` file is available, compare it with the output of `Get-FileHash -Algorithm SHA256`.
 - SSH and Docker connections belong to their workspace windows. Windows restart or sign-out ends running processes. Reopen conversations from history.
 
 ## Advanced reference
