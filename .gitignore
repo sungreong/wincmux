@@ -67,3 +67,26 @@ skills-lock.json
 /artifacts/
 /*.deb
 /skill_workspace.json
+
+# Share only this project's UI naming skill. Keep agent settings and other skills local.
+!/.agents/
+!/.claude/
+!/.cursor/
+/.agents/*
+/.claude/*
+/.cursor/*
+!/.agents/skills/
+!/.claude/skills/
+!/.cursor/skills/
+/.agents/skills/*
+/.claude/skills/*
+/.cursor/skills/*
+!/.agents/skills/wincmux-ui-naming/
+!/.claude/skills/wincmux-ui-naming/
+!/.cursor/skills/wincmux-ui-naming/
+/.agents/skills/wincmux-ui-naming/*
+/.claude/skills/wincmux-ui-naming/*
+/.cursor/skills/wincmux-ui-naming/*
+!/.agents/skills/wincmux-ui-naming/SKILL.md
+!/.claude/skills/wincmux-ui-naming/SKILL.md
+!/.cursor/skills/wincmux-ui-naming/SKILL.md
