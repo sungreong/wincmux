@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error("Invalid installer version");
-const source = join(root, "apps/desktop-tauri/src-tauri/target/release/bundle/nsis", `WinCMux_${version}_x64-setup.exe`);
+const target = process.env.CARGO_TARGET_DIR
+  ? resolve(root, "apps/desktop-tauri", process.env.CARGO_TARGET_DIR)
+  : join(root, "apps/desktop-tauri/src-tauri/target");
+const source = join(target, "release/bundle/nsis", `WinCMux_${version}_x64-setup.exe`);
 const folder = join(root, "artifacts/installers");
 const installer = `WinCMux-${version}-x64-setup.exe`;
 const file = readFileSync(source);
