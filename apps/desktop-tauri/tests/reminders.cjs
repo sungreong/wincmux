@@ -9,7 +9,7 @@ async function run() {
   const root=path.resolve(__dirname,'../../..');
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'wincmux-reminder-ui-'));
   const port=await portNumber();
-  const child=spawn(path.join(root,'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'),['--benchmark-hidden'],{windowsHide:true,stdio:'ignore',env:{
+  const child=spawn(process.env.WINCMUX_VIEWER_TEST_EXE || path.join(root,'apps/desktop-tauri/src-tauri/target/release/wincmux-tauri.exe'),['--benchmark-hidden'],{windowsHide:true,stdio:'ignore',env:{
     ...process.env,WINCMUX_TAURI_DATA_DIR:path.join(temp,'data'),WINCMUX_TAURI_PIPE:'\\\\.\\pipe\\wincmux-reminder-ui-'+randomUUID(),WEBVIEW2_USER_DATA_FOLDER:path.join(temp,'webview'),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1 --disable-renderer-backgrounding --disable-background-timer-throttling`
   }});
@@ -24,7 +24,7 @@ async function run() {
     await cdp.eval('window.wincmuxReminders.open()');
     assert.equal(await cdp.eval('document.getElementById("reminderDialog").open'),true);
     const action=async key=>{
-      await cdp.eval(`document.querySelector('#reminderDialog [data-action="${key}"]').click()`);
+      await cdp.eval(`document.querySelector('#reminderDialog [data-action="${key}"]').focus();document.activeElement.click()`);
       await until(()=>cdp.eval('document.getElementById("reminderDialog").dataset.busy!=="true"'),'dialog mutation finishes');
     };
     const all=async()=> (await cdp.eval('rpc("reminder.list",{})')).items;
@@ -37,24 +37,38 @@ async function run() {
       await cdp.eval('document.getElementById("reminderEditor").requestSubmit()');
       await until(()=>cdp.eval('document.querySelector("#reminderEditor [type=submit]").disabled===false'),'form save finishes');
     };
-    await fill('직접 등록한 알림 <확인>');await submit();
+    await fill('직접 등록한 알림 <확인>');
+    await cdp.eval('document.querySelector("#reminderEditor [type=submit]").focus()');
+    await submit();
+    assert.ok(await cdp.eval('document.activeElement.matches(".reminder-row[aria-current=true]")'),"save focuses saved reminder");
     let manual=await until(async()=> (await all()).find(r=>r.title==='직접 등록한 알림 <확인>'),'manual UI registration');
     await until(()=>cdp.eval('document.querySelectorAll(".reminder-row").length===1'),'manual list');
     assert.equal(await cdp.eval('document.querySelector(".reminder-row strong").textContent'),'직접 등록한 알림 <확인>');
     assert.equal(await cdp.eval('document.querySelectorAll(".reminder-list img").length'),0);
-    await fill('수정한 알림');await submit();
+    await cdp.eval('document.querySelector(".reminder-row").focus();document.activeElement.click()');
+    assert.ok(await cdp.eval('document.activeElement.matches(".reminder-row[aria-current=true]")'),"selected reminder keeps focus");
+    await cdp.eval('document.getElementById("reminderEditor").elements.title.value="미저장 초안";wincmuxReminders.refresh()');
+    assert.ok(await cdp.eval('document.activeElement.matches(".reminder-row[aria-current=true]") && document.getElementById("reminderEditor").elements.title.value==="미저장 초안"'),"refresh keeps draft and focus");
+    await fill('수정한 알림');
+    await cdp.eval('document.getElementById("reminderEditor").elements.title.focus()');
+    await submit();
+    assert.ok(await cdp.eval('document.activeElement===document.getElementById("reminderEditor").elements.title'),"submit from title keeps focus");
     await until(async()=> (await all()).some(r=>r.id===manual.id&&r.title==='수정한 알림'),'manual UI update');
     await action('new');await fill('취소할 알림');await submit();
     const cancelled=await until(async()=> (await all()).find(r=>r.title==='취소할 알림'),'cancel record');
     await until(()=>cdp.eval('document.querySelector("#reminderEditor [data-action=cancel]").disabled===false'),'cancel enabled');
     await action('cancel');
+    assert.ok(await cdp.eval('document.activeElement.matches(".reminder-row")'),"cancel returns to remaining reminder");
     await until(async()=> (await all()).some(r=>r.id===cancelled.id&&r.status==='cancelled'),'cancel through UI');
-    await action('new');await fill('삭제할 알림');await submit();
-    const deleted=await until(async()=> (await all()).find(r=>r.title==='삭제할 알림'),'delete record');
+    await action('new');await fill('Title');await submit();
+    const deleted=await until(async()=> (await all()).find(r=>r.title==='Title'),'delete record');
+    assert.equal(await cdp.eval('document.querySelector(".reminder-row[aria-current=true] strong").textContent'),'Title','literal UI key in a user title is preserved');
     await until(()=>cdp.eval('document.querySelector("#reminderEditor [data-action=delete]").disabled===false'),'delete enabled');
     await action('delete');await until(async()=> !(await all()).some(r=>r.id===deleted.id),'delete through UI');
+    assert.ok(await cdp.eval('document.activeElement.matches(".reminder-row")'),"delete returns to remaining reminder");
     await cdp.eval(`(()=>{const c=document.getElementById('reminderAutoEnabled');c.checked=false;c.dispatchEvent(new Event('input',{bubbles:true}));})()`);await action('settings');
     await until(async()=> (await cdp.eval('rpc("reminder.settings.get",{})')).auto_enabled===0,'settings off');
+    assert.ok(await cdp.eval('document.activeElement.matches("#reminderDialog [data-action=settings]")'),"settings focus");
     await cdp.eval(`(()=>{const c=document.getElementById('reminderAutoEnabled');c.checked=true;c.dispatchEvent(new Event('input',{bubbles:true}));})()`);await action('settings');
     await until(async()=> (await cdp.eval('rpc("reminder.settings.get",{})')).auto_enabled===1,'settings on');
     await action('close');

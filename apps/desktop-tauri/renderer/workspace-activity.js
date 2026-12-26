@@ -295,7 +295,7 @@
             button.dataset.activityId = rowKey(item);
             button.dataset.state = item.state;
             const name = document.createElement("strong");
-            name.textContent = item.name;
+            name.title = name.textContent = item.name;
             const state = document.createElement("span");
             state.className = "activity-badge";
             state.dataset.state = item.state;
@@ -419,6 +419,10 @@
       if (row) directory.go(row).catch(report);
     };
     select(false);
+    refresh.openWorkspaceInputs = () => {
+      inputs.showWorkspace();
+      select("inputs");
+    };
     refresh.openInput = (row, item, workspace) => {
       select("inputs");
       return inputs.openEntry(row, item, workspace);

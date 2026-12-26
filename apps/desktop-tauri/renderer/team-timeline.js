@@ -9,7 +9,7 @@ window.wincmuxTeamTimeline = function ({historyLoad, sendTeamMessage}) {
   dialog.setAttribute("aria-labelledby","teamTimelineName");
   dialog.innerHTML = `
     <header><div><h2 id="teamTimelineName"></h2><small data-location></small></div>
-      <button type="button" data-close-timeline aria-label="Close">×</button></header>
+      <button type="button" data-close-timeline aria-label="Close" data-dismiss-icon title="Close">${paneIcon.close}</button></header>
     <div class="team-timeline-scroll">
       <h3>Latest task</h3><div data-current-task></div>
       <ol data-task-steps></ol>

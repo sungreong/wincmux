@@ -1,42 +1,61 @@
-.reminder-dialog { margin: auto; padding: 0; box-sizing: border-box; min-width: 0; width: min(1080px, calc(100vw - 24px)); max-width: calc(100vw - 24px); container-type: inline-size; max-height: calc(100vh - 40px); overflow: auto; border: 1px solid var(--border-default); border-radius: var(--radius-dialog); background: var(--surface-panel); color: var(--text-primary); }
+.reminder-dialog { margin: auto; padding: 0; box-sizing: border-box; min-width: 0; width: min(1080px, calc(100vw - 24px)); max-width: calc(100vw - 24px); container-type: inline-size; max-height: calc(100dvh - 24px); overflow: auto; border: 1px solid var(--border-default); border-radius: var(--radius-dialog); background: var(--surface-panel); color: var(--text-primary); }
+/* A flex column that scrolls as a whole; wide and tall enough windows let the body shrink instead (end of file). */
+.reminder-dialog[open] { display: flex; flex-direction: column; }
+.reminder-dialog > * { flex: none; min-width: 0; }
 .reminder-dialog::backdrop { background: rgb(0 0 0 / 65%); }
-.reminder-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 24px; border-bottom: 1px solid var(--border-default); }
-.reminder-header h2 { font-size: var(--type-title); margin-bottom: 7px; }
+.reminder-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border-default); }
+.reminder-header > div { min-width: 0; overflow-wrap: anywhere; }
+.reminder-header h2 { margin: 0 0 2px; font-size: var(--type-title); line-height: 1.3; }
+.reminder-header p { margin: 0; line-height: 1.4; }
 .reminder-header p, #reminderSource { font-size: var(--type-caption); color: var(--text-secondary); }
-.reminder-settings { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 24px; background: var(--surface-terminal); border-bottom: 1px solid var(--border-default); font-size: var(--type-label); }
+.reminder-settings { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; padding: 6px 16px; background: var(--surface-terminal); border-bottom: 1px solid var(--border-default); font-size: var(--type-label); }
 .reminder-settings label { display: flex; align-items: center; gap: 7px; }
-.reminder-settings input:not([type="checkbox"]) { width: 150px; padding: 6px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-control); background: var(--surface-panel); color: var(--text-primary); }
-.reminder-settings small { color: var(--text-secondary); }
-.reminder-settings button { margin-left: auto; }
-.reminder-body { display: grid; grid-template-columns: minmax(240px, 31%) minmax(0, 1fr); min-height: 490px; }
-.reminder-list-panel { min-width: 0; padding: 18px 16px; border-right: 1px solid var(--border-default); }
-.reminder-list-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.reminder-settings input:not([type="checkbox"]) { box-sizing: border-box; width: 150px; height: 32px; padding: 4px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-control); background: var(--surface-panel); color: var(--text-primary); }
+.reminder-settings small { flex: 1 1 140px; min-width: 0; color: var(--text-secondary); line-height: 1.4; }
+.reminder-settings button { min-height: 32px; margin-inline-start: auto; border-color: var(--border-default); background: transparent; color: var(--text-primary); }
+.reminder-body { display: grid; grid-template-columns: minmax(240px, 31%) minmax(0, 1fr); }
+.reminder-list-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px; border-right: 1px solid var(--border-default); }
+.reminder-list-actions { display: flex; align-items: center; justify-content: space-between; flex: none; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 8px; }
+.reminder-list-actions button { min-height: 32px; }
 .reminder-list-actions label { display: flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: var(--type-caption); }
-.reminder-list { display: grid; gap: 8px; max-height: 520px; overflow-y: auto; align-content: start; }
+.reminder-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; align-content: start; scroll-padding: 8px; scrollbar-width: thin; }
 .reminder-row { display: grid; gap: 7px; min-width: 0; width: 100%; padding: 12px; text-align: left; background: transparent; border: 1px solid var(--border-default); border-radius: var(--radius-control); color: var(--text-primary); }
-.reminder-row[data-selected="true"] { background: var(--surface-selected); border-color: var(--accent); }
+.reminder-row[aria-current="true"] { background: var(--surface-selected); border-color: var(--accent); border-inline-start-width: 4px; padding-inline-start: 9px; }
+/* The ring sits inside the border, so focus and selection stay distinct and the list does not clip it. */
+.reminder-row:focus-visible { outline: var(--focus-ring); outline-offset: -5px; }
+.reminder-row[aria-current="true"]:focus-visible { outline-offset: -7px; }
 .reminder-row-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .reminder-row-top strong { min-width: 0; overflow-wrap: anywhere; font-size: var(--type-label); }
 .reminder-status { flex: 0 0 auto; font-size: 10px; color: var(--accent); padding-top: 2px; }
 .reminder-row[data-status="needs_time"] .reminder-status { color: var(--warning); }
 .reminder-row-meta { color: var(--text-secondary); font-size: var(--type-caption); overflow-wrap: anywhere; }
 .reminder-row-due { color: var(--text-secondary); font-size: var(--type-caption); }
-.reminder-empty { color: var(--text-secondary); padding: 18px 6px; line-height: 1.7; font-size: var(--type-label); }
-.reminder-editor { display: flex; flex-direction: column; gap: 12px; padding: 22px 24px; min-width: 0; }
+/* Balanced lines and whole Korean words: no single word left on the last line. */
+.reminder-empty { margin: 0; padding: 24px 8px; color: var(--text-secondary); font-size: var(--type-label); line-height: 1.6; text-align: center; text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
+.reminder-editor { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0; }
+.reminder-editor > * { flex: none; }
+.reminder-fields-scroll { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 16px; scroll-padding: 16px; scrollbar-width: thin; }
+.reminder-fields-scroll > * { flex: none; margin-block: 0; }
+#reminderSource { line-height: 1.45; overflow-wrap: anywhere; }
 .reminder-editor h3 { font-size: var(--type-body); }
-.reminder-editor label { min-width: 0; display: grid; gap: 6px; color: var(--text-secondary); font-size: var(--type-label); }
-.reminder-editor input:not([type="checkbox"]), .reminder-editor textarea, .reminder-editor select { width: 100%; min-width: 0; padding: 8px 10px; background: var(--surface-terminal); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--radius-control); font: inherit; }
+.reminder-editor label { min-width: 0; display: grid; gap: 4px; color: var(--text-secondary); font-size: var(--type-label); }
+.reminder-editor input:not([type="checkbox"]), .reminder-editor textarea, .reminder-editor select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 32px; padding: 6px 10px; background: var(--surface-terminal); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--radius-control); font: inherit; }
 .reminder-editor input:focus, .reminder-editor textarea:focus, .reminder-editor select:focus { border-color: var(--accent); outline: 1px solid var(--accent); }
-.reminder-editor textarea { resize: vertical; min-height: 66px; }
+.reminder-editor textarea { resize: vertical; min-height: 60px; line-height: 1.45; }
 .reminder-editor .reminder-attach { display: flex; align-items: center; gap: 7px; }
 .reminder-fields { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(0, 2fr); gap: 12px; }
-.reminder-quick-times { display: flex; gap: 6px; margin-top: -4px; }
-.reminder-quick-times button { padding: 4px 8px; font-size: var(--type-caption); background: transparent; }
-.reminder-editor-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+.reminder-quick-times { display: flex; flex-wrap: wrap; gap: 6px; }
+.reminder-quick-times button { min-height: 28px; padding: 4px 8px; font-size: var(--type-caption); background: transparent; }
+.reminder-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 8px 16px; border-top: 1px solid var(--border-default); }
+.reminder-editor-actions button { min-width: 64px; min-height: 32px; }
 .reminder-editor-actions [data-action="delete"] { margin-right: auto; color: var(--danger); background: transparent; }
-.reminder-save { background: var(--accent); color: var(--surface-terminal); }
-.reminder-error { color: var(--danger); font-size: var(--type-label); }
-.reminder-footer { padding: 14px 24px; border-top: 1px solid var(--border-default); color: var(--text-secondary); font-size: var(--type-caption); line-height: 1.6; }
+.reminder-editor-actions [data-action="delete"]:hover:not(:disabled) { border-color: var(--danger); background: var(--danger-surface); }
+.reminder-editor-actions button:disabled { border-color: var(--border-default); background: transparent; color: var(--text-tertiary); opacity: 1; cursor: default; }
+.reminder-editor-actions .reminder-save:not(:disabled) { border-color: var(--accent); background: var(--accent); color: var(--text-on-accent); font-weight: var(--weight-strong); }
+.reminder-editor-actions .reminder-save:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); }
+/* Directly above the buttons; the hidden attribute still decides whether it shows. */
+.reminder-error { max-height: 66px; margin: 0; padding: 7px 16px; overflow-y: auto; border-top: 1px solid var(--danger); background: var(--danger-surface); color: var(--danger); font-size: var(--type-label); line-height: 1.4; overflow-wrap: anywhere; }
+.reminder-footer { padding: 7px 16px; border-top: 1px solid var(--border-default); color: var(--text-secondary); font-size: var(--type-caption); line-height: 1.45; text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
 .reminder-toast { position: fixed; z-index: 65000; top: 56px; right: 24px; width: min(380px, calc(100vw - 32px)); padding: 18px; border: 1px solid var(--accent); border-radius: var(--radius-container); background: var(--surface-panel); color: var(--text-primary); box-shadow: 0 12px 36px rgb(0 0 0 / 40%); }
 .reminder-toast[hidden] { display: none; }
 .reminder-toast strong { font-size: var(--type-body); }
@@ -46,11 +65,22 @@
   .reminder-body { grid-template-columns: 1fr; }
   .reminder-list-panel { border-right: 0; border-bottom: 1px solid var(--border-default); }
   .reminder-list { max-height: 130px; }
-  .reminder-body { min-height: 0; }
+  .reminder-empty { padding-block: 12px; }
 }
 
 .reminder-schedule { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
 @container (max-width: 440px) {
   .reminder-fields, .reminder-schedule { grid-template-columns: minmax(0, 1fr); }
-  .reminder-header, .reminder-settings, .reminder-editor, .reminder-footer { padding-inline: 14px; }
+  .reminder-header, .reminder-settings, .reminder-fields-scroll, .reminder-error, .reminder-editor-actions, .reminder-footer { padding-inline: 12px; }
 }
+/* Two columns with enough height: only the list and the fields scroll; error, buttons and footer stay in view. */
+@media (min-height: 461px) {
+  @container (min-width: 730.02px) {
+    .reminder-body { flex: 0 1 auto; grid-template-rows: minmax(0, 1fr); min-height: 0; overflow: hidden; }
+    .reminder-list { flex: 1 1 auto; min-height: 0; max-height: none; }
+    .reminder-fields-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  }
+}
+.reminder-dialog button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.reminder-dialog .reminder-row:focus-visible { outline-offset: -5px; }
+.reminder-dialog .reminder-row[aria-current="true"]:focus-visible { outline-offset: -7px; }

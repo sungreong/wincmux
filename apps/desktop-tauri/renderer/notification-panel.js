@@ -32,10 +32,22 @@ window.wincmuxNotificationPanel = (() => {
         this.updatePreview();
       };
       this.onkeydown = event => {
-        if (!["Enter", " "].includes(event.key) || event.isComposing) return;
+        if (!["Enter", " "].includes(event.key) || event.isComposing || event.keyCode === 229) return;
+        // Plain text leaves these keys alone, except repeats of the press that just collapsed it.
+        const held = event.repeat && this.heldKey === event.key;
+        if (!this.hasAttribute("aria-expanded") && !held) return;
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat) this.click();
+        if (event.repeat) return;
+        this.heldKey = event.key;
+        this.click();
+      };
+      this.onkeyup = () => { this.heldKey = null; };
+      this.onblur = () => {
+        this.heldKey = null;
+        // A window losing focus also fires blur, but this element is still the one to return to.
+        if (document.activeElement === this || this.hasAttribute("aria-expanded")) return;
+        this.removeAttribute("tabindex");
       };
     }
     disconnectedCallback() { observer.unobserve(this); }
@@ -43,7 +55,10 @@ window.wincmuxNotificationPanel = (() => {
       if (!this.clientWidth) return;
       const expanded = this.getAttribute("aria-expanded") === "true";
       if (!expanded && !Array.from(this.children).some(line => line.scrollHeight > line.clientHeight + 1 || line.scrollWidth > line.clientWidth + 1)) {
-        for (const name of ["tabindex","role","aria-expanded","title"]) this.removeAttribute(name);
+        for (const name of ["role","aria-expanded","title"]) this.removeAttribute(name);
+        // Removing tabindex from the focused element would drop focus to the body; blur cleans it up.
+        if (document.activeElement === this) this.tabIndex = -1;
+        else this.removeAttribute("tabindex");
         return;
       }
       this.tabIndex = 0;

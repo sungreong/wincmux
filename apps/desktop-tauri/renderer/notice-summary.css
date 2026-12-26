@@ -28,13 +28,22 @@
 .nt-bar {flex:none}
 .nt-bar .nt-btn {font-size:var(--type-caption);line-height:1.2}
 :is(.notice-types,.nt-bar,.notice-matches)[hidden], .notice-types button[hidden], .nt-bar button[hidden] {display:none!important}
-.notice-types {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;flex:none;margin:0 0 8px}
-.notice-types button {font:inherit;font-size:var(--type-label);padding:5px 2px;min-height:32px;min-width:0;white-space:normal;border:1px solid var(--border-default);border-radius:5px;background:var(--surface-input);cursor:pointer}
-.notice-types button:disabled {color:var(--text-secondary);opacity:.75;cursor:default}
+.notice-types {display:grid;grid-template-columns:minmax(0, .85fr) minmax(0, 1.15fr);gap:2px;flex:none;margin:0 0 8px}
+/* Status filters: plain rows with a status mark; only the selected one is filled. */
+.notice-types button {display:flex;align-items:center;gap:6px;font:var(--weight-medium) var(--type-label)/1.3 var(--font-ui);padding:3px 6px;min-height:30px;min-width:0;text-align:start;white-space:normal;border:0;border-radius:var(--radius-control);background:transparent;color:var(--text-primary);cursor:pointer}
+.notice-types button::before {content:"";box-sizing:border-box;flex:none;width:7px;height:7px;border-radius:50%;background:var(--text-tertiary)}
+.notice-types .nt-all::before {border:2px solid var(--accent);background:transparent}
+.notice-types .nt-waiting::before {border-radius:1px;background:var(--warning);transform:rotate(45deg) scale(.9)}
+.notice-types .nt-error::before {border-radius:1px;background:var(--danger)}
+.notice-types .nt-done::before {background:var(--success)}
+.notice-types button:disabled {color:var(--text-tertiary);opacity:1;cursor:default}
+.notice-types button:disabled::before {opacity:.5}
 .notice-types .nt-other {grid-column:1/-1}
-.notice-types button[aria-pressed=true],.notice-types button:hover:not(:disabled),.nt-bar button:hover,.notice-matches button:hover {border-color:var(--accent);background:var(--surface-hover)}
+.nt-bar button:hover {border-color:var(--accent);background:var(--surface-hover)}
+.notice-types button:hover:not(:disabled),.notice-matches button:hover {background:var(--surface-hover)}
+.notice-types button[aria-pressed=true],.notice-types button[aria-pressed=true]:hover:not(:disabled) {background:var(--accent-surface);color:var(--accent-hover)}
 .notice-matches {overflow:auto;min-height:0;flex:1;overscroll-behavior:contain}
-.notice-matches button {display:grid;gap:5px;min-width:0;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;color:var(--text-primary);background:var(--surface-input);border:1px solid var(--border-default);padding:9px;border-radius:6px;margin:0 0 6px;cursor:pointer}
+.notice-matches button {display:grid;gap:5px;min-width:0;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;color:var(--text-primary);background:transparent;border:0;border-bottom:1px solid var(--border-default);padding:10px 6px;border-radius:0;margin:0;cursor:pointer}
 .notice-matches small {color:var(--text-secondary);font-size:var(--type-caption);line-height:1.45;word-break:keep-all}
 .notice-matches small:last-child {color:var(--accent)}
 .notice-matches :is(strong,span) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
@@ -42,13 +51,64 @@
 .nt-bar .nt-btn:focus-visible,.notice-types button:focus-visible,.notice-matches button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
 
 .nt-bar.nt-empty,.nt-bar .nt-overflow {display:none!important}
-.notice-types button {line-height:1.3;overflow-wrap:anywhere}
+.notice-types button {word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance}
 
-.notice-age-filters input[type=search] {grid-column:1/-1;min-width:0;width:100%;height:30px;font-size:var(--type-label)}
+.notice-age-filters input[type=search] {
+  grid-column:1/-1;min-width:0;width:100%;height:32px;font-size:var(--type-label);
+  box-sizing:border-box;background:var(--surface-input);color:var(--text-primary);
+  border:1px solid var(--border-default);border-radius:var(--radius-control);padding-inline:8px;
+}
+#noticeViews {container-type:inline-size}
+@container (max-width:320px) {
+  .notice-types button {font-size:var(--type-caption)}
+}
+@container (min-width:430px) {
+  .notice-age-filters:not([hidden]) {grid-template-columns:minmax(100px,1fr) auto 32px minmax(160px,1.6fr)}
+  .notice-age-filters input[type=search] {grid-column:4}
+}
 #noticeViews .history-hide-feedback {flex-wrap:wrap}
 #noticeViews .notice-age-filters [hidden] {display:none!important}
 
 #noticeViews > .notice-view-tabs:has(#noticeHidden) button {font-size:var(--type-caption)}
 
-#noticeViews > .notice-view-tabs:has(#noticeHidden) {grid-template-columns:1.65fr 1.15fr .8fr 1.22fr}
-#noticeViews > .notice-view-tabs:has(#noticeHidden) button {white-space:normal;line-height:1.2}
+#noticeViews > .notice-view-tabs:has(#noticeHidden) {grid-template-columns:auto auto auto auto}
+#noticeViews > .notice-view-tabs:has(#noticeHidden) button {min-width:0;padding-inline:3px;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;line-height:1.2}
+
+/* Panel hierarchy: underlined main tabs, one flat segment for the views, then the filled filter.
+   The repeated id matches the remote dialog's own tab rules. */
+#activityPicker#activityPicker.activity-picker {gap:0;margin:0 0 6px;padding:0;border-bottom:1px solid var(--border-default);border-radius:0;background:transparent}
+#activityPicker#activityPicker.activity-picker > button {min-height:32px;margin-bottom:-1px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--text-secondary)}
+#activityPicker#activityPicker.activity-picker > button:hover {border-bottom-color:var(--border-strong);color:var(--text-primary)}
+#activityPicker#activityPicker.activity-picker > button[aria-pressed=true] {border-bottom-color:var(--accent);color:var(--accent-hover)}
+#activityPicker#activityPicker.activity-picker > button:focus-visible {outline:var(--focus-ring);outline-offset:-2px}
+
+#noticeViews > .notice-view-tabs {gap:0;margin-bottom:6px;border-radius:var(--form-control-radius)}
+#noticeViews > .notice-view-tabs button {min-height:28px;border-radius:var(--radius-control);text-align:center}
+#noticeViews > .notice-view-tabs button:hover {background:transparent;color:var(--text-primary)}
+#noticeViews > .notice-view-tabs button[aria-pressed=true] {background:var(--surface-hover);color:var(--text-primary)}
+#noticeViews > .notice-view-tabs button:focus-visible {outline:var(--focus-ring);outline-offset:-2px}
+
+/* Tools: icons on the left, the workspace action as plain text on the right. */
+:is(#notificationPanel,#workspaceAlertDialog) .notif-actions {margin-bottom:4px}
+:is(#notificationPanel,#workspaceAlertDialog) .notif-actions > #markLatestReadBtn {justify-content:flex-end;padding-inline:8px;border-color:transparent;background:transparent}
+:is(#notificationPanel,#workspaceAlertDialog) .notif-actions > #markLatestReadBtn:hover:not(:disabled) {border-color:transparent;background:var(--surface-hover)}
+:is(#notificationPanel,#workspaceAlertDialog) .notif-actions > #markLatestReadBtn:disabled {background:transparent}
+
+/* Empty lists: an icon and space instead of a dashed box. */
+:is(#notificationList,#workspaceAlertList) > li.notif-empty,
+:is(#noticeTimelineList,#noticeErrorList) > p:only-child {
+  display:flex;flex-direction:column;align-items:center;gap:8px;margin:0;padding:24px 12px;
+  border:0;background:transparent;color:var(--text-secondary);
+  font-size:var(--type-label);line-height:1.5;text-align:center;overflow-wrap:anywhere;
+}
+:is(#notificationList,#workspaceAlertList) > li.notif-empty::before,
+:is(#noticeTimelineList,#noticeErrorList) > p:only-child::before {
+  content:"";flex:none;width:24px;height:24px;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237d8795' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20h4'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+
+@media (forced-colors:active) {
+  #activityPicker#activityPicker.activity-picker > button {border-bottom-color:Canvas}
+  #activityPicker#activityPicker.activity-picker > button[aria-pressed=true] {border-bottom-color:Highlight}
+  :is(.notice-types,#noticeViews > .notice-view-tabs) button[aria-pressed=true]:not(:focus-visible) {outline:2px solid Highlight;outline-offset:-2px}
+}

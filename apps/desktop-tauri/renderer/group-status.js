@@ -37,6 +37,7 @@
   pop.setAttribute("role","dialog");
   const top=node("div","gs-head"), title=node("strong","gs-title"), close=node("button","gs-close","×");
   const tools=node("div","gs-tools"), list=node("div","gs-list"), manage=node("button","gs-manage");
+  close.innerHTML = paneIcon.close;
   top.append(title,close);
   pop.append(top,tools,list,manage);
   document.body.append(pop);

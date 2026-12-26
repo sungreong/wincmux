@@ -77,6 +77,7 @@ async function run() {
       await until(()=>page.eval('document.querySelectorAll("#noticeErrorList article").length===2 && !!document.querySelector("#noticeErrorList").getClientRects().length'),"error list visible");
       const shot = await page.request("Page.captureScreenshot",{format:"png"});
       fs.writeFileSync(path.join(temp,mode+".png"),Buffer.from(shot.data,"base64"));
+      await require("./notification-preview-ui.cjs")(page,mode);
       await page.eval('document.querySelector("#noticeErrorList article button").click()');
       assert.equal(await page.eval(badge+".textContent"),"1");
       assert.equal(await page.eval('document.querySelector("#noticeErrorList").textContent.includes("남아 있는 터미널 출력")'),true);

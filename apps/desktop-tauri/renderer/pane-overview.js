@@ -109,7 +109,7 @@ window.wincmuxPaneOverview = (() => {
     const elapsed = completed && start && finish >= start ? finish-start : Infinity;
     const latest = completed ? finish || agent.completed_at_ms || 0 : 0;
     const changed = Math.max(steps.at(-1)?.[1] || 0,agent.changed_at_ms || 0,latest);
-    const text = (completed ? agent.work_reply : agent.work_request) || agent.status_message || agent.work_excerpt || agent.work_request || "—";
+    const text = (completed ? agent.work_reply : agent.work_request) || agent.status_message || agent.work_excerpt || agent.work_request || "";
     const status = ended ? t("Session ended") : activity.stateLabel({state,source:agent.source});
     return {card,id:entry.id,name,open,automatic,tool,toolName,state,elapsed,latest,changed,text,status,ended};
   }
@@ -141,7 +141,7 @@ window.wincmuxPaneOverview = (() => {
     return node("span","po-status",statusIcon[row.state]+" "+row.status);
   }
   function fields(row, mini) {
-    const preview = node("span","po-preview",row.text);
+    const preview = node("span","po-preview",row.text || "—");
     preview.title = row.text;
     const stamp = node("time","po-clock",clock(row));
     if (row.changed) stamp.title = new Date(row.changed).toLocaleString();
@@ -196,7 +196,12 @@ window.wincmuxPaneOverview = (() => {
         for (const part of [action,...parts]) tr.insertCell().append(part);
       } else {
         action.dataset.status = row.state;
-        action.append(...parts);
+        if (!row.text && !row.changed && !Number.isFinite(row.elapsed)) {
+          action.dataset.empty = "true";
+          action.append(parts[0],parts[1]);
+        } else {
+          action.append(...parts);
+        }
         body.append(action);
       }
     }

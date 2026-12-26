@@ -17,8 +17,9 @@
 }
 #activityList [data-activity-id]:hover { background: var(--surface-hover); border-color: var(--border-strong); }
 .activity-row-header, .activity-row-meta { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.activity-row-header { justify-content: space-between; flex-wrap: wrap; }
-.activity-row-header strong { font-size: var(--type-body); font-weight: var(--weight-strong); }
+.activity-row-header { justify-content: space-between; align-items: center; }
+.activity-row-header .activity-badge { flex: none; }
+.activity-row-header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-body); font-weight: var(--weight-strong); }
 .activity-message { color: var(--text-primary); font-size: var(--type-label); line-height: 1.5; white-space: normal; }
 .activity-row-meta { flex-wrap: wrap; color: var(--text-secondary); font-size: var(--type-caption); }
 .activity-row-meta time { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
@@ -286,7 +287,13 @@
 .team-columns button[aria-pressed=true],.team-columns button:hover {color:var(--accent);}
 
 #notificationList li.notification-workspace,.notification-workspace {display:block;min-width:0;border-bottom:1px solid var(--border-default);padding:6px 0;}
-.notification-group-heading {display:flex;align-items:flex-start;gap:4px;}
+.notification-group-heading {display:flex;align-items:center;gap:4px;container-type:inline-size}
+@container (min-width: 470px) {
+  .notification-group-heading .notification-group-toggle {
+    display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;
+  }
+  .notification-group-heading .notification-group-counts {margin-left:auto}
+}
 .notification-group-toggle {display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 6px;flex:1;min-width:0;text-align:start;border:0;background:transparent;color:var(--text-primary);padding:4px;}
 .notification-group-toggle::before {content:"▸";}
 .notification-group-toggle[aria-expanded=true]::before {content:"▾";}
@@ -479,6 +486,7 @@ history-preview:focus-visible {outline:2px solid var(--accent);outline-offset:-1
 }
 
 .hidden-pane-title {
+  min-width: 0;
   font-size: var(--type-body);
   color: var(--text-primary);
   white-space: nowrap;

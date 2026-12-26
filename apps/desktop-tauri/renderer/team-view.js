@@ -60,6 +60,32 @@ window.wincmuxTeamView = function ({ directory, inventory, refreshInventory, sco
     node.onclick = action;
     return node;
   }
+  // One search form for every render: a draft typed during live updates is never rebuilt or lost.
+  const search = element("form",null,"team-member-search");
+  const field = element("input");
+  const submit = element("button");
+  field.type = "search";
+  field.dataset.teamKey = "search";
+  submit.type = "submit";
+  submit.dataset.teamKey = "search-submit";
+  search.append(field,submit);
+  let composing = false, renderAfterComposition = false;
+  function applySearch() {
+    memberSearch = field.value.trim();
+    if (field.value !== memberSearch) field.value = memberSearch;
+    render(true);
+  }
+  search.onsubmit = event => { event.preventDefault(); if (!composing) applySearch(); };
+  field.onsearch = () => { if (!composing && !field.value && memberSearch) applySearch(); };
+  field.onkeydown = event => {
+    if (event.key === "Enter" && (event.isComposing || event.keyCode === 229)) event.preventDefault();
+  };
+  field.addEventListener("compositionstart",() => { composing = true; });
+  field.addEventListener("compositionend",() => {
+    composing = false;
+    // The next syllable may start right away; wait until it has.
+    setTimeout(() => { if (renderAfterComposition && !composing) render(); });
+  });
   function choice(label, options, value, apply) {
     const node = element("select");
     node.setAttribute("aria-label", t(label));
@@ -183,6 +209,10 @@ window.wincmuxTeamView = function ({ directory, inventory, refreshInventory, sco
     if (document.activeElement?.matches("[data-team-alias-editor]")) return;
     const focus = (root.contains(document.activeElement) || rail.contains(document.activeElement)) ? document.activeElement.dataset.teamKey : null;
     const scroll = root.scrollTop;
+    const currentBar = root.querySelector(":scope > .team-controls");
+    // Moving the field would cancel the composition, so rebuild the toolbar afterwards.
+    renderAfterComposition = composing && (renderAfterComposition || !keepToolbar);
+    const keepBar = Boolean(currentBar) && (keepToolbar || composing);
     const spaces = visibleSpaces;
     if (selected && !spaces.some(ws => ws.key === selected)) selected = selectedGroup = selectedMember = detailSpace = "";
     const bar = element("header", null, "team-controls");
@@ -307,20 +337,12 @@ window.wincmuxTeamView = function ({ directory, inventory, refreshInventory, sco
         if (["priority","pane","completed"].includes(value)) {order=value;columnOrder="";}
         else columnOrder=value;
       }));
-    const search = element("form",null,"team-member-search");
-    const field = element("input");
-    field.type = "search";
-    field.value = memberSearch;
-    field.placeholder = t("Member or workspace");
-    field.setAttribute("aria-label",field.placeholder);
-    const submit = element("button",t("Search"));
-    submit.type = "submit";
-    search.append(field,submit);
-    const applySearch = () => { memberSearch=field.value.trim(); field.blur(); render(); };
-    search.onsubmit = event => { event.preventDefault(); applySearch(); };
-    field.onsearch = () => { if (!field.value && memberSearch) applySearch(); };
-    controls.prepend(search);
-    field.dataset.teamKey = "search";
+    if (!keepBar) {
+      field.placeholder = t("Member or workspace");
+      field.setAttribute("aria-label",field.placeholder);
+      submit.textContent = t("Search");
+      controls.prepend(search);
+    }
     const memberPicker = choice("Team member", [["","All teammates"], ...memberOptions], selectedMember, value => { selectedMember = value; });
     memberPicker.className = "team-member-picker";
     memberPicker.disabled = !memberOptions.length;
@@ -536,13 +558,22 @@ window.wincmuxTeamView = function ({ directory, inventory, refreshInventory, sco
       line.append(status, work.childElementCount ? work : element("span","—","team-no-result"), go);
       return line;
     }
+    let resetShown = false;
     function emptyMessage() {
       const empty=element("div",null,"team-empty");
       const workspace = visible.find(ws=>ws.key===selected);
       const scopeName = workspace?.groups.find(group => group.id === selectedGroup)?.name || workspace?.name || t("All workspaces");
       const conditions=[scopeName,...Array.from(controls.querySelectorAll("select")).slice(0,2).map(node=>node.selectedOptions[0].textContent)];
       empty.append(element("p",conditions.join(" · ")+" — "+t("No matching tasks")));
-      if (hasFilters) empty.append(button(t("Reset filters"),()=>{queryTool=queryStatus="all";memberSearch=selectedMember="";render();},"reset"));
+      if (hasFilters && !resetShown) {
+        resetShown = true;
+        empty.append(button(t("Reset filters"),()=>{
+          queryTool=queryStatus="all";
+          memberSearch=selectedMember=field.value="";
+          marker="search";
+          render();
+        },"reset"));
+      }
       return empty;
     }
     if (layout === "feed") {
@@ -647,8 +678,7 @@ window.wincmuxTeamView = function ({ directory, inventory, refreshInventory, sco
         grid.append(emptyMessage());
       }
     }
-    const currentBar = root.querySelector(":scope > .team-controls");
-    if (keepToolbar && currentBar) {
+    if (keepBar) {
       const currentPicker = currentBar.querySelector(".team-member-picker");
       if (currentPicker.innerHTML !== memberPicker.innerHTML) currentPicker.replaceChildren(...memberPicker.options);
       currentPicker.value = selectedMember;
@@ -666,7 +696,9 @@ window.wincmuxTeamView = function ({ directory, inventory, refreshInventory, sco
     root.scrollTop = scroll;
     if (focus || marker) {
       const candidates = [marker || focus, previousGroup, key("scope",previousSpace,"")];
-      const target = candidates.map(id => document.querySelector('[data-team-key="' + CSS.escape(id) + '"]')).find(Boolean);
+      let target = candidates.map(id => document.querySelector('[data-team-key="' + CSS.escape(id) + '"]')).find(Boolean);
+      // Collapsed filters hide the search field; their toggle stands in for it.
+      if (search.contains(target) && !target.getClientRects().length) target = root.querySelector(".team-filter-toggle");
       if (target !== document.activeElement) (target || rail.firstElementChild)?.focus({ preventScroll: true });
     }
     marker = "";

@@ -107,6 +107,13 @@ async function test() {
       return;
     }
     if (process.argv.includes("--remote-live-scope")) {
+      const data=path.join(temp,"data");
+      fs.mkdirSync(data,{recursive:true});
+      const profiles=Array.from({length:17},(_,i)=>({
+        name:"개발 서버 "+i+" 긴 이름의 테스트 프로젝트",host:"staging-"+i+".example.invalid",
+        port:22,user:"dev",project:{path:"/workspace/example/app-"+i}
+      }));
+      fs.writeFileSync(path.join(data,"ssh-profiles.json"),JSON.stringify(profiles));
       for (const mode of ['docker','ssh']) {
         const isDocker = mode === 'docker';
         await page.eval(`window.__TAURI__.core.invoke('open_${mode}_workspace')`);
@@ -122,6 +129,25 @@ async function test() {
         } else {
           const profile = {host:'127.0.0.1',user:'root',port:process.env.WINCMUX_ACTIVITY_SSH_PORT,identity:process.env.WINCMUX_ACTIVITY_SSH_KEY};
           await until(()=>remote.eval("!!document.querySelector('#aliasHint')?.textContent"),'SSH profile form');
+          await until(()=>remote.eval('document.querySelectorAll("#profiles li").length===17'),'17 saved SSH profiles');
+          const menuErrors=await remote.eval(`(()=>{
+          const errors=[];
+          const filter=document.querySelector("#profileFilter");
+          filter.value="staging-16";
+          filter.dispatchEvent(new Event("input"));
+          const rows=document.querySelectorAll("#profiles li:not([hidden])");
+          if(rows.length!==1) errors.push(["SSH filter",rows.length]);
+          const summary=rows[0]?.querySelector("summary");
+          summary?.click();
+          if(!summary?.closest("details[open]") || !summary.getBoundingClientRect().width) errors.push(["SSH menu open"]);
+          summary?.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+          if(document.querySelector("#profiles details[open]")) errors.push(["SSH menu Escape"]);
+          filter.value="";
+          filter.dispatchEvent(new Event("input"));
+          return errors;
+          })()`);
+          assert.deepEqual(menuErrors,[]);
+          console.log("SSH saved connection filter, menu and Escape passed with 17 entries.");
           await remote.eval(`document.querySelector('#newSshMode').click();for(const [k,v] of Object.entries(${JSON.stringify(profile)}))document.getElementById(k).value=v;document.querySelector('#connectionForm').requestSubmit()`);
           await until(()=>remote.eval("document.querySelector('#authDialog').open || !document.querySelector('#workspace').hidden"),'SSH connection');
           if (await remote.eval("document.querySelector('#authDialog').open")) {
@@ -429,7 +455,10 @@ async function test() {
     await page.eval("document.getElementById('viewerSearchOptionsToggle').click();const field=document.getElementById('viewerContentInput');field.value='Team A';field.dispatchEvent(new Event('input'));document.getElementById('viewerSearchOptionsToggle').click()");
     const chip = "#viewerSearchForm .viewer-filter-summary button";
     assert.ok(await page.eval("document.querySelector("+JSON.stringify(chip)+").getClientRects().length"));
-    await page.eval("document.querySelector("+JSON.stringify(chip)+").click()");
+    await page.eval("document.querySelector("+JSON.stringify(chip)+").focus()");
+    assert.ok(await page.eval("document.activeElement.getAttribute('aria-label')?.includes('Team A')"));
+    await page.eval("document.activeElement.click()");
+    assert.equal(await page.eval("document.activeElement.id"),"viewerSearchInput");
     assert.equal(await page.eval("document.getElementById('viewerContentInput').value"),"");
     await page.eval("document.getElementById('viewerSearchInput').value='.gitignore';document.getElementById('viewerSearchForm').requestSubmit()");
     await until(()=>page.eval("document.querySelector('.workspace-viewer-search-result .workspace-viewer-git-name')?.textContent==='.gitignore'"),"dotfile search preserves the leading dot");
@@ -485,7 +514,7 @@ async function test() {
     }
     await page.eval("loadUnread()");
     const group = id => "document.querySelector('#notificationList .notification-workspace[data-workspace-id="+JSON.stringify(id)+"]')";
-    assert.deepEqual(await page.eval("[..."+group(b)+".querySelectorAll('[data-kind]')].map(n=>[n.dataset.kind,Number(n.textContent.split(' ').pop())])"),[["unread",4],["waiting",1],["done",1],["error",1],["other",1]]);
+    assert.deepEqual(await page.eval("[..."+group(b)+".querySelectorAll('[data-kind]')].map(n=>[n.dataset.kind,Number(n.textContent.match(/[0-9]+/)[0])])"),[["unread",4],["waiting",1],["done",1],["error",1],["other",1]]);
     await page.eval(group(a)+".querySelector('.notification-group-toggle').click()");
     await page.eval("renderNotifications()");
     assert.ok(await page.eval("!"+group(a)+".querySelector('ul').hidden && "+group(b)+".querySelector('ul').hidden"));
@@ -547,16 +576,19 @@ async function test() {
     await page.eval("[...document.querySelectorAll('#teamRail button')].find(b=>b.firstChild.textContent==='Team A').click()");
     assert.equal(await page.eval("document.querySelector('.team-row > :first-child .team-tag').textContent"),"Team A");
     await page.eval("document.querySelector('#teamRail button').click()");
-    const searchFor = value=>page.eval("{const input=document.querySelector('.team-member-search input');input.value="+JSON.stringify(value)+";input.form.requestSubmit()}");
+    const searchFor = value=>page.eval("{const input=document.querySelector('.team-member-search input');input.focus();input.value="+JSON.stringify(value)+";input.form.requestSubmit()}");
     await searchFor("no-such-workspace-914");
     assert.equal(await page.eval("document.querySelectorAll('.team-row').length"),0);
+    assert.ok(await page.eval("document.activeElement.matches('.team-member-search input')"),"search keeps focus");
+    await page.eval("document.querySelector('#teamView [data-team-key=reset]').click()");
+    assert.ok(await page.eval("document.activeElement.matches('.team-member-search input') && !document.activeElement.value"),"reset returns to search");
     await searchFor("team a");
     assert.ok(await page.eval("document.querySelector('.team-row')?.textContent.includes('Team A')"));
     await searchFor("");
     await page.eval("document.querySelector('[data-team-key=cards]').click()");
     assert.ok(await page.eval("document.querySelectorAll('.team-workspace-card').length>=2"));
     const metrics = await page.eval("[...document.querySelectorAll('.team-workspace-card')].find(c=>c.querySelector('h2').textContent.includes('Team A')).querySelector('.team-metrics').innerText");
-    assert.match(metrics,/열린 터미널/);
+    assert.match(metrics,/팀원/);
     assert.match(metrics,/1/);
     assert.equal(await page.eval("document.querySelectorAll('.team-row').length"),0);
     assert.equal(await page.eval("document.querySelectorAll('.team-card-grid .team-group').length"),0);
@@ -715,6 +747,24 @@ async function test() {
       console.log("Codex and Claude hook turns, result history, unread filtering and expanded reply restore verified.");
     }
     async function verifyRemote(environment) {
+      assert.equal(await remote.eval(`(()=>{
+        const toggle=document.getElementById("hiddenRemotePanes");
+        toggle.click();
+        const list=document.getElementById("hiddenRemotePanesList");
+        const open=list.classList.contains("open") && list.clientWidth>0;
+        document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+        return open && !list.classList.contains("open");
+      })()`),true,environment+" hidden terminals");
+      await remote.eval('window.wincmuxInput.change("modal",false)');
+      try {
+        await until(()=>remote.eval('!!document.querySelector(".pane .open-terminal-input")?.offsetWidth'),"remote input action");
+        await remote.eval('document.querySelector(".pane .open-terminal-input").click()');
+        await until(()=>remote.eval('!!document.querySelector(".remote-input-dialog[open] .remote-composer")'),"expanded remote composer");
+        await remote.eval('document.querySelector(".remote-input-dialog[open] .icon-control").click()');
+        await until(()=>remote.eval('!document.querySelector(".remote-input-dialog[open]")'),"modal dismissed");
+      } finally {
+        await remote.eval('window.wincmuxInput.change("dock")');
+      }
       const selectStyles=await remote.eval("[...document.querySelectorAll('select:not([multiple]):not([size])')].map(n=>[n.id||n.className,getComputedStyle(n).height,getComputedStyle(n).borderTopLeftRadius])");
       assert.ok(selectStyles.length && selectStyles.every(([id,height,radius])=>height===(id==='previewLimit'?'28px':'32px')&&radius==='6px'),environment+" "+JSON.stringify(selectStyles));
       await remote.eval("document.querySelector('#teamMode').click()");
@@ -804,6 +854,10 @@ async function test() {
       await page.eval("window.__TAURI__.core.invoke('open_ssh_workspace')");
       remote = await connect(port, child, target => target.url.includes("ssh-workspace.html") && !target.url.includes("docker"));
       await until(() => remote.eval("!!document.querySelector('#aliasHint')?.textContent"), "SSH profile form");
+      await remote.eval(`document.querySelector("#windowsSshMode").click()`);
+      assert.equal(await remote.eval(`!document.querySelector("#windowsSsh").hidden && document.querySelector("#manual").disabled`),true);
+      await remote.eval(`document.querySelector("#newSshMode").click()`);
+      assert.equal(await remote.eval(`document.activeElement.id==="host" && document.querySelector("#windowsSsh").disabled`),true);
       const profile = { host:"127.0.0.1", user:process.env.WINCMUX_ACTIVITY_SSH_USER || "root", port:process.env.WINCMUX_ACTIVITY_SSH_PORT, identity:process.env.WINCMUX_ACTIVITY_SSH_KEY };
       await remote.eval("document.querySelector('#newSshMode').click();for(const [k,v] of Object.entries("+JSON.stringify(profile)+"))document.getElementById(k).value=v;document.querySelector('#connectionForm').requestSubmit()");
       await until(() => remote.eval("document.querySelector('#authDialog').open || !document.querySelector('#workspace').hidden"), "SSH connection");

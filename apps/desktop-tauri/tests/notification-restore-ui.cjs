@@ -79,6 +79,7 @@ async function run() {
       };
       await capture("summary","#notificationPanel");
       await capture("toolbar",".panel-center > .toolbar");
+      assert.ok(await ev('document.querySelector(".nt-bar .nt-waiting").offsetWidth > 0'), "waiting shortcut stays visible beside the notification bell");
       assert.equal(await ev('document.querySelector(".notice-matches").innerText.includes("Second approval")'),false);
       await ev('document.querySelector(".notice-types .nt-all").click()');
       await ev('document.querySelector(".nt-bar .nt-waiting").click()');
