@@ -62,6 +62,7 @@ struct WorkspaceTerminal {
     sender: mpsc::Sender<super::ssh_terminal::Input>,
 }
 
+#[derive(Clone)]
 struct Active {
     profile: Profile,
     handle: Arc<Handle>,
@@ -84,22 +85,83 @@ pub struct SshWindow {
 }
 
 pub struct WorkspaceWindows {
-    ssh: SshWindow,
-    docker: SshWindow,
+    ssh: Arc<SshWindow>,
+    docker: Arc<SshWindow>,
+    children: std::sync::Mutex<HashMap<String, Arc<SshWindow>>>,
 }
 
 impl WorkspaceWindows {
     pub fn new(root: PathBuf) -> Self {
         Self {
-            ssh: SshWindow::new(root.clone()),
-            docker: SshWindow::new(root),
+            ssh: Arc::new(SshWindow::new(root.clone())),
+            docker: Arc::new(SshWindow::new(root)),
+            children: Default::default(),
         }
     }
 
-    pub fn select(&self, window: &WebviewWindow) -> Result<&SshWindow, String> {
+    pub async fn child(&self, host: &str, id: &str, data: &Value) -> Result<(), String> {
+        let parent = match data["parent_window"].as_str() {
+            Some(label) if label.starts_with("remote-desk-") => self
+                .children
+                .lock()
+                .unwrap()
+                .get(label)
+                .cloned()
+                .ok_or("Window unavailable")?,
+            _ if host == DOCKER_WINDOW => self.docker.clone(),
+            _ => self.ssh.clone(),
+        };
+        let (connection, project) = parent.project(data["source"].as_str()).await?;
+        if parent.notice_project(&connection, &project).await?["id"] != data["key"] {
+            return Err("Workspace changed".into());
+        }
+        let child = SshWindow::new(parent.data_dir());
+        let source = parent.connections.lock().await;
+        if !source.host()?.same_connection(&connection) {
+            return Err("Connection changed".into());
+        }
+        let mut active = source.active.clone();
+        if let Some(a) = &mut active {
+            a.profile.project = Some(project.clone());
+        }
+        *child.connections.lock().await = Connections {
+            window: Uuid::new_v4(),
+            active,
+            docker: source.docker.clone(),
+            docker_project: source.docker.as_ref().map(|_| project),
+            ..Default::default()
+        };
+        self.children
+            .lock()
+            .unwrap()
+            .insert(id.into(), Arc::new(child));
+        Ok(())
+    }
+    pub fn remove_child(&self, app: &AppHandle, id: &str) {
+        if let Some(child) = self.children.lock().unwrap().remove(id) {
+            let core = app.state::<Arc<Remote>>().inner().clone();
+            tauri::async_runtime::spawn(async move {
+                let instance = std::mem::take(&mut *child.connections.lock().await).window;
+                let _ = core
+                    .rpc(
+                        "team.remote.publish",
+                        json!({"owner":instance.to_string(),"workspaces":[]}),
+                    )
+                    .await;
+            });
+        }
+    }
+    pub fn select(&self, window: &WebviewWindow) -> Result<Arc<SshWindow>, String> {
         match window.label() {
-            SSH_WINDOW => Ok(&self.ssh),
-            DOCKER_WINDOW => Ok(&self.docker),
+            SSH_WINDOW => Ok(self.ssh.clone()),
+            DOCKER_WINDOW => Ok(self.docker.clone()),
+            id if id.starts_with("remote-desk-") => self
+                .children
+                .lock()
+                .unwrap()
+                .get(id)
+                .cloned()
+                .ok_or_else(|| "Window unavailable".into()),
             _ => Err("SSH 또는 Docker 작업공간 창에서만 사용할 수 있습니다.".into()),
         }
     }
@@ -118,20 +180,34 @@ impl WorkspaceWindows {
         &self,
         workspace_id: &str,
     ) -> Result<(WorkspaceHost, Project), String> {
-        let state = self.for_workspace(workspace_id)?;
-        let (host, project) = state.project(None).await?;
-        if state.notice_project(&host, &project).await?["id"] != workspace_id {
-            return Err("The selected remote workspace is not active.".into());
+        self.for_workspace(workspace_id)?;
+        for state in self.open_windows() {
+            if let Ok((host, project)) = state.project(None).await {
+                if state.notice_project(&host, &project).await?["id"] == workspace_id {
+                    return Ok((host, project));
+                }
+            }
         }
-        Ok((host, project))
+        Err("The selected remote workspace is not active.".into())
+    }
+
+    fn open_windows(&self) -> Vec<Arc<SshWindow>> {
+        let mut all = vec![self.ssh.clone(), self.docker.clone()];
+        all.extend(self.children.lock().unwrap().values().cloned());
+        all
     }
 
     pub(super) async fn skill_workspaces(&self) -> Vec<Value> {
         let mut items = Vec::new();
-        for state in [&self.ssh, &self.docker] {
+        for state in self.open_windows() {
             if let Ok((host, project)) = state.project(None).await {
                 if let Ok(identity) = state.notice_project(&host, &project).await {
-                    items.push(identity);
+                    if !items
+                        .iter()
+                        .any(|item: &Value| item["id"] == identity["id"])
+                    {
+                        items.push(identity);
+                    }
                 }
             }
         }
@@ -414,14 +490,14 @@ async fn open_workspace(app: AppHandle, local: bool) -> Result<(), String> {
         (
             DOCKER_WINDOW,
             "ssh-workspace.html?mode=docker",
-            "WinCMux 로컬 Docker",
+            "Docker · WinCMux",
             &windows.docker,
         )
     } else {
         (
             SSH_WINDOW,
             "ssh-workspace.html",
-            "WinCMux 원격 작업공간",
+            "SSH · WinCMux",
             &windows.ssh,
         )
     };
@@ -490,8 +566,27 @@ pub async fn ssh_workspace(
     action: String,
     mut params: Value,
 ) -> Result<Value, String> {
-    let state = windows.select(&window)?;
-    let local = window.label() == DOCKER_WINDOW;
+    let owned = windows.select(&window)?;
+    let state = owned.as_ref();
+    let child = window.label().starts_with("remote-desk-");
+    let local = window.label() == DOCKER_WINDOW
+        || (child && state.connections.lock().await.docker.is_some());
+    if child {
+        if action == "window-project" {
+            let (_, project) = state.project(None).await?;
+            let conn = state.connections.lock().await;
+            let profile = conn.active.as_ref().map(
+                |a| json!({"host":a.profile.host,"alias":a.profile.alias,"name":a.profile.name}),
+            );
+            return Ok(json!({"project":project,"profile":profile}));
+        }
+        if action == "set-target" {
+            let (_, project) = state.project(None).await?;
+            if params["path"] != project.path || params["container"] != json!(project.container) {
+                return Err("Workspace changed".into());
+            }
+        }
+    }
     let backend = if local { "docker" } else { "ssh" };
     let prefix = format!("remote:{backend}:");
     match action.as_str() {
@@ -1012,24 +1107,13 @@ fn open_vscode(alias: &str, path: &str) -> Result<(), String> {
         .map_err(|_| "VS Code 폴더 주소를 만들 수 없습니다.")?
         .clear()
         .extend(path[1..].split('/'));
-    for (variable, relative) in [
-        ("LOCALAPPDATA", "Programs/Microsoft VS Code/Code.exe"),
-        ("ProgramFiles", "Microsoft VS Code/Code.exe"),
-        ("ProgramFiles(x86)", "Microsoft VS Code/Code.exe"),
-    ] {
-        let Some(base) = std::env::var_os(variable) else {
-            continue;
-        };
-        let exe = PathBuf::from(base).join(relative);
-        if exe.is_file() {
-            hidden_command(&exe.to_string_lossy())
-                .args(["--folder-uri", uri.as_str()])
-                .spawn()
-                .map_err(|err| err.to_string())?;
-            return Ok(());
-        }
-    }
-    Err("Windows에 VS Code를 설치하고 Remote - SSH 확장을 추가하세요.".into())
+    let exe = crate::desktop::vscode_program()
+        .ok_or("Windows에 VS Code를 설치하고 Remote - SSH 확장을 추가하세요.")?;
+    hidden_command(&exe.to_string_lossy())
+        .args(["--folder-uri", uri.as_str()])
+        .spawn()
+        .map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 fn same_profile_target(left: &Profile, right: &Profile) -> bool {

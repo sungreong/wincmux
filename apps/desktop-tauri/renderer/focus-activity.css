@@ -1,0 +1,45 @@
+#focusHistory svg {display:block}
+#focusActivity {width:min(920px,95vw);height:min(660px,90vh);padding:0}
+#focusActivity[open],#focusActivityBody,.fh-panel,.fc-main {display:flex;flex-direction:column;min-height:0;min-width:0}
+#focusActivityBody,.fh-panel,.fh-list,.fc-preview {flex:1}
+.fh-head,.fh-toolbar,.fh-pages,.fc-head {display:flex;align-items:center;gap:8px;padding:10px 14px;flex-wrap:wrap}
+.fh-head,.fc-head {border-bottom:1px solid var(--border-default)}
+.fh-head strong {font-size:15px;margin:0}
+.fh-head span,.fc-name,.fc-path {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+.fh-head span {flex:1}
+.fc-back {margin-right:auto}
+.fh-toolbar,.fh-pages {justify-content:flex-end}
+.fh-pages {border-top:1px solid var(--border-default)}
+.fh-list,.fc-list,.fc-preview {overflow:auto;min-height:0}
+.fh-list {padding:0 14px 14px}
+.fh-entry {display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid var(--border-default);padding:12px 2px}
+.fh-prompt,.fh-excerpt {flex-basis:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.fh-prompt,.fh-entry pre,.fc-note {white-space:pre-wrap;overflow-wrap:anywhere}
+.fh-entry pre {font:inherit;margin:0;padding:8px;background:var(--surface-control);border-radius:5px}
+.fh-details {flex:1;min-width:100px}
+.fh-details[open] {flex-basis:100%}
+.fh-details summary {cursor:pointer;color:var(--accent);width:fit-content}
+.fh-details small {display:block;padding-block:5px}
+.fh-task {color:var(--accent);background:var(--accent-surface);padding:3px 6px;border-radius:4px}
+.fh-time,.fh-status,.fh-head span,.fc-note,.fc-kind,.fh-details small {color:var(--text-secondary)}
+.fh-status {padding-inline:14px}
+.fh-status:empty {display:none}
+.fc-body {display:grid;grid-template-columns:minmax(200px,32%) minmax(0,1fr);min-height:0;flex:1}
+.fc-list {border-right:1px solid var(--border-default);padding:6px}
+.fc-file {display:flex;align-items:center;gap:5px;width:100%;margin-bottom:3px;text-align:left}
+.fc-name {flex:1}
+#focusActivity button[aria-pressed=true] {background:var(--accent-surface);border-color:var(--accent)}
+.fc-note,.fc-path {padding:8px;line-height:1.45}
+.fc-path {flex:none;border-bottom:1px solid var(--border-default)}
+.fc-diff {margin:0;padding:10px;font:13px/1.55 Consolas,monospace;white-space:pre}
+.fc-hunk {color:var(--accent)}
+.fc-add {color:var(--success,#57c58a)}
+.fc-del,.fc-warning {color:var(--danger,#f38383)}
+@media(max-width:640px) {
+  .fc-body {grid-template-columns:1fr;grid-template-rows:35% minmax(0,1fr)}
+  .fc-list {border-right:0;border-bottom:1px solid var(--border-default)}
+  .focus-window #path {display:none}
+  .focus-window #workspaceTitle {flex:1}
+  .fc-head,.fh-head {gap:4px;padding:6px}
+  #focusActivity button {padding-inline:6px}
+}

@@ -37,7 +37,7 @@ fn preview_project(
     root: &str,
     relative_path: &str,
 ) -> Result<(PathBuf, String), String> {
-    if window.label() != "main" {
+    if window.label() != "main" && !window.label().starts_with("desk-") {
         return Err("Web preview is available from the local workspace.".into());
     }
     let file = crate::workspace_viewer::file_path(Path::new(root), relative_path)
@@ -70,18 +70,19 @@ setInterval(() => {
     try { process.kill(parent, 0); }
     catch { process.exit(0); }
 }, 3000).unref();
+// Vite 6 maps port 0 to 5173. Allow the next loopback port for concurrent previews.
 const server = await createServer({
     plugins: [{
         name: 'wincmux-local-preview',
         configResolved(config) {
             Object.assign(config.server, {
-                host: '127.0.0.1', port: 0, strictPort: true, open: false,
+                host: '127.0.0.1', port: 0, strictPort: false, open: false,
                 https: undefined, hmr: config.server.hmr === false ? false : {},
                 ws: config.server.ws === false ? false : {}
             });
         }
     }],
-    server: { host: '127.0.0.1', port: 0, strictPort: true, open: false },
+    server: { host: '127.0.0.1', port: 0, strictPort: false, open: false },
     clearScreen: false
 });
 await server.listen();
@@ -99,11 +100,14 @@ pub async fn open_vite_preview(
     let (directory, label) = preview_project(&window, &root, &relative_path)?;
     let app = window.app_handle();
     let _opening = OPENING.lock().await;
+    let hidden = crate::hidden_benchmark();
     if let Some(preview) = app.get_webview_window(&label) {
-        preview
-            .unminimize()
-            .and_then(|()| preview.set_focus())
-            .map_err(|e| e.to_string())?;
+        if !hidden {
+            preview
+                .unminimize()
+                .and_then(|()| preview.set_focus())
+                .map_err(|e| e.to_string())?;
+        }
         return active_url(&label).ok_or_else(|| "The preview window is closing.".into());
     }
 
@@ -151,6 +155,8 @@ pub async fn open_vite_preview(
     let address = url.to_string();
     let preview = WebviewWindowBuilder::new(app, label.clone(), WebviewUrl::External(url))
         .title(format!("WinCMux · {name} · {port}"))
+        .visible(!hidden)
+        .focused(!hidden)
         .inner_size(1100.0, 760.0)
         .incognito(true)
         .on_navigation(move |url| url.origin() == origin)

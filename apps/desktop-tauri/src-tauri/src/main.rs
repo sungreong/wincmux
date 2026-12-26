@@ -104,10 +104,24 @@ fn prompt_close(window: &tauri::Window) {
 
 #[tauri::command]
 async fn rpc(
+    window: tauri::WebviewWindow,
     remote: State<'_, Arc<Remote>>,
     method: String,
-    params: Value,
+    mut params: Value,
 ) -> Result<Value, String> {
+    if let Some(obj) = params.as_object_mut() {
+        obj.remove("window_layout");
+    }
+    if window.label().starts_with("desk-") && method.starts_with("layout.") {
+        let key = window
+            .app_handle()
+            .state::<focus::Registry>()
+            .workspace_key(window.label())?;
+        if params["workspace_id"] != key {
+            return Err("Workspace changed".into());
+        }
+        params["window_layout"] = json!(window.label());
+    }
     remote.rpc(&method, params).await
 }
 #[tauri::command]
@@ -377,6 +391,10 @@ async fn desktop_action(
     action: String,
     params: Value,
 ) -> Result<Value, String> {
+    if action == "show-context-menu" {
+        desktop::terminal_menu(&window, &params).map_err(|err| err.to_string())?;
+        return Ok(json!({"ok":true}));
+    }
     if action == "forward-input-history-jump" {
         let workspace = params["workspace_id"].as_str().unwrap_or_default();
         let label = if workspace.starts_with("remote:docker:") {
@@ -533,10 +551,10 @@ fn main() {
         })
         .on_menu_event(|app, event| desktop::menu_event(app, event.id().as_ref()))
         .on_window_event(move |window, event| {
+            floating_input::window_event(window, event);
             if focus::on_event(window, event) {
                 return;
             }
-            floating_input::window_event(window, event);
             if !hidden_test && window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();

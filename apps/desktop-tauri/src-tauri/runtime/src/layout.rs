@@ -48,6 +48,38 @@ impl Default for Layout {
 }
 
 impl Layout {
+    pub fn join_window(&mut self, mut other: Self) -> Result<(), String> {
+        if other.panes.keys().any(|id| self.panes.contains_key(id)) {
+            return Err("Window layout already attached".into());
+        }
+        let root = Uuid::new_v4().to_string();
+        let first = self.root_pane_id.clone();
+        let second = other.root_pane_id.clone();
+        self.pane_mut(&first)?.parent_id = Some(root.clone());
+        other.pane_mut(&second)?.parent_id = Some(root.clone());
+        for p in other.panes.values_mut() {
+            p.is_focused = false;
+        }
+        self.panes.append(&mut other.panes);
+        let mut parent = Pane::leaf(root.clone(), None, false);
+        parent.split = Some(Split {
+            direction: "horizontal".into(),
+            first,
+            second,
+            grid_weights: None,
+        });
+        self.panes.insert(root.clone(), parent);
+        self.root_pane_id = root;
+        Ok(())
+    }
+
+    pub fn leaf_ids(&self) -> impl Iterator<Item = &str> {
+        self.panes
+            .values()
+            .filter(|p| p.split.is_none())
+            .map(|p| p.pane_id.as_str())
+    }
+
     pub fn panes(&self) -> impl Iterator<Item = &Pane> {
         self.panes.values()
     }

@@ -94,7 +94,7 @@
     : bytes < 1024 ** 2 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 
   // `attach` is part of the shared contract, but the explorer toolbar already has that button.
-  window.createFocusPreview = ({ request, t = text => text, onExit }) => {
+  window.createFocusPreview = ({ request, t = text => text, onExit, selectionSource }) => {
     let current = null;
 
     function make(tag, className, text) {
@@ -130,6 +130,8 @@
     }
 
     function clearBody(view) {
+      view.releaseSelection?.();
+      view.releaseSelection = null;
       view.observer?.disconnect();
       view.observer = null;
       for (const node of view.labels.keys()) if (view.body.contains(node)) view.labels.delete(node);
@@ -144,6 +146,13 @@
     }
 
     // Plain text appears at once. Each block is colored when it comes near the visible area.
+    function bindSelection(view, lines) {
+      if (!selectionSource) return;
+      view.releaseSelection = window.wincmuxViewerSelection(view.body, () => ({
+        path:view.path, lines, source:selectionSource, copy:text=>copyText(view,text),
+        current:()=>view===current && view.root.isConnected && !view.editor
+      }), view.root.querySelector(".fp-bar"));
+    }
     function showCode(view, text, isDiff = false) {
       clearBody(view);
       const lines = text.split("\n");
@@ -167,6 +176,8 @@
       }
       scroller.style.setProperty("--fp-digits", String(lines.length).length);
       view.body.append(scroller);
+      if (!isDiff) bindSelection(view, [...blocks.values()].map(({start,code}) =>
+        ({line:start+1, code, text:code.textContent})));
 
       const color = tokens => {
         view.observer = new IntersectionObserver(entries => {
@@ -220,6 +231,7 @@
           link.replaceWith(copy);
         }
         view.body.append(area);
+        bindSelection(view, []);
       } catch (error) {
         if (!active()) return;
         console.warn("Markdown preview", error);

@@ -93,7 +93,16 @@ impl Book {
             }
         }
         self.serial += 1;
-        let label = format!("focus-{}", uuid::Uuid::new_v4());
+        let prefix = if data["independent"] == true {
+            if host == "main" {
+                "desk-"
+            } else {
+                "remote-desk-"
+            }
+        } else {
+            PREFIX
+        };
+        let label = format!("{prefix}{}", uuid::Uuid::new_v4());
         let field = |k: &str| data[k].as_str().unwrap_or_default().to_string();
         self.entries.insert(
             label.clone(),
@@ -114,13 +123,17 @@ impl Book {
         Ok(label)
     }
     fn view(&self, label: &str) -> Value {
-        let host = HOSTS.contains(&label);
+        let host = HOSTS.contains(&label) || independent(label);
         let mut all = Vec::new();
         for (id, entry) in &self.entries {
             if !entry.ready && id != label {
                 continue;
             }
-            let mut item = if label == entry.host || id == label {
+            let mut item = if label == entry.host
+                || id == label
+                || self.entries.get(label).is_some_and(|e| {
+                    independent(label) && e.host == entry.host && e.key == entry.key
+                }) {
                 serde_json::to_value(entry).expect("serializable focus window")
             } else {
                 json!({
@@ -129,6 +142,7 @@ impl Book {
                 })
             };
             if !host
+                && !independent(id)
                 && label != id
                 && self
                     .entries
@@ -143,6 +157,7 @@ impl Book {
                 item["sameContainer"] =
                     json!(!current.container.is_empty() && current.container == entry.container);
             }
+            item["independent"] = json!(independent(id));
             item["label"] = json!(id);
             item["count"] = json!(entry.panes.len());
             if label == BOARD {
@@ -168,7 +183,9 @@ impl Book {
     fn transfer(&mut self, from: &str, to: &str, generation: u64) -> Result<(), String> {
         let source = self.entries.get(from).ok_or("Window unavailable")?;
         let dest = self.entries.get(to).ok_or("Window unavailable")?;
-        if !source.ready
+        if independent(from)
+            || independent(to)
+            || !source.ready
             || !dest.ready
             || from == to
             || source.host != dest.host
@@ -186,7 +203,20 @@ impl Book {
         Ok(())
     }
 }
+pub(crate) fn independent(id: &str) -> bool {
+    id.starts_with("desk-") || id.starts_with("remote-desk-")
+}
+
 impl Registry {
+    pub fn workspace_key(&self, label: &str) -> Result<String, String> {
+        self.book
+            .lock()
+            .unwrap()
+            .entries
+            .get(label)
+            .map(|e| e.key.clone())
+            .ok_or_else(|| "Window unavailable".into())
+    }
     fn publish(&self, app: &AppHandle) {
         let messages = {
             let mut b = self.book.lock().unwrap();
@@ -241,7 +271,10 @@ impl Registry {
             .lock()
             .unwrap()
             .insert(token.clone(), (host.into(), send));
-        let timeout = if msg["type"] == "batch" || msg["action"] == "restoreLayout" {
+        let timeout = if msg["type"] == "batch"
+            || msg["action"] == "restoreLayout"
+            || (msg["action"] == "create" && msg["profile"].is_string())
+        {
             Duration::from_secs(120)
         } else {
             Duration::from_secs(15)
@@ -265,13 +298,18 @@ pub fn on_event(w: &tauri::Window, event: &WindowEvent) -> bool {
     if id == BOARD {
         return true;
     }
-    if id.starts_with(PREFIX) {
+    if id.starts_with(PREFIX) || independent(id) {
         match event {
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = signal(app, id, json!({"type":"close"}));
             }
-            WindowEvent::Destroyed => state.release(app, id),
+            WindowEvent::Destroyed => {
+                if independent(id) {
+                    cleanup_window(app, id);
+                }
+                state.release(app, id)
+            }
             _ => {}
         }
         return true;
@@ -318,20 +356,82 @@ fn destroy(app: &AppHandle, id: &str) {
         let _ = w.destroy();
     }
 }
+fn cleanup_window(app: &AppHandle, id: &str) {
+    if id.starts_with("remote-desk-") {
+        app.state::<crate::ssh_window::WorkspaceWindows>()
+            .remove_child(app, id);
+    } else if let Ok(key) = app.state::<Registry>().workspace_key(id) {
+        let core = app.state::<Arc<Remote>>().inner().clone();
+        let label = id.to_string();
+        tauri::async_runtime::spawn(async move {
+            let _ = core
+                .rpc(
+                    "layout.window_finish",
+                    json!({"workspace_id":key,"window_layout":label}),
+                )
+                .await;
+        });
+    }
+}
+
 async fn launch(app: &AppHandle, host: &str, data: Value) -> Response {
     let registry = app.state::<Registry>();
+    if host == "main"
+        && data["independent"] == true
+        && data["key"]
+            .as_str()
+            .and_then(|s| uuid::Uuid::parse_str(s).ok())
+            .is_none()
+    {
+        return Err("Invalid workspace".into());
+    }
     let id = registry.book.lock().unwrap().reserve(host, &data)?;
     let title = data["title"].as_str().unwrap_or("WinCMux");
-    let win = WebviewWindowBuilder::new(app, &id, WebviewUrl::App("focus.html".into()))
-        .title(format!("{title} · WinCMux"))
+    let url = if id.starts_with("desk-") {
+        let key = data["key"]
+            .as_str()
+            .and_then(|s| uuid::Uuid::parse_str(s).ok())
+            .ok_or("Invalid workspace")?;
+        format!("index.html?workspaceWindow={key}")
+    } else if id.starts_with("remote-desk-") {
+        let windows = app.state::<crate::ssh_window::WorkspaceWindows>();
+        if let Err(e) = windows.child(host, &id, &data).await {
+            registry.release(app, &id);
+            return Err(e);
+        }
+        format!(
+            "ssh-workspace.html?mode={}&independent=1",
+            if host == "docker-workspace" {
+                "docker"
+            } else {
+                "ssh"
+            }
+        )
+    } else {
+        "focus.html".to_owned()
+    };
+    let serial = registry.book.lock().unwrap().entries[&id].serial;
+    let role = if independent(&id) {
+        "워크스페이스 창"
+    } else {
+        "터미널 창"
+    };
+    let win = WebviewWindowBuilder::new(app, &id, WebviewUrl::App(url.into()))
+        .title(format!("{role} #{serial} · {title} · WinCMux"))
         .visible(false)
         .focused(false)
-        .inner_size(960., 660.)
+        .inner_size(
+            if independent(&id) { 1340. } else { 960. },
+            if independent(&id) { 830. } else { 660. },
+        )
         .min_inner_size(400., 280.)
         .background_color(tauri::window::Color(20, 24, 31, 255))
         .build();
     match win {
         Err(e) => {
+            if independent(&id) {
+                cleanup_window(app, &id);
+            }
             registry.release(app, &id);
             Err(e.to_string())
         }
@@ -353,6 +453,9 @@ async fn launch(app: &AppHandle, host: &str, data: Value) -> Response {
                     .get(&label)
                     .is_some_and(|e| !e.ready);
                 if stale {
+                    if independent(&label) {
+                        cleanup_window(&app, &label);
+                    }
                     reg.release(&app, &label);
                     destroy(&app, &label);
                 }
@@ -401,7 +504,7 @@ async fn batch(app: &AppHandle, state: &Registry, data: &Value) -> Response {
         return Err("Unsupported terminal action".into());
     }
     let generation = data["generation"].as_u64().ok_or("Workspace changed")?;
-    {
+    let sessions = {
         let b = state.book.lock().unwrap();
         let e = b.entries.get(target).ok_or("Window unavailable")?;
         if !e.ready
@@ -410,6 +513,28 @@ async fn batch(app: &AppHandle, state: &Registry, data: &Value) -> Response {
         {
             return Err("Workspace changed".into());
         }
+        json!(e.panes.iter().map(|p| &p.session).collect::<Vec<_>>())
+    };
+    if independent(target) {
+        if target.starts_with("remote-desk-") && action != "terminate" {
+            return Err("Close remote terminals explicitly".into());
+        }
+        if action == "move" {
+            return Err("Select return or close instead".into());
+        }
+        state
+            .ask(
+                app,
+                target,
+                json!({
+                    "type":"request", "action":"finishWorkspace", "mode":action,
+                    "ids":data["ids"], "sessions":sessions
+                }),
+            )
+            .await?;
+        state.release(app, target);
+        destroy(app, target);
+        return Ok(Value::Null);
     }
     state
         .ask(
@@ -445,6 +570,13 @@ async fn batch(app: &AppHandle, state: &Registry, data: &Value) -> Response {
     Ok(Value::Null)
 }
 
+pub(crate) fn set_caption(window: &WebviewWindow, text: &str) -> Response {
+    let label: String = text.chars().filter(|c| !c.is_control()).take(180).collect();
+    let title = format!("{} · WinCMux", label.trim());
+    window.set_title(&title).map_err(|e| e.to_string())?;
+    Ok(json!(window.title().map_err(|e| e.to_string())?))
+}
+
 #[tauri::command]
 pub async fn workspace_focus(
     window: WebviewWindow,
@@ -455,13 +587,60 @@ pub async fn workspace_focus(
     let app = window.app_handle();
     let id = window.label();
     let host = HOSTS.contains(&id);
-    if !host && !id.starts_with(PREFIX) {
+    if !host && !independent(id) && !id.starts_with(PREFIX) {
         return Err("Invalid workspace window".into());
     }
     let field = |k: &str| data[k].as_str().unwrap_or_default();
     let target = field("label");
     match op.as_str() {
+        "caption" if id != "main" => return set_caption(&window, field("text")),
         "list" => return Ok(state.book.lock().unwrap().view(id)),
+        "desktop" if host || independent(id) => {
+            let owner = if host {
+                id.to_string()
+            } else {
+                let book = state.book.lock().unwrap();
+                let entry = book.entries.get(id).ok_or("Window unavailable")?;
+                if data["key"] != entry.key {
+                    return Err("Workspace changed".into());
+                }
+                entry.host.clone()
+            };
+            let mut args = data;
+            args["parent_window"] = json!(id);
+            args["independent"] = json!(true);
+            args["panes"] = json!([]);
+            return launch(app, &owner, args).await;
+        }
+        "deskState" if independent(id) => {
+            let panes: Vec<Pane> =
+                serde_json::from_value(data["panes"].clone()).map_err(|e| e.to_string())?;
+            let first = {
+                let mut book = state.book.lock().unwrap();
+                let item = book.entries.get_mut(id).ok_or("Window unavailable")?;
+                if panes.iter().any(|p| p.key != item.key) {
+                    return Err("Workspace changed".into());
+                }
+                let first = !item.ready;
+                if !first
+                    && !item
+                        .panes
+                        .iter()
+                        .map(|p| (&p.id, &p.session))
+                        .eq(panes.iter().map(|p| (&p.id, &p.session)))
+                {
+                    item.generation += 1;
+                }
+                item.panes = panes;
+                item.ready = true;
+                first
+            };
+            state.publish(app);
+            if first {
+                front(app, id)?;
+            }
+            return Ok(Value::Null);
+        }
         "intent" if id == BOARD => {
             return Ok(state.intent.lock().unwrap().take().unwrap_or(Value::Null));
         }
@@ -490,7 +669,7 @@ pub async fn workspace_focus(
                     BOARD,
                     WebviewUrl::App("focus-board.html".into()),
                 )
-                .title("WinCMux")
+                .title("창 관리 · WinCMux")
                 .visible(false)
                 .focused(false)
                 .inner_size(460., 550.)
@@ -546,6 +725,7 @@ pub async fn workspace_focus(
             let available = {
                 let book = state.book.lock().unwrap();
                 target == "main"
+                    || (host && target == id)
                     || book.entries.get(target).is_some_and(|entry| entry.ready)
                     || book
                         .entries
@@ -561,7 +741,10 @@ pub async fn workspace_focus(
             }
             return Ok(Value::Null);
         }
-        "open" if host => return launch(app, id, data).await,
+        "open" if host && data["independent"] != true => return launch(app, id, data).await,
+        _ if independent(id) && !matches!(op.as_str(), "reply" | "arrange") => {
+            return Err("Unsupported workspace window action".into())
+        }
         "reply" => {
             let mut waiting = state.pending.lock().unwrap();
             if waiting
@@ -687,12 +870,42 @@ pub async fn workspace_focus(
             destroy(app, id);
             return Ok(Value::Null);
         }
+        "launcherTool" if entry.ready => {
+            return state
+                .ask(
+                    app,
+                    &entry.host,
+                    json!({
+                        "type":"request","label":id,"action":"launcherTool","key":entry.key,
+                        "tool":data["tool"].as_str(),"tab":data["tab"].as_str()
+                    }),
+                )
+                .await;
+        }
+        "launchers" if entry.ready => {
+            return state
+                .ask(
+                    app,
+                    &entry.host,
+                    json!({
+                        "type":"request","label":id,"action":"launchers","key":entry.key
+                    }),
+                )
+                .await;
+        }
         "create" if entry.ready => {
             if data["separate"] == true {
                 let args = json!({"key":entry.key,"connection":entry.connection,"container":entry.container,"title":entry.title,"path":entry.path,"group":entry.group,"panes":[]});
                 return launch(app, &entry.host, args).await;
             }
-            let value=state.ask(app,&entry.host,json!({"type":"request","label":id,"action":"create","key":entry.key,"group":entry.group})).await?;
+            let value=state.ask(app,&entry.host,json!({
+                "type":"request","label":id,"action":"create","key":entry.key,"group":entry.group,
+                "profile":data["profile"].as_str(),"account":data["account"],
+                "command":data["command"].as_str()
+            })).await?;
+            if value.is_null() {
+                return Ok(Value::Null);
+            }
             let pane: Pane = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
             {
                 let mut b = state.book.lock().unwrap();
@@ -757,6 +970,10 @@ pub async fn workspace_focus(
             | "resize"
             | "draft"
             | "files"
+            | "history"
+            | "changes"
+            | "diffTask"
+            | "openComparison"
             | "saveDraft"
             | "submit"
             | "return"

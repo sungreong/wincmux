@@ -2,7 +2,7 @@
 
 // SSH and Docker side of workspace focus windows. The host window keeps every PTY, xterm and layout node;
 // a focus window only borrows a pane, so moving one never restarts or closes the remote process.
-window.wincmuxFocusRemote = ({ kind, mount, context, resolve, find, create, hide, files }) => {
+window.wincmuxFocusRemote = ({ kind, mount, context, resolve, find, create, hide, files, inventory, finish, accountContext, caption, activity, openInputs }) => {
   const encoder = new TextEncoder();
   const owners = new Map();
   const queues = new WeakMap();
@@ -94,7 +94,7 @@ window.wincmuxFocusRemote = ({ kind, mount, context, resolve, find, create, hide
     return next;
   }
   function owned(record) {
-    if (!owners.has(record.managementId)) fail("집중 창에서 사용 중인 터미널이 아닙니다.", "This terminal is not open in a focus window.");
+    if (!owners.has(record.managementId)) fail("터미널 창에서 사용 중인 터미널이 아닙니다.", "This terminal is not open in a terminal window.");
   }
   function running(record) {
     if (record.ended || !record.id) fail("종료된 터미널에는 입력할 수 없습니다.", "This terminal has ended and cannot take input.");
@@ -243,7 +243,15 @@ window.wincmuxFocusRemote = ({ kind, mount, context, resolve, find, create, hide
     if (pane.session !== record.id) fail("터미널이 바뀌었습니다. 다시 여세요.", "The terminal changed. Open it again.");
     switch (action) {
       case "files": return files(record, payload);
-      case "draft": return draft(record);
+      case "history":
+      case "openComparison": return activity(record, action, payload);
+      case "draft": {
+        if (!payload.selectionTarget) return draft(record);
+        const tool = window.wincmuxActivity.providerName(record.launch);
+        if (!tool || record.ended || record.disconnected || record.stopped || record.inputState()?.shell) return null;
+        return {provider:record.launch, tool, session:record.id, conversation:record.activity?.conversation_id,
+          epoch:record.activity?.request_epoch};
+      }
       case "snapshot": return snapshot(record);
       case "input": return input(record, payload);
       case "resize": return resize(record, payload);
@@ -265,7 +273,7 @@ window.wincmuxFocusRemote = ({ kind, mount, context, resolve, find, create, hide
     }
   }
 
-  const adapter = { kind, mount, context, resolve, create, setOwners, handle };
+  const adapter = { kind, mount, context, resolve, create, setOwners, handle, inventory, finish, accountContext, caption, openInputs, select:id=>find(id)?.focus() };
   const register = () => window.wincmuxFocus?.register?.(adapter);
   if (window.wincmuxFocus) register();
   else if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", register, { once: true });
@@ -278,11 +286,11 @@ window.wincmuxFocusRemote = ({ kind, mount, context, resolve, find, create, hide
       window.wincmuxFocus?.reveal?.(record.managementId);
       return true;
     },
-    blocked: () => Error(say("이 터미널은 집중 창에서 사용 중입니다. 그 창에서 입력하세요.", "This terminal is open in a focus window. Type there instead.")),
+    blocked: () => Error(say("이 터미널은 터미널 창에서 사용 중입니다. 그 창에서 입력하세요.", "This terminal is open in a terminal window. Type there instead.")),
     warning(records, choosing = false) {
       const count = records.filter(record => record.focusOwner && !record.ended).length;
-      if (count && choosing) return say(`집중 창에 열린 터미널 ${count}개도 선택하면 종료됩니다.`, `${count} terminals here are open in focus windows; selecting them ends them too.`);
-      return count ? say(`집중 창에 열린 터미널 ${count}개도 함께 종료됩니다.`, `${count} terminals open in focus windows will also end.`) : "";
+      if (count && choosing) return say(`터미널 창에 열린 터미널 ${count}개도 선택하면 종료됩니다.`, `${count} terminals here are open in terminal windows; selecting them ends them too.`);
+      return count ? say(`터미널 창에 열린 터미널 ${count}개도 함께 종료됩니다.`, `${count} terminals open in terminal windows will also end.`) : "";
     }
   };
 };

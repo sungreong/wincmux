@@ -72,6 +72,11 @@ impl Desktop {
     pub fn action(&self, app: &AppHandle, action: &str, p: Value) -> Result<Value> {
         let ok = json!({"ok":true});
         match action {
+            "workspace-tools" => Ok(json!({
+                "vscode": vscode_program().is_some(),
+                "git": hidden_command("git").arg("--version").output()
+                    .is_ok_and(|out| out.status.success() && out.stdout.starts_with(b"git version "))
+            })),
             "clipboard-read" => Ok(json!(app.clipboard().read_text().unwrap_or_default())),
             "clipboard-write" => {
                 app.clipboard().write_text(store::string(&p, "text")?)?;
@@ -104,23 +109,6 @@ impl Desktop {
                     return Ok(Value::Null);
                 };
                 Ok(json!(path.into_path()?))
-            }
-            "show-context-menu" => {
-                let selected = p["has_selection"] == true;
-                let copy = MenuItem::with_id(app, "copy", "Copy", selected, None::<&str>)?;
-                let paste = MenuItem::with_id(app, "paste", "Paste", true, None::<&str>)?;
-                let clear = MenuItem::with_id(
-                    app,
-                    "clear-selection",
-                    "Clear Selection",
-                    selected,
-                    None::<&str>,
-                )?;
-                let menu = Menu::with_items(app, &[&copy, &paste, &clear])?;
-                if let Some(window) = app.get_webview_window("main") {
-                    window.popup_menu(&menu)?;
-                }
-                Ok(ok)
             }
             "set-unread-badge" => {
                 let count = p["count"].as_u64().unwrap_or_default();
@@ -236,34 +224,103 @@ impl Desktop {
     }
 }
 
+pub fn terminal_menu(window: &tauri::WebviewWindow, params: &Value) -> tauri::Result<()> {
+    let selected = params["has_selection"] == true;
+    let labels = if params["language"] == "ko" {
+        ["복사", "붙여넣기", "선택 해제"]
+    } else {
+        ["Copy", "Paste", "Clear Selection"]
+    };
+    let item = |action: &str, title: &str, enabled| {
+        let id = format!("terminal:{}:{action}", window.label());
+        MenuItem::with_id(window, id, title, enabled, None::<&str>)
+    };
+    let copy = item("copy", labels[0], selected)?;
+    let paste = item("paste", labels[1], true)?;
+    let clear = item("clear-selection", labels[2], selected)?;
+    let menu = Menu::with_items(window, &[&copy, &paste, &clear])?;
+    window.popup_menu(&menu)
+}
+
+fn menu_target(id: &str) -> Option<(&str, &str)> {
+    let (label, action) = id.strip_prefix("terminal:")?.rsplit_once(':')?;
+    (!label.is_empty() && matches!(action, "copy" | "paste" | "clear-selection"))
+        .then_some((label, action))
+}
+
 pub fn menu_event(app: &AppHandle, id: &str) {
-    if matches!(id, "copy" | "paste" | "clear-selection") {
-        let _ = app.emit("wincmux-context-action", json!({"action":id}));
+    if let Some((label, action)) = menu_target(id) {
+        let _ = app.emit_to(label, "wincmux-context-action", json!({"action":action}));
     }
 }
 
-pub(crate) fn open_vscode(path: &Path) -> Result<Value> {
-    for (var, relative) in [
+#[test]
+fn terminal_menu_routes_only_to_the_requesting_window() {
+    assert_eq!(
+        menu_target("terminal:desk-1:paste"),
+        Some(("desk-1", "paste"))
+    );
+    assert_eq!(menu_target("terminal:main:copy"), Some(("main", "copy")));
+    assert_eq!(menu_target("terminal::paste"), None);
+    assert_eq!(menu_target("terminal:desk-1:unknown"), None);
+    assert_eq!(menu_target("paste"), None);
+}
+
+pub(crate) fn vscode_program() -> Option<PathBuf> {
+    let known = [
         ("LOCALAPPDATA", "Programs/Microsoft VS Code/Code.exe"),
         ("ProgramFiles", "Microsoft VS Code/Code.exe"),
         ("ProgramFiles(x86)", "Microsoft VS Code/Code.exe"),
-    ] {
-        let Some(base) = std::env::var_os(var) else {
-            continue;
-        };
-        let exe = PathBuf::from(base).join(relative);
-        if exe.is_file() {
-            hidden_command(exe.to_string_lossy().as_ref())
-                .arg(path)
-                .spawn()?;
-            return Ok(json!({"ok":true,"method":"code-cli"}));
+    ];
+    for (key, relative) in known {
+        if let Some(base) = std::env::var_os(key) {
+            let exe = PathBuf::from(base).join(relative);
+            if exe.is_file() {
+                return Some(exe);
+            }
         }
     }
-    let url = tauri::Url::from_file_path(path).map_err(|_| "cannot form VS Code URL")?;
-    hidden_command("explorer.exe")
-        .arg(format!("vscode://file{}", url.path()))
-        .spawn()?;
-    Ok(json!({"ok":true,"method":"vscode-protocol"}))
+    // Custom installs can register the vscode: protocol outside the standard directories.
+    use windows::{
+        core::{w, PWSTR},
+        Win32::UI::Shell::{AssocQueryStringW, ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE},
+    };
+    let mut buf = vec![0u16; 32768];
+    let mut len = buf.len() as u32;
+    let result = unsafe {
+        AssocQueryStringW(
+            ASSOCF_IS_PROTOCOL,
+            ASSOCSTR_EXECUTABLE,
+            w!("vscode"),
+            PCWSTR::null(),
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+    };
+    if result.is_ok() && len > 1 && len as usize <= buf.len() {
+        let exe = PathBuf::from(String::from_utf16_lossy(&buf[..len as usize - 1]));
+        if exe.is_file() && exe.file_name()?.eq_ignore_ascii_case("Code.exe") {
+            return Some(exe);
+        }
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| {
+            let exe =
+                if dir.file_name()?.eq_ignore_ascii_case("bin") && dir.join("code.cmd").is_file() {
+                    dir.parent()?.join("Code.exe")
+                } else {
+                    dir.join("Code.exe")
+                };
+            exe.is_file().then_some(exe)
+        })
+}
+
+pub(crate) fn open_vscode(path: &Path) -> Result<Value> {
+    let exe = vscode_program().ok_or("Install VS Code and try again.")?;
+    hidden_command(&exe.to_string_lossy()).arg(path).spawn()?;
+    Ok(json!({"ok":true,"method":"code-cli"}))
 }
 
 fn badge(count: u64) -> Image<'static> {

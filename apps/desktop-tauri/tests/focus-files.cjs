@@ -105,7 +105,7 @@ async function check({f,host,kind,temp,id,shot,list,attach}){
   assert(await val("!!document.querySelector('.cm-content')&&!document.querySelector('#explorer').hidden"));
   await val("windowsButton.click();document.querySelectorAll('#windowList button')[1].click()");
   await delay(120);assert(!(await val("document.querySelector('#closing').open")));
-  await host.eval("document.querySelector('#workspaceFocusButton').click();[...document.querySelectorAll('#workspaceFocusMenu button')].find(x=>x.textContent.startsWith(wincmuxI18n.t('Close all focus windows'))).click()");
+  await host.eval("document.querySelector('#workspaceFocusButton').click();[...document.querySelectorAll('#workspaceFocusMenu button')].find(x=>x.textContent.startsWith(wincmuxI18n.t('Close all workspace windows'))).click()");
   const board=await attach(t=>t.url.includes("focus-board.html"));
   await until(()=>board.eval("document.querySelector('#review')?.open"),"batch");
   await board.eval("document.getElementById('apply').click()");

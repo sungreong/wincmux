@@ -1326,9 +1326,17 @@ impl Core {
                 self.emit("notify.reminders_changed", json!({}));
                 Ok(result)
             }
-            "group.create" | "group.rename" | "group.delete" | "session.group.set"
-            | "layout.split" | "layout.append" | "layout.park" | "layout.focus"
-            | "layout.arrange" | "pane.session.bind" => {
+            "group.create"
+            | "group.rename"
+            | "group.delete"
+            | "session.group.set"
+            | "layout.window_finish"
+            | "layout.split"
+            | "layout.append"
+            | "layout.park"
+            | "layout.focus"
+            | "layout.arrange"
+            | "pane.session.bind" => {
                 let _change = self.changes.lock().unwrap();
                 let workspace_id = if method == "group.rename" || method == "group.delete" {
                     self.db.lock().unwrap().query_row(
@@ -1618,7 +1626,7 @@ impl Core {
         let mut sessions = HashSet::new();
         let (layout, focus, running) = {
             let db = self.db.lock().unwrap();
-            let mut layout = store::load_layout(&db, workspace)?;
+            let mut layout = store::window_layout(&db, workspace, request)?;
             for target in targets {
                 let id = text(target, "id")?;
                 let expected = target.get("session_id").ok_or(CHANGED)?;
@@ -1694,7 +1702,7 @@ impl Core {
                 )?;
             }
             if !pane_ids.is_empty() {
-                store::save_layout(&tx, workspace, &layout)?;
+                store::save_window_layout(&tx, workspace, request, &layout)?;
             }
             tx.commit()?;
         }

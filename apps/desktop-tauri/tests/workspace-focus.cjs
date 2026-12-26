@@ -23,6 +23,7 @@ async function run(){
  const pipeName="\\\\.\\pipe\\wcm-focus-"+randomUUID();
  const app=spawn(exe,["--benchmark-hidden"],{windowsHide:true,stdio:"ignore",env:{...env,
    WINCMUX_TAURI_PIPE:pipeName,
+   ...(process.argv.includes("--history")?{WINCMUX_TEST_CONVERSATION_ID:randomUUID()}:{}),
    WINCMUX_TEST_CORE_EXE:path.join(path.dirname(exe),"wincmux-core.exe"),
    WINCMUX_TAURI_DATA_DIR:path.join(temp,"data"),WEBVIEW2_USER_DATA_FOLDER:path.join(temp,"webview"),
    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port="+port+" --remote-debugging-address=127.0.0.1 --disable-renderer-backgrounding --disable-background-timer-throttling"}});
@@ -41,7 +42,8 @@ async function run(){
    assert.equal(await p.eval("window.__TAURI__.webviewWindow.getCurrentWebviewWindow().label"),label);
    assert.equal(await p.eval("typeof state"),"undefined");
    assert.equal(await p.eval("window.__TAURI__.core.invoke('rpc',{method:'session.list',params:{}}).then(()=>false,()=>true)"),true);
-   console.log(mode,label,"ready");
+   await until(()=>p.eval("/^(터미널 창|Terminal window) #[0-9]+ · /.test(document.title)"),"focus window title");
+   console.log(mode,label,"ready",await p.eval("document.title"));
    return p;
  }
  async function close(p,action){
@@ -52,6 +54,43 @@ async function run(){
  }
  async function common(host,kind){
    const ev=s=>host.eval(s);
+   if(kind!=="local"&&env.WINCMUX_FOCUS_CLI==="1"){
+     const id=env.WINCMUX_ACTIVITY_CONTAINER;
+     const f=await open(host,"empty");
+     for(const tool of ["claude","codex","cursor-agent"]){
+       const script="#!/bin/sh\necho "+tool+" \"$@\" >>/tmp/fixture-launched\n[ -t 1 ] || exit 0\ncase \"$*\" in *--help*|*--version*|-v) echo test; exit 0;; esac\necho CLI_READY_"+tool+"\nexec sleep 120\n";
+       execFileSync("docker",["exec","-i",id,"sh","-c","cat >/usr/local/bin/"+tool+" && chmod +x /usr/local/bin/"+tool],{input:script});
+       await f.eval("if(!document.querySelector('#blank'))document.querySelector('#add').click()");
+       await until(()=>f.eval("!!document.querySelector('#blank [data-profile-id="+tool+"]')"),"remote CLI cards");
+       await f.eval("document.querySelector('#blank [data-profile-id="+tool+"]').click()");
+       await until(()=>ev("document.querySelector('#remoteHookDialog').open"),kind+" hook choice "+tool,12000);
+       await ev("document.querySelector('#remoteHookWithout').click()");
+       try{await until(()=>f.eval("document.querySelector('#panels').innerText.includes("+str("CLI_READY_"+tool)+")"),kind+" output "+tool,10000);}
+       catch(e){
+         console.log(await ev("[...document.querySelectorAll('.xterm-rows')].map(el=>el.textContent.slice(0,160))"));
+         console.log(execFileSync("docker",["exec",id,"sh","-c","cat /tmp/fixture-launched; which codex; ps -o pid,comm | head -30"],{encoding:"utf8"}));
+         throw e;
+       }
+       console.log(kind,"CLI process output",tool);
+     }
+     await shot(f,kind+"-cli-running");
+     if(env.WINCMUX_FOCUS_HISTORY==="1"){
+       await f.eval("document.getElementById('focusHistory').click()");
+       await until(()=>f.eval("document.querySelector('#focusActivity[open] .fh-panel')?.getAttribute('aria-busy')===null && !!document.querySelector('.fh-panel')"),kind+" remote history");
+       assert.equal(await f.eval("document.querySelector('.fh-status').textContent===wincmuxI18n.t('No sent inputs yet.') || !!document.querySelector('.fh-entry')"),true);
+       await f.eval("document.getElementById('focusRemoteChanges').click()");
+       await until(()=>ev("document.querySelector('#remoteTaskChangesDialog')?.open"),kind+" remote changes");
+       await until(()=>f.eval("!document.getElementById('focusActivity').open"),kind+" dialog returned");
+       await ev("document.getElementById('remoteTaskChangesDialog').close()");
+       await f.eval("document.getElementById('focusHistory').click()");
+       await until(()=>f.eval("!!document.querySelector('#focusActivity[open] .fh-workspace')"),kind+" history reopened");
+       await f.eval("document.querySelector('.fh-workspace').click()");
+       await until(()=>ev("!!document.querySelector('#workspaceAlertDialog[open] section.input-history:not([hidden])')"),kind+" workspace history");
+       console.log(kind,"history and remote comparison passed");
+     }
+     return;
+   }
+   if(env.WINCMUX_DESK_TEST==="1")return require("./workspace-desk.cjs")({host,kind,attach,until,shot,list,delay,port,temp,id:env.WINCMUX_ACTIVITY_CONTAINER});
    if(env.WINCMUX_VIEWER_EDIT==="1"){
      await require("./viewer-editor.cjs")({host,kind,temp,shot,id:env.WINCMUX_ACTIVITY_CONTAINER});
      if(env.WINCMUX_FOCUS_FILES!=="1")return;
@@ -116,13 +155,13 @@ async function run(){
      console.log("independent workspace windows and rejected cross-workspace move OK");
    }
    const g=await open(host,"empty");
-   await g.eval("document.querySelector('#first').click()");
+   await g.eval("document.querySelector('#blank [data-profile-id="+(kind==="local"?"powershell":"shell")+"]').click()");
    await until(()=>g.eval("document.querySelectorAll('.xterm').length===1"),"created shell");
    await until(async()=> (await ev(list)).length===2,"two focus windows");
    const second=(await ev(list))[1];
    assert.notEqual(entry.panes[0].session,second.panes[0].session);
    if(process.argv.includes("--batch")||env.WINCMUX_BATCH_TEST==="1"){
-     await ev("document.querySelector('#workspaceFocusButton').click();[...document.querySelectorAll('#workspaceFocusMenu button')].find(b=>b.textContent.startsWith(wincmuxI18n.t('Close all focus windows'))).click()");
+     await ev("document.querySelector('#workspaceFocusButton').click();[...document.querySelectorAll('#workspaceFocusMenu button')].find(b=>b.textContent.startsWith(wincmuxI18n.t('Close all workspace windows'))).click()");
    }else await ev("window.__TAURI__.core.invoke('workspace_focus',{op:'board',data:{}})");
    const board=await attach(t=>t.url.includes("focus-board.html"));
    await until(()=>board.eval("document.querySelectorAll('#inventory section').length===2"),"board");
@@ -189,7 +228,7 @@ async function run(){
      await until(async()=> (await ev(list)).length===2,"restore all");
      await until(()=>b("!document.getElementById('last').disabled"),"layout complete");
      assert.deepEqual((await ev(list)).flatMap(w=>w.panes.map(p=>p.session)).sort(),[second.panes[0].session,entry.panes[0].session].sort());
-     await review(host,"Close all focus windows");
+     await review(host,"Close all workspace windows");
      await mode("terminate");await click("apply");
      assert.equal((await ev(list)).length,2);
      await shot(board,kind+"-batch-end");
@@ -199,7 +238,7 @@ async function run(){
      if(kind==="local"){
        await open(host,"new");await open(host,"new");
        const ids=(await ev(list)).flatMap(w=>w.panes.map(p=>p.session));
-       await review(host,"Close all focus windows");
+       await review(host,"Close all workspace windows");
        await mode("background");await click("apply");await tick(0);
        const hidden=await ev("rpc('hidden.list',{workspace_id:"+str(entry.key)+"})");
        assert(ids.every(s=>hidden.items.some(i=>i.session_id===s)));
@@ -301,6 +340,84 @@ async function run(){
  try{
    main=await attach();
    await until(()=>main.eval("typeof state!=='undefined' && state.bootstrapReady"),"main");
+   if(process.argv.includes("--history")){
+     const cwd=path.join(temp,"history-repo");
+     fs.mkdirSync(cwd);
+     const git=(...args)=>execFileSync("git",args,{cwd,windowsHide:true});
+     const write=n=>fs.writeFileSync(path.join(cwd,"auth.ts"),`export const expiry = ${n};\n`);
+     git("init","-q");
+     git("config","core.autocrlf","false");
+     write(10);
+     git("add","auth.ts");
+     git("-c","user.name=fixture","-c","user.email=fixture@invalid","commit","--no-gpg-sign","-qm","fixture");
+     const ev=s=>main.eval(s);
+     const rpc=(m,p={})=>ev(`rpc(${str(m)},${str(p)})`);
+     const click=async(p,sel)=>{
+       const q=`document.querySelector(${str(sel)})`;
+       await until(()=>p.eval(`${q}?.getClientRects().length && !${q}.disabled`),sel);
+       await p.eval(`${q}.click()`);
+     };
+     const {workspace}=await rpc("workspace.create",{name:"History",path:cwd,backend:"custom"});
+     const ws=workspace.id;
+     await ev(`loadWorkspaces().then(()=>switchWorkspace(${str(ws)}))`);
+     await until(()=>ev("state.paneViews.size>0"),"history pane");
+     await ev('window.wincmuxWorkspaceViewer.open("git")');
+     await click(main,".task-changes-toggle");
+     await click(main,"dialog.workspace-confirm[open] button:last-of-type");
+     await until(async()=>(await rpc("task_changes.settings",{workspace_id:ws})).enabled,"tracking");
+     const start={force:true,cmd:process.execPath,cwd,focusTerm:false,
+       args:[path.resolve(__dirname,"agent-fixture.cjs"),"--claude",
+         "--work-report","--claude-direct","--test-edit=auth.ts"]};
+     const sid=await ev(`startSessionForPane(state.selectedPaneId,${str(start)})`);
+     const send=event=>rpc("session.write",{session_id:sid,data:`#hook:${event}#`});
+     await until(async()=>(await rpc("session.tail",{session_id:sid})).output.includes("AGENT_FIXTURE_READY"),"fixture");
+     for(const event of ["SessionStart","UserPromptSubmit"]){
+       await send(event);
+       await until(async()=>(await rpc("agent.list")).items.find(a=>a.session_id===sid)?.hook?.last_event===event,event);
+     }
+     const row=await until(async()=>(await rpc("input_history.groups",
+       {workspace_id:ws,session_id:sid,entries_mode:true})).items[0],"history");
+     const changes=()=>rpc("task_changes.list",{workspace_id:ws,entry_id:row.id});
+     await until(async()=>(await changes()).status==="ready","snapshot");
+     write(20);
+     await send("PostToolUse");
+     await until(async()=>(await changes()).files.some(x=>x.evidence==="edit_event"),"edit");
+     const f=await open(main,"group");
+     await click(f,"#focusHistory");
+     await until(()=>f.eval("document.querySelector('#focusActivity')?.open"),"history dialog");
+     const body="#focusActivityBody";
+     await until(()=>f.eval(`document.querySelector('${body}')?.innerText.includes("Claude request 1")`),"task entry");
+     await click(f,body+" .fh-compare");
+     await click(f,".fc-file");
+     const diff="document.querySelector('.fc-diff')?.textContent";
+     await until(()=>f.eval(`${diff}?.includes("expiry = 20")`),"focus diff");
+     assert.match(await f.eval(diff),/expiry = 10/);
+     await shot(f,'history-diff');
+     await click(f,'.fc-back');
+     await until(()=>f.eval("!!document.querySelector('.fh-compare')"),"history restored");
+     await shot(f,'history-entries');
+     await f.request("Emulation.setDeviceMetricsOverride",{width:360,height:540,deviceScaleFactor:1,mobile:false});
+     try{
+       await until(()=>f.eval("innerWidth===360"),"narrow layout");
+       assert.equal(await f.eval("document.querySelector('#focusActivity').scrollWidth<=document.querySelector('#focusActivity').clientWidth"),true);
+       await click(f,".fh-compare");
+       await until(()=>f.eval("!!document.querySelector('.fc-diff')"),"narrow comparison");
+       assert.equal(await f.eval("document.querySelector('#focusActivity').scrollWidth<=document.querySelector('#focusActivity').clientWidth"),true);
+       await shot(f,"history-narrow");
+     }finally{await f.request("Emulation.clearDeviceMetricsOverride");}
+     await click(f,'#closeActivity');
+     assert.equal(await f.eval("document.querySelector('#focusActivity').open"),false);
+     await click(f,"#focusHistory");
+     await click(f,".fh-workspace");
+     await until(()=>ev("!!document.querySelector('section.input-history:not([hidden]) .input-history-card')"),"workspace history");
+     await until(()=>f.eval("!document.getElementById('focusActivity').open"),"returned to workspace");
+     await click(f,"#focusHistory");
+     await click(f,".fh-compare");
+     await click(f,".fc-full");
+     await until(()=>ev("!!document.querySelector('.task-changes-file')"),"full host comparison");
+     console.log("focus history and comparison passed");
+     return;
+   }
    if(!process.argv.includes("--remote")){
      if(env.WINCMUX_FOCUS_FILES==="1")require("./focus-files.cjs").fixture(temp,"local");
      fs.writeFileSync(path.join(temp,"wcm-focus.txt"),"focus-local");
@@ -310,7 +427,130 @@ async function run(){
      await main.eval("startSessionForPane([...state.paneViews.keys()][0],"+str({force:true,hookPromptChecked:true,cmd:process.execPath,cwd:temp,focusTerm:false,
        args:["-e","process.stdin.setRawMode(true);process.stdin.on('data',d=>process.stdout.write(d)); console.log('Ready')"]})+")");
      await until(()=>main.eval("document.querySelector('.xterm-rows')?.innerText.includes('Ready')"),"initial session");
-     if(process.argv.includes("--scale"))await scale();
+     if(process.argv.includes("--cli-versions")){
+       const f=await open(main,"empty"),ev=s=>f.eval(s);
+       await shot(f,"launcher-default");
+       for(const tool of ["claude","codex","cursor-agent"]){
+         await ev("if(!document.querySelector('#blank'))document.querySelector('#add').click()");
+         await until(()=>ev("!!document.querySelector('#blank .pane-terminal-overlay-command-input')"),"command box");
+         const command="Write-Output ('"+tool+":' + ((& "+tool+" --version | Out-String).Trim()))";
+         await ev("(()=>{const input=document.querySelector('#blank .pane-terminal-overlay-command-input');input.value="+str(command)+";input.dispatchEvent(new Event('input',{bubbles:true}));input.form.requestSubmit()})()");
+         const output=await until(()=>ev("[...document.querySelectorAll('#panels .xterm-rows')].map(x=>x.innerText.trim()).find(s=>s.startsWith('"+tool+":')&&/[0-9]/.test(s.slice(0,60)))"),"installed "+tool,20000);
+         console.log(output.split("\n")[0].slice(0,72));
+       }
+       await shot(f,"cli-versions");
+     }else if(process.argv.includes("--cli")){
+       const tools=["claude","codex","cursor-agent"];
+       const config=await main.eval("wincmuxLaunchProfiles.getAll()");
+       fs.writeFileSync(path.join(temp,"agent.cjs"),"console.log('CLI_READY_'+process.argv[2]);process.stdin.resume()");
+       for(const tool of tools){
+         const cmd=path.join(temp,tool+".exe");
+         fs.copyFileSync(process.execPath,cmd);
+         config.items.find(p=>p.id===tool).command="& '"+cmd.replaceAll("'","''")+"' agent.cjs "+tool;
+       }
+       await main.eval("wincmuxLaunchProfiles.save("+str(config)+")");
+       const f=await open(main,"empty"),ev=s=>f.eval(s);
+       const pick=async tool=>{
+         await ev("if(!document.querySelector('#blank'))document.querySelector('#add').click()");
+         await until(()=>ev("document.querySelectorAll('#blank .launch-profile-card').length>=4"),"CLI cards");
+         assert.deepEqual(await ev("[...document.querySelectorAll('#blank .launch-profile-card')].map(b=>b.dataset.profileId)"),config.items.map(p=>p.id));
+         assert.equal(await ev("[...document.querySelectorAll('#blank .launch-profile-card')].every(b=>b.offsetWidth===44&&b.offsetHeight===44)"),true);
+         if(tool==="claude")await shot(f,"cli-launcher");
+         await shot(f,"cli-menu");
+         await ev("document.querySelector('#blank [data-profile-id="+tool+"]').click()");
+         await until(()=>main.eval("document.querySelector('#workspaceHookDialog').open"),"hook choice "+tool);
+       };
+       await pick("claude");
+       await main.eval("document.querySelector('#workspaceHookCancel').click()");
+       await until(()=>ev("!document.querySelector('#add').disabled"),"cancel launch");
+       assert.equal((await main.eval(list))[0].count,0);
+       for(const tool of tools){
+         await pick(tool);
+         await main.eval("document.querySelector('#workspaceHookWithout').click()");
+         await until(()=>ev("document.querySelector('#panels').innerText.includes("+str("CLI_READY_"+tool)+")"),"process output "+tool,18000);
+         console.log("CLI process output",tool);
+       }
+       assert.equal((await main.eval(list))[0].count,3);
+       await shot(f,"cli-running");
+     }else if(process.argv.includes("--desk-parity")){
+       const label=await main.eval("wincmuxFocus.open('workspace')");
+       assert.match(label,/^desk-/);
+       const desk=await attach(t=>t.url.includes("workspaceWindow="));
+       await until(()=>desk.eval("window.workspaceWindowId && typeof state!=='undefined' && state.bootstrapReady && state.paneViews.size>0"),"full workspace",20000);
+       const controls="Array.from(document.querySelectorAll('.toolbar button[id],.pane button[aria-label],.terminal-copy-button'),b=>b.id||b.getAttribute('aria-label')).filter(Boolean)";
+       const expected=await main.eval(controls);
+       const actual=await desk.eval(controls);
+       assert.ok(expected.length>=5);
+       assert.deepEqual(expected.filter(id=>!actual.includes(id)),[]);
+       assert.equal(await desk.eval("state.selectedWorkspaceId"),workspace.id);
+       assert.equal(await desk.eval("state.workspaces.length"),1);
+       await until(()=>desk.eval("/^(워크스페이스 창|Workspace window) #[0-9]+ · /.test(document.title)"),"independent window title");
+       console.log("desk native title",await desk.eval("document.title"));
+       assert.equal(await desk.eval("!!document.querySelector('.terminal-copy-button')"),true);
+       assert.equal(await desk.eval("typeof window.wincmuxTerminalCopy.bindDragCopy"),"function");
+       await shot(desk,"desk-parity");
+       console.log("workspace controls present",actual.length);
+     }else if(process.argv.includes("--selection")){
+       fs.writeFileSync(path.join(temp,"sample.md"),"# Preview\n\n**Selected paragraph**");
+       const cmd=path.join(temp,"claude.exe"),log=path.join(temp,"input.log");
+       fs.copyFileSync(process.execPath,cmd);
+       const {second}=await main.eval("splitPaneInternal([...state.paneViews.keys()][0],'horizontal',{autoStartIfMissing:false})");
+       await main.eval("startSessionForPane("+str(second)+","+str({cmd,cwd:temp,force:true,hookPromptChecked:true,focusTerm:false,
+         args:["-e","process.stdin.setRawMode(true);process.stdin.on('data',d=>require('fs').appendFileSync(process.argv[1],d)); console.log('AgentReady')",log]})+")");
+       await until(()=>main.eval("document.body.innerText.includes('AgentReady')"),"agent PTY");
+       const f=await open(main,"group"),ev=s=>f.eval(s);
+       await until(()=>ev("document.querySelectorAll('article .terminal-copy-button').length===2"),"copy buttons");
+       await until(()=>ev("document.querySelector('#panels').innerText.includes('AgentReady')"),"rendered agent");
+       await ev("window.dstPane=[...document.querySelectorAll('#panels>article')].find(a=>a.innerText.includes('AgentReady'));window.srcPane=[...document.querySelectorAll('#panels>article')].find(a=>a!==dstPane);navigator.clipboard.writeText=async text=>{window.copied=text};srcPane.querySelector('.terminal-copy-button').click()");
+       assert.match(await ev("window.copied||''"),/Ready/);
+       await ev("dstPane.dispatchEvent(new PointerEvent('pointerdown'));message.value='existing';message.dispatchEvent(new Event('input'))");
+       async function drag(){
+         const p=await ev("(()=>{const r=srcPane.querySelector('.xterm-screen').getBoundingClientRect();return {x:r.left+1,y:r.top+9}})()");
+         for(const type of ["mousePressed","mouseMoved","mouseReleased"])
+           await f.request("Input.dispatchMouseEvent",{type,x:p.x+(type==="mousePressed"?0:58),y:p.y,button:"left",buttons:type==="mouseReleased"?0:1,clickCount:1});
+         await until(()=>ev("!!document.querySelector('.terminal-selection-transfer:popover-open')"),"drag menu",3000);
+       }
+       await delay(750);
+       await drag();
+       await shot(f,"selection");
+       await ev("window.copied='';document.querySelector('.terminal-selection-copy').click()");
+       assert.equal((await ev("copied")).trim(),"Ready");
+       await drag();
+       await ev("document.querySelector('.terminal-selection-transfer').click()");
+       await until(()=>ev("document.querySelectorAll('.transfer-targets button').length===1"),"agent target",5000);
+       await shot(f,"targets");
+       await ev("document.querySelector('.transfer-targets button').click()");
+       await until(()=>ev("message.value.startsWith('existing')&&message.value.includes('Ready')&&document.activeElement===message"),"draft appended");
+       await delay(300);
+       assert.equal(fs.existsSync(log),false);
+       await ev("srcPane.querySelector('header [aria-haspopup]').click()");
+       await until(()=>ev("!!document.querySelector('.focus-pane-menu:popover-open')"),"actions menu");
+       await ev("srcPane.querySelector('.focus-pane-menu button').click()");
+       await until(()=>ev("!!srcPane.querySelector('.terminal-search:not([hidden])')"),"search open");
+       await ev("srcPane.querySelector('[data-search=close]').click();files.click()");
+       await until(()=>ev("Array.from(document.querySelectorAll('#listing button')).some(b=>b.textContent.includes('wcm-focus.txt'))"),"file browser");
+       await ev("Array.from(document.querySelectorAll('#listing button')).find(b=>b.textContent.includes('wcm-focus.txt')).click()");
+       await until(()=>ev("!!document.querySelector('.fp-code code')"),"file text");
+       await ev("window.getSelection().selectAllChildren(document.querySelector('.fp-code code'))");
+       await until(()=>ev("!!document.querySelector('.fp-bar .viewer-selection-actions:not([hidden])')"),"file selection");
+       await ev("document.querySelector('.fp-bar .viewer-selection-actions button:last-child').click()");
+       await until(()=>ev("document.querySelectorAll('.transfer-targets button').length===1"),"file agent");
+       await ev("document.querySelector('.transfer-targets button').click()");
+       await until(()=>ev("message.value.includes('wcm-focus.txt')&&message.value.includes('focus-local')&&message.value.startsWith('existing')"),"file draft");
+       await ev("document.querySelector('#up').click()");
+       await until(()=>ev("!document.querySelector('#listing').hidden&&Array.from(document.querySelectorAll('#listing button')).some(b=>b.textContent.includes('sample.md'))"),"markdown listed");
+       await ev("Array.from(document.querySelectorAll('#listing button')).find(b=>b.textContent.includes('sample.md')).click()");
+       await until(()=>ev("!!document.querySelector('.fp-document .workspace-viewer-markdown p')"),"markdown rendered");
+       await ev("window.getSelection().selectAllChildren(document.querySelector('.fp-document .workspace-viewer-markdown p'))");
+       await until(()=>ev("!!document.querySelector('.fp-bar .viewer-selection-actions:not([hidden])')"),"markdown selection");
+       await shot(f,"markdown-selection");
+       await ev("document.querySelector('.fp-bar .viewer-selection-actions button:last-child').click()");
+       await until(()=>ev("document.querySelectorAll('.transfer-targets button').length===1"),"markdown agent");
+       await ev("document.querySelector('.transfer-targets button').click()");
+       await until(()=>ev("message.value.includes('sample.md')&&message.value.includes('Selected paragraph')&&message.value.includes('focus-local')"),"markdown draft");
+       assert.equal(fs.existsSync(log),false);
+       console.log("focus header copy, drag copy, search, terminal/file/Markdown drafts and no auto-send OK");
+     }else if(process.argv.includes("--scale"))await scale();
      else await common(main,"local");
    }else{
      const id=env.WINCMUX_ACTIVITY_CONTAINER;

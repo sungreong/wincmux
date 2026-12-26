@@ -3,13 +3,14 @@
   const win=window.__TAURI__.webviewWindow.getCurrentWebviewWindow();
   const call=(op,data={})=>window.__TAURI__.core.invoke("workspace_focus",{op,data});
   const inventory=document.getElementById("inventory");
+  void window.wincmuxCaption.bind(call)({role:"board"});
   const t=label=>window.wincmuxI18n.t(label);
   const states={working:"Working",blocked:"Needs input",done:"Completed",error:"Error",idle:"Idle",ended:"Session ended"};
   const $=id=>document.getElementById(id);
   const selected=new Set();
   const preset="wincmux.focus.batch.v1";
   const names={"main":"Local","ssh-workspace":"SSH","docker-workspace":"Docker"};
-  const describe=w=>"#"+w.serial+" · "+names[w.host]+" · "+w.title+" · "+w.group;
+  const describe=w=>"#"+w.serial+" · "+t(names[w.host])+" · "+w.title+" · "+w.group;
   const ids=w=>w.tasks.map(p=>p.id);
   const mode=()=>document.querySelector("input[name=mode]:checked").value;
   let catalog, review=[], confirmed=false, busy=false;
@@ -35,19 +36,26 @@
     review=catalog.windows.filter(w=>selected.has(w.label));
     if(!review.length)return;
     const panes=review.flatMap(w=>w.tasks);
-    const stats=Object.entries(names).map(([host,name])=>name+" "+review.filter(w=>w.host===host).length);
-    $("totals").textContent=stats.join(" · ")+"  /  "+t("Panes")+" "+panes.length+" · "+t("Working")+" "+panes.filter(p=>p.status==="working").length;
+    $("totals").textContent=t("Selected windows")+" "+review.length+" · "+t("Terminals")+" "+panes.length+" · "+t("Working")+" "+panes.filter(p=>p.status==="working").length;
+    $("remoteNote").hidden=review.every(w=>w.host==="main");
     $("targets").replaceChildren(...review.map(w=>{
       const row=document.createElement("div");
-      row.textContent=describe(w)+" ("+w.count+")  "+w.tasks.map(p=>p.name).join(", ");
+      row.textContent=[describe(w),w.tasks.map(p=>p.name).join(", ")].filter(Boolean).join(" — ");
       return row;
     }));
-    const dest=catalog.windows.filter(w=>!selected.has(w.label)&&review.every(other=>other.key===w.key&&other.host===w.host));
+    const dest=catalog.windows.filter(w=>!w.independent&&!selected.has(w.label)&&review.every(other=>!other.independent&&other.key===w.key&&other.host===w.host));
+    const remoteChild=review.some(w=>w.independent&&w.host!=="main");
+    if(remoteChild && review.some(w=>!w.independent || w.host==="main")){
+      $("notice").textContent=t("Remote workspace windows require terminal shutdown. Review them separately.");
+      return;
+    }
+    for(const input of document.querySelectorAll('input[name="mode"]'))input.disabled=remoteChild&&input.value!=="terminate";
+    $("save").disabled=review.some(w=>w.independent);
     $("destination").replaceChildren(...dest.map(w=>new Option(describe(w),w.label)));
     $("moveRow").hidden=!dest.length;
-    $("save").checked=save;
+    $("save").checked=save&&!$("save").disabled;
     $("apply").hidden=false;
-    document.querySelector('input[value="return"]').checked=true;
+    document.querySelector(remoteChild?'input[value="terminate"]':'input[value="return"]').checked=true;
     $("problem").textContent=$("notice").textContent="";
     confirmed=false;
     updateMode();
@@ -167,7 +175,7 @@
     }
     inventory.replaceChildren(...nodes);
     if(focused)inventory.querySelector('[data-pick="'+focused+'"]')?.focus({preventScroll:true});
-    if(!total)inventory.textContent=t("No focus windows are open.");
+    if(!total)inventory.textContent=t("No windows are open.");
   }
   document.getElementById("arrange").onclick=()=>call("arrange");
   await win.listen("workspace-"+win.label,({payload})=>payload.type==="intent"?intent():render(payload));

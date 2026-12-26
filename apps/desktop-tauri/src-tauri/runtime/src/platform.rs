@@ -881,10 +881,20 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                             Some(hwnd),
                             PCWSTR(text.as_ptr()),
                             w!("WinCMux 완전히 종료"),
-                            MB_YESNO | MB_ICONWARNING,
+                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
                         ) == IDYES
                         {
-                            let _ = core.rpc("runtime.shutdown_all", json!({"confirmed":true}));
+                            if let Err(error) =
+                                core.rpc("runtime.shutdown_all", json!({"confirmed":true}))
+                            {
+                                let message = HSTRING::from(error.to_string());
+                                MessageBoxW(
+                                    Some(hwnd),
+                                    PCWSTR(message.as_ptr()),
+                                    w!("WinCMux를 종료하지 못했습니다"),
+                                    MB_OK | MB_ICONERROR,
+                                );
+                            }
                         }
                     }
                 }

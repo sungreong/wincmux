@@ -165,6 +165,46 @@ pub fn prune_history(db: &Connection, workspace: &str) -> Result<()> {
     Ok(())
 }
 
+// A window owns only the split tree. Sessions, groups and pane bindings keep the real workspace ID.
+pub fn window_layout(db: &Connection, ws: &str, p: &Value) -> Result<Layout> {
+    let Some(label) = p["window_layout"].as_str() else {
+        return load_layout(db, ws);
+    };
+    if !label.starts_with("desk-") {
+        return Err("Invalid window".into());
+    }
+    db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS window_layouts(label TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL)")?;
+    let payload: Option<String> = db
+        .query_row(
+            "SELECT payload FROM window_layouts WHERE label=? AND workspace=?",
+            params![label, ws],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(payload) = payload {
+        return Ok(serde_json::from_str(&payload)?);
+    }
+    let layout = Layout::default();
+    db.execute(
+        "INSERT INTO window_layouts VALUES(?,?,?)",
+        params![label, ws, serde_json::to_string(&layout)?],
+    )?;
+    Ok(layout)
+}
+pub fn save_window_layout(db: &Connection, ws: &str, p: &Value, layout: &Layout) -> Result<()> {
+    let Some(label) = p["window_layout"].as_str() else {
+        return save_layout(db, ws, layout);
+    };
+    if db.execute(
+        "UPDATE window_layouts SET payload=? WHERE label=? AND workspace=?",
+        params![serde_json::to_string(layout)?, label, ws],
+    )? != 1
+    {
+        return Err("Window changed".into());
+    }
+    Ok(())
+}
+
 pub fn load_layout(db: &Connection, workspace_id: &str) -> Result<Layout> {
     let payload: Option<String> = db
         .query_row(
@@ -444,6 +484,10 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
                     None => default_group(&tx, workspace)?,
                 };
                 tx.execute(&format!("UPDATE session_group_bindings SET group_id=?,updated_at={NOW} WHERE group_id=?"),params![target,group_id])?;
+                tx.execute(
+                    "UPDATE hidden_sessions SET group_id=? WHERE workspace_id=? AND group_id=?",
+                    params![target, workspace, group_id],
+                )?;
                 tx.execute("DELETE FROM pane_groups WHERE id=?", [group_id])?;
                 tx.commit()?;
             }
@@ -687,9 +731,34 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
         }
         method if method.starts_with("layout.") => {
             let ws = text(p, "workspace_id")?;
-            let mut layout = load_layout(db, ws)?;
+            let mut layout = window_layout(db, ws, p)?;
             let tx = db.unchecked_transaction()?;
             let result = match method {
+                "layout.window_finish" => {
+                    let label = text(p, "window_layout")?;
+                    let mut bound = false;
+                    for id in layout.leaf_ids() {
+                        if tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM pane_session_bindings WHERE workspace_id=? AND pane_id=?)",
+                            params![ws,id],
+                            |r|r.get::<_,bool>(0),
+                        )? {
+                            bound = true;
+                            break;
+                        }
+                    }
+                    if bound {
+                        let mut main = load_layout(&tx, ws)?;
+                        main.join_window(layout)?;
+                        save_layout(&tx, ws, &main)?;
+                    }
+                    tx.execute(
+                        "DELETE FROM window_layouts WHERE label=? AND workspace=?",
+                        params![label, ws],
+                    )?;
+                    tx.commit()?;
+                    return Ok(json!({"joined":bound}));
+                }
                 "layout.list" => return Ok(json!({"panes":layout.panes().collect::<Vec<_>>()})),
                 "layout.append" => {
                     let panes = layout.append(text(p, "pane_id")?, text(p, "direction")?)?;
@@ -753,7 +822,7 @@ pub fn dispatch(db: &Connection, method: &str, p: &Value) -> Result<Value> {
                 }
                 _ => return Err(format!("method not found: {method}").into()),
             };
-            save_layout(&tx, ws, &layout)?;
+            save_window_layout(&tx, ws, p, &layout)?;
             tx.commit()?;
             Ok(result)
         }
@@ -918,6 +987,52 @@ mod tests {
             task_notice_text("Docker", "agent_error", &json!({"agent":"cursor-agent"})),
             ("Cursor · Failed · Docker".into(), String::new())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn independent_layouts_join_without_replacing_the_original_pane() -> Result<()> {
+        let db = open(Path::new(":memory:"))?;
+        let item = dispatch(
+            &db,
+            "workspace.create",
+            &json!({"name":"test","path":std::env::temp_dir()}),
+        )?;
+        let ws = text(&item["workspace"], "id")?;
+        let main = json!({"workspace_id":ws});
+        let a = json!({"workspace_id":ws,"window_layout":"desk-a"});
+        let b = json!({"workspace_id":ws,"window_layout":"desk-b"});
+        let root = load_layout(&db, ws)?.root_pane_id;
+        let pane = window_layout(&db, ws, &a)?.root_pane_id;
+        let other = window_layout(&db, ws, &b)?.root_pane_id;
+        assert_ne!(root, pane);
+        assert_ne!(other, pane);
+        let sid = id();
+        db.execute(&format!("INSERT INTO sessions(id,workspace_id,pid,status,started_at) VALUES(?,?,1,'running',{NOW})"),params![sid,ws])?;
+        dispatch(
+            &db,
+            "pane.session.bind",
+            &json!({"workspace_id":ws,"pane_id":pane,"session_id":sid}),
+        )?;
+        let mut append = a.clone();
+        append["pane_id"] = json!(pane);
+        append["direction"] = json!("horizontal");
+        dispatch(&db, "layout.append", &append)?;
+        assert_eq!(
+            dispatch(&db, "layout.list", &main)?["panes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(window_layout(&db, ws, &b)?.root_pane_id, other);
+        assert_eq!(dispatch(&db, "layout.window_finish", &a)?["joined"], true);
+        assert_eq!(dispatch(&db, "layout.window_finish", &b)?["joined"], false);
+        let layout = load_layout(&db, ws)?;
+        assert_eq!(layout.leaf_ids().count(), 3);
+        assert!(layout.leaf_ids().any(|id| id == pane));
+        assert!(layout.leaf_ids().any(|id| id == root));
+        assert!(!layout.leaf_ids().any(|id| id == other));
         Ok(())
     }
 

@@ -121,7 +121,7 @@
     else localStorage.setItem(STORAGE_KEYS.workspacePaneGroupHints, JSON.stringify(state.workspacePaneGroupHints));
   }
 
-  async function create(key, groupName) {
+  async function create(key, groupName, profile, account) {
     const ws = workspaceById(key);
     if (!ws) throw new Error("Workspace not found.");
     const info = await layoutInfo(key);
@@ -134,13 +134,32 @@
     const free = info.leaves.filter(paneId => !blocked(paneId));
     const source = free.filter(paneId => groupOf(paneId) === group?.id).at(-1) ?? free.at(-1) ?? info.leaves[0];
     if (!source) throw new Error("No terminal pane is available.");
-    const accounts = { ...(window.wincmuxLocalAccounts?.selection(key) ?? {}) };
-    delete accounts["cursor-agent"];
-    const created = await runShellSession(key, ws.path, accounts);
+    const tool=workspaceHookProvider(profile?.command);
+    const override=tool&&account&&(account.id===null||typeof account.id==="string")?{[tool]:account.id}:{};
+    const accounts = { ...(window.wincmuxLocalAccounts?.selection(key,override) ?? {}) };
+    if (tool !== "cursor-agent") delete accounts["cursor-agent"];
+    let command=state.terminal.default_shell ?? "pwsh.exe", args=[], created, install;
+    async function spawn(_id, launch) {
+      command=launch.cmd;
+      args=launch.args;
+      return rpc("session.run", {workspace_id:key, cmd:command, args, cwd:ws.path, account_profiles:accounts});
+    }
+    if (!profile) created=await runShellSession(key,ws.path,accounts);
+    else if (/^(powershell(?:\.exe)?|pwsh(?:\.exe)?)$/i.test(profile.command)) {
+      created=await spawn(null,{cmd:profile.command,args:overlayShellArgs(profile.command,"")});
+    } else {
+      created=await startShellCommandForPane(null,profile.command,{
+        launchWorkspace:ws, accountProfiles:accounts, startInNewPane:spawn,
+        installInNewPane:cmd=>{install=cmd;}
+      });
+      if (install) created=await spawn(null,{cmd:"powershell.exe",args:["-NoLogo","-NoProfile"]});
+      if (!created) return null;
+    }
     const sid = created?.session?.session_id;
     if (!sid) throw new Error("session.run returned no session_id");
     let second;
     try {
+      if (install) await rpc("session.write",{session_id:sid,data:install+"\r"});
       if (group) await rpc("session.group.set", { workspace_id: key, session_id: sid, group_id: group.id });
       second = (await rpc("layout.append", { workspace_id: key, pane_id: source, direction: "horizontal" })).pane_ids?.[1];
       if (!second) throw new Error("Could not create terminal pane.");
@@ -162,8 +181,8 @@
     }
     if (Object.values(accounts).some(Boolean)) localStorage.setItem("wincmux.accounts.session." + sid, JSON.stringify(accounts));
     globalThis.recordOverlayPaneSession?.({
-      workspaceId: key, paneId: second, sessionId: sid, command: state.terminal.default_shell ?? "pwsh.exe",
-      args: [], cwd: ws.path, time: new Date().toISOString()
+      workspaceId: key, paneId: second, sessionId: sid, command,
+      args, cwd: ws.path, time: new Date().toISOString()
     });
 
     const leaves = ((await rpc("layout.list", { workspace_id: key }).catch(() => null))?.panes ?? []).filter(pane => !pane.split);
@@ -194,8 +213,17 @@
     return shell?.sessionId === sid ? shell.input : null;
   }
 
-  async function draft(pane) {
+  async function draft(pane, payload = {}) {
     const sid = await verify(pane);
+    if (payload.selectionTarget) {
+      const result = await rpc("agent.list", { include_process_presence: true,
+        process_workspace_id: pane.key, process_session_id: sid });
+      const activity = result.items?.find(item => item.session_id === sid);
+      const session = await sessionRow(pane.key, sid);
+      if (!activity || session?.status !== "running") return null;
+      const {provider, tool} = window.wincmuxGroupStatus.classify({running:true, activity});
+      return provider ? {provider, tool, conversation:activity.conversation_id, session:sid} : null;
+    }
     const view = findView(pane.id);
     const saved = drafts.get(pane.id);
     const live = view?.sessionId === sid ? view : null;
@@ -350,7 +378,31 @@
     return window.wincmux.viewerAction(actions[op],workspace.path,
       {relativePath:path,extensions:[],page,section,text,original,maxPreviewBytes:8388608});
   }
+  async function activity(pane, payload, action) {
+    const session_id = await verify(pane);
+    const workspace_id = pane.key;
+    const entries = options => rpc("input_history.entries", {
+      workspace_id, session_id, session_wide:true, limit:10, ...options
+    });
+    if (action === "history") return entries({before:payload.before, snapshot:payload.snapshot});
+    const {entry_id, scope, token, path} = payload;
+    if (!Number.isSafeInteger(entry_id) || entry_id <= 0) throw Error(CHANGED);
+    const row = (await entries({entry_id})).items.find(item => item.id === entry_id);
+    if (!row?.task || await verify(pane) !== session_id) throw Error(CHANGED);
+    if (action === "openComparison") {
+      if (!active(workspace_id)) throw Error(CHANGED);
+      window.wincmuxWorkspaceViewer.openTaskChanges(workspace_id,entry_id);
+      return true;
+    }
+    if (!["all","since_review"].includes(scope)) throw Error(CHANGED);
+    return action === "changes"
+      ? rpc("task_changes.list",{workspace_id,entry_id,scope})
+      : rpc("task_changes.diff",{workspace_id,entry_id,scope,token,path});
+  }
   const actions = { files, draft, saveDraft, submit, terminate, background, return: giveBack };
+  for (const action of ["history","changes","diffTask","openComparison"]) {
+    actions[action] = (pane,payload) => activity(pane,payload,action);
+  }
 
   async function handle(action, pane, payload = {}) {
     const run = Object.hasOwn(actions, action) ? actions[action] : null;
@@ -362,13 +414,13 @@
   function menu(paneId) {
     const focus = window.wincmuxFocus;
     if (typeof focus?.open !== "function") return [];
-    if (blocked(paneId)) return [{ icon: "floatInput", label: "Go to focus window", run: () => focus.reveal(paneId) }];
+    if (blocked(paneId)) return [{ icon: "floatInput", label: "Go to terminal window", run: () => focus.reveal(paneId) }];
     if (!state.paneSessions[paneId]) return [];
     const open = mode => () => selectPane(paneId, { persist: true, focusTerm: false })
       .then(() => focus.open(mode))
       .catch(error => setStatus(String(error?.message ?? error), true));
     return [
-      { icon: "floatInput", label: "Move selected pane to new window", run: open("pane") },
+      { icon: "floatInput", label: "Move selected terminal to new window", run: open("pane") },
       { icon: "group", label: "Move group to new window", run: open("group") }
     ];
   }
@@ -389,6 +441,28 @@
   window.wincmuxFocusLocal = { blocked, decorate, menu, contextFor, busyMessage: BUSY };
   window.wincmuxFocus?.register?.({
     kind: "local",
+    openInputs(){
+      state.rightCollapsed=false;
+      applyPanelVisibility();
+      window.refreshLocalActivity.openWorkspaceInputs();
+    },
+    caption(){
+      const id=state.selectedPaneId, agent=state.agentStates.get(state.paneSessions[id]);
+      return {workspace:selectedWorkspace()?.name,name:paneName(id,""),
+        provider:agent?.agent_process_attached?agent.agent_process_provider:agent?.hook?.active?agent.hook.provider:null};
+    },
+    accountContext:key=>({workspace:key,scope:"local",label:workspaceById(key)?.name,scopeLabel:"Windows"}),
+    select:id=>selectPane(id,{persist:true,focusTerm:true}),
+    inventory:()=>leafPanes().flatMap(p=>{
+      const id=p.pane_id,session=state.paneSessions[id];
+      return session?[{id,session,key:window.workspaceWindowId,group:groupForPane(id)?.name||"Default",name:paneName(id,"Terminal"),status:state.agentStates.get(session)?.state||""}]:[];
+    }),
+    async finish(mode,rows){
+      const workspace_id=window.workspaceWindowId;
+      if(mode==="terminate" && rows.length)await rpc("layout.close_many",{workspace_id,targets:rows.map(p=>({id:p.id,session_id:p.session,hidden:false}))});
+      if(mode==="background")for(const pane of rows)await background(pane);
+      await rpc("layout.window_finish",{workspace_id});
+    },
     mount: () => document.getElementById("hiddenPanesBtn")?.parentElement ?? document.querySelector(".toolbar"),
     context,
     resolve: (key,name) => { const ws = state.workspaces.find(w=>w.id===key); return ws && contextFor(ws,name); },

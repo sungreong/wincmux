@@ -69,6 +69,29 @@ module.exports=async function({pipeName,kind,ev,page,list,attach,until,shot}){
     const {workspace_id}=ws;
     const {pane_id,session_id}=ws.panes.find(p=>p.session_id);
     const create=(mode,fields)=>win('create_window',{workspace_id,mode,...fields});
+    if(process.env.WINCMUX_DESK_MCP==='1'){
+      await mode({mode:'refresh'});
+      await mode({mode:'groups'});
+      await mode({mode:'tools',group:'windows'});
+      for(const tool of ['create_window','list_windows','focus_window','close_window'])
+        await mode({mode:'describe',group:'windows',tool});
+      const child=await create('workspace');
+      const target={window_id:child.window_id,generation:child.generation};
+      const current=async()=> (await win('list_windows',{workspace_id})).windows;
+      assert.ok(child.independent);
+      assert.equal((await current())[0].window_id,target.window_id);
+      assert.ok((await win('focus_window',target)).ok);
+      assert.ok((await spaces()).some(w=>w.workspace_id===workspace_id&&w.panes.some(p=>p.session_id===session_id)));
+      if(local){
+        await win('close_window',target);
+        assert.equal((await current()).length,0);
+      }else{
+        await assert.rejects(win('close_window',target),/remote terminals/);
+        assert.equal((await current()).length,1);
+      }
+      console.log(kind,'MCP independent create, list, focus and close policy PASS');
+      return;
+    }
     await assert.rejects(create('pane',{pane_id,session_id:'stale'}));
     await assert.rejects(create('group',{group_name:'missing-group'}));
     const first=await create('pane',{pane_id,session_id});

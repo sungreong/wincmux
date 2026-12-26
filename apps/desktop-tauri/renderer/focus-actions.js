@@ -11,7 +11,7 @@ window.focusActions = ({windows, current, host, context, option, board}) => {
     if(context.connection)action("Close windows on this SSH connection",local.filter(w=>current?w.sameConnection:w.connection===context.connection));
     if(context.container)action("Close windows in this container",local.filter(w=>current?w.sameContainer:w.container===context.container));
   }
-  action("Close all focus windows",windows);
-  action("Save layout and close all",windows,true);
+  action("Close all workspace windows",windows);
+  if(!windows.some(w=>w.independent))action("Save layout and close all",windows,true);
   if(localStorage.getItem("wincmux.focus.batch.v1"))option(t("Restore last layout"),()=>board({restore:true}));
 };

@@ -24,7 +24,7 @@
   subscribeEvent("wincmux-notify", dispatch);
 
   window.wincmux = {
-    takeActivation: () => invoke("take_activation"),
+    takeActivation: () => window.workspaceWindowId ? Promise.resolve(null) : invoke("take_activation"),
     rpc: ({ method, params = {} }) => invoke("rpc", { method, params }),
     async streamSubscribe(filter) {
       const stream = new Channel();
@@ -50,7 +50,7 @@
     clipboardWrite: (text) => native("clipboard-write", { text }),
     clipboardReadImage: () => native("clipboard-read-image"),
     perfLog: (payload) => native("perf-log", { payload }),
-    showContextMenu: (has_selection) => native("show-context-menu", { has_selection }),
+    showContextMenu: (has_selection) => native("show-context-menu", { has_selection, language: window.wincmuxI18n?.language }),
     pickFolder: () => native("pick-folder"),
     setUnreadBadge: (count) => native("set-unread-badge", { count }),
     dismissNotifications: (payload) => native("dismiss-notifications", payload),

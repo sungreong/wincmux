@@ -430,7 +430,8 @@ pub async fn ssh_pty(
     params: Value,
     stream: Channel<Value>,
 ) -> Result<String, PtyError> {
-    let state = windows.select(&window)?;
+    let owned = windows.select(&window)?;
+    let state = owned.as_ref();
     let (host, project) = state.project(params["source_terminal_id"].as_str()).await?;
     let mut prefix = wincmux_runtime::account_profiles::shell_prefix(&params["account_profiles"])?;
     let login = match params["profile_login"].as_str() {

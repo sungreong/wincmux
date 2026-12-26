@@ -7,43 +7,72 @@
 <link rel="stylesheet" href="./design-tokens.css">
 <link rel="stylesheet" href="./vendor/xterm.css">
 <link rel="stylesheet" href="./focus.css">
+<link rel="stylesheet" href="./terminal-search.css">
+<link rel="stylesheet" href="./launch-surface.css">
+<link rel="stylesheet" href="./account-profiles.css">
 <link rel="stylesheet" href="./focus-explorer.css">
 <link rel="stylesheet" href="./focus-preview.css">
+<link rel="stylesheet" href="./focus-activity.css">
 </head>
 <body class="focus-window">
 <header>
-  <button id="host" title="Open workspace" aria-label="Open workspace">↖</button>
+  <button id="host" title="Open workspace" aria-label="Open workspace" data-pane-icon="detach"></button>
   <span id="environment" data-i18n-ignore></span>
   <strong id="workspaceTitle" data-i18n-ignore></strong>
   <span id="path" data-i18n-ignore></span>
-  <button id="files" title="Workspace files" aria-label="Workspace files">▤</button>
-  <button id="add" title="New shell in this window" aria-label="New shell in this window">＋</button>
+  <button id="focusHistory" title="Sent inputs" aria-label="Sent inputs" aria-haspopup="dialog" disabled>
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 4v5h5M3 9a9 9 0 1 1 .5 7M12 7v5l3 2"/>
+    </svg>
+  </button>
+  <button id="files" title="Workspace files" aria-label="Workspace files" data-pane-icon="files"></button>
+  <button id="add" title="Choose a tool to launch" aria-label="Choose a tool to launch" data-pane-icon="add"></button>
   <button id="windowsButton" popovertarget="windowList" title="Workspace windows" aria-label="Workspace windows"></button>
 </header>
 <nav id="windowList" popover></nav>
 <div id="workarea">
-  <main id="panels"></main>
+  <main id="panels">
+    <article id="blank" hidden>
+      <header><strong>New terminal in group</strong><button type="button" id="dismissLauncher" title="Cancel" aria-label="Cancel" data-dismiss-icon data-pane-icon="close"></button></header>
+      <div class="launch-pane">
+        <div class="pane-terminal-overlay" data-mode="empty">
+          <div class="pane-terminal-overlay-title">어떤 도구로 시작할까요?</div>
+          <div class="pane-terminal-overlay-detail">프로젝트 폴더에서 바로 실행합니다.</div>
+          <div class="pane-launch-profiles"></div>
+          <div class="pane-terminal-overlay-recent">
+            <div class="pane-terminal-overlay-recent-title">Sessions</div>
+            <div class="pane-terminal-overlay-recent-muted">No saved history for this pane yet.</div>
+          </div>
+        </div>
+      </div>
+    </article>
+  </main>
   <aside id="explorer" hidden></aside>
 </div>
-<section id="blank" hidden>
-  <h2>Empty workspace window</h2>
-  <button id="first">New shell in this window</button>
-</section>
 <footer>
   <span id="activeName" data-i18n-ignore></span>
-  <textarea id="message" rows="1" placeholder="Enter a message or command" aria-label="Enter a message or command"></textarea>
+  <textarea id="message" aria-describedby="activeName" rows="1" placeholder="Enter a message or command" aria-label="Enter a message or command"></textarea>
   <button id="submit">Send</button>
 </footer>
 <div id="feedback" role="status" hidden></div>
+<dialog id="focusActivity" aria-labelledby="focusActivityHeading">
+  <div class="fh-head">
+    <strong id="focusActivityHeading">Sent inputs</strong>
+    <span id="focusActivityName" data-i18n-ignore></span>
+    <button id="focusRemoteChanges" hidden>Compare changes by request</button>
+    <button id="closeActivity" title="Close" aria-label="Close" data-dismiss-icon data-pane-icon="close"></button>
+  </div>
+  <div id="focusActivityBody" data-i18n-ignore></div>
+</dialog>
 <dialog id="closing">
-  <h2>Close workspace window?</h2>
+  <h2>Close terminal window?</h2>
   <p id="summary" data-i18n-ignore></p>
   <div id="targets" data-i18n-ignore></div>
   <div id="normalActions">
-    <button id="restore">Return panes to the original workspace</button>
+    <button id="restore">Move terminals back to the original workspace</button>
     <div id="destinations"></div>
-    <button id="keep">Keep running in the background</button>
-    <button id="end" class="danger">End tasks and remove panes…</button>
+    <button id="keep">Hide terminals and keep tasks running</button>
+    <button id="end" class="danger">Stop running tasks and close terminals…</button>
   </div>
   <section id="confirmEnd" hidden>
     <p>Running commands will stop. Drafts and queued inputs may be lost. The workspace and its files will stay.</p>
@@ -55,9 +84,22 @@
 <script src="./i18n.catalog.js"></script>
 <script src="./i18n.js"></script>
 <script src="./terminal-defaults.js"></script>
+<script src="./pane-icons.js"></script>
+<script src="./provider-catalog.js"></script>
+<script src="./account-profiles.js"></script>
+<script src="./renderer.launchers.js"></script>
+<script src="./pane-header-actions.js"></script>
+<script src="./terminal-search.js"></script>
+<script src="./terminal-scroll-jump.js"></script>
+<script src="./viewer-selection.js"></script>
+<script src="./terminal-copy.js"></script>
 <script src="./input-history-output.js"></script>
+<script src="./input-history.js"></script>
+<script src="./focus-history.js"></script>
+<script src="./focus-comparison.js"></script>
 <script src="./focus-actions.js"></script>
 <script src="./focus-preview.js"></script>
 <script src="./focus-explorer.js"></script>
+<script src="./window-caption.js"></script>
 <script src="./focus.js"></script>
 </body></html>

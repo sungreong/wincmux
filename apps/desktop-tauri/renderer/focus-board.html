@@ -8,7 +8,7 @@
 </head>
 <body class="focus-window board">
   <header>
-    <strong>Window overview</strong>
+    <strong>Window manager</strong>
     <span id="total"></span>
     <button id="arrange">Arrange on this monitor</button>
   </header>
@@ -20,25 +20,28 @@
   <section id="inventory"></section>
   <div id="notice" role="status"></div>
   <dialog id="review" aria-labelledby="title">
-    <strong id="title">Close selected windows?</strong>
+    <strong id="title">What should happen to the terminals?</strong>
     <p id="totals"></p>
     <div id="targets"></div>
     <fieldset id="choices">
-      <label><input name="mode" type="radio" value="return" checked> <span>Return panes to the original workspace</span></label>
-      <label><input name="mode" type="radio" value="background"> <span>Keep running in the background</span></label>
+      <label><input name="mode" type="radio" value="return" checked> <span>Move terminals back to the original workspace</span></label>
+      <label><input name="mode" type="radio" value="background"> <span>Hide terminals and keep tasks running</span></label>
       <label id="moveRow"><input name="mode" type="radio" value="move"> <span>Move to window</span></label>
       <select id="destination" aria-label="Move to window" hidden></select>
-      <label class="danger"><input name="mode" type="radio" value="terminate"> <span>End tasks and remove panes…</span></label>
+      <label class="danger"><input name="mode" type="radio" value="terminate"> <span>Stop running tasks and close terminals…</span></label>
       <label><input type="checkbox" id="save"> <span>Save layout before closing</span></label>
     </fieldset>
     <p id="warning" class="danger" hidden>Running commands will stop. Drafts and queued inputs may be lost. The workspace and its files will stay.</p>
-    <small>SSH connections and containers will stay open.</small>
+    <small id="remoteNote">SSH connections and containers will stay open.</small>
     <div id="problem" class="danger" role="alert"></div>
-    <button id="apply"></button>
-    <button id="cancel">Cancel</button>
+    <div class="review-actions">
+      <button id="cancel">Cancel</button>
+      <button id="apply"></button>
+    </div>
   </dialog>
   <script src="./i18n.catalog.js"></script>
   <script src="./i18n.js"></script>
+  <script src="./window-caption.js"></script>
   <script src="./focus-board.js"></script>
 </body>
 </html>

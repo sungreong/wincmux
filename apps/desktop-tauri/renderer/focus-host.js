@@ -5,6 +5,14 @@
   const webview = tauri.webviewWindow.getCurrentWebviewWindow();
   const call = (op,data={}) => tauri.core.invoke("workspace_focus",{op,data});
   const t = s => window.wincmuxI18n.t(s);
+  const desk=/^(remote-)?desk-/.test(webview.label);
+  const updateCaption=window.wincmuxCaption.bind(call);
+  function refreshCaption(){
+    if(!adapter||webview.label==="main"||finishing)return;
+    const own=windows.find(w=>w.label===webview.label);
+    if(desk&&!own)return;
+    void updateCaption({role:desk?"desk":null,serial:own?.serial,kind:adapter.kind,...adapter.caption()});
+  }
   const owners = new Map();
   const marks = new Map();
   let adapter, windows=[], revision=-1, opening=false, btn, menu;
@@ -38,7 +46,7 @@
     cover.type="button";
     cover.className="focus-cover";
     cover.dataset.id=id;
-    cover.textContent=t("Open in focus window")+"  ↗";
+    cover.textContent=t("Open in terminal window")+"  ↗";
     cover.onclick=e=>{e.stopPropagation();reveal(id);};
     cover.onpointerdown=e=>e.stopPropagation();
     element.classList.add("focus-away");
@@ -58,24 +66,105 @@
     revision=message.revision;
     windows=message.windows;
     const next=new Map();
-    for(const item of windows)for(const p of item.panes||[])next.set(p.id,item.label);
+    for(const item of windows)if(!item.independent)for(const p of item.panes||[])next.set(p.id,item.label);
     applyOwners(next);
     for(const sid of statuses.keys())if(!findSession(sid))statuses.delete(sid);
     updateCount();
+    if(desk)renderDeskList();
     document.querySelectorAll("[data-focus-key]").forEach(refreshShortcut);
     if(menu.matches(":popover-open"))renderMenu();
+  }
+  function renderDeskList(){
+    const region=document.querySelector(".workspace-list-region, .workspace-sidebar");
+    const current=windows.find(w=>w.label===webview.label);
+    if(!region || !current)return;
+    const list=document.getElementById("workspaceSiblings")||document.createElement("nav");
+    list.id="workspaceSiblings";
+    const heading=document.createElement("strong");
+    heading.textContent=t("Workspace windows");
+    list.replaceChildren(heading);
+    const link=(text,label,detail)=>{
+      const button=document.createElement("button");
+      button.type="button";
+      button.disabled=label===webview.label;
+      if(button.disabled)button.setAttribute("aria-current","true");
+      const name=document.createElement("span");
+      name.textContent=text;
+      const note=document.createElement("small");
+      note.textContent=detail;
+      button.append(name,note);
+      button.onclick=()=>call("show",{label}).catch(report);
+      list.append(button);
+    };
+    link(t("Main window"),current.host,"↗");
+    for(const w of windows.filter(w=>w.key===current.key && w.host===current.host)){
+      link("#"+w.serial+"  "+w.title,w.label,t("Panes")+" "+w.count);
+    }
+    if(!list.isConnected)region.append(list);
   }
   function updateCount(){
     btn.lastElementChild.textContent=windows.length;
     btn.title=t("Workspace windows")+" · "+windows.length;
     btn.setAttribute("aria-label",btn.title);
   }
+  let lastInventory="",publishing=false,finishing=false;
+  const inventory=()=>adapter.inventory();
+  async function syncDesk(){
+    if(!desk || publishing || finishing)return;
+    refreshCaption();
+    const panes=inventory(), signature=JSON.stringify(panes);
+    if(signature===lastInventory)return;
+    publishing=true;
+    try{await call("deskState",{panes});lastInventory=signature;}
+    finally{publishing=false;}
+  }
+  async function startDesk(){
+    if(!desk)return;
+    await syncDesk();
+    setInterval(()=>syncDesk().catch(report),900);
+  }
+  function launchers(){
+    if(adapter.kind==="local")return window.wincmuxLaunchProfiles.getAll().items;
+    return window.wincmuxProviders.filter(p=>p.launcher&&p.uiEnabled!==false)
+      .map(p=>({id:p.id,name:p.label}));
+  }
+  async function launchProfile(m){
+    const profile=m.command!=null&&adapter.kind==="local"&&m.profile===""&&m.command.trim()
+      &&m.command.length<=4096&&!/[\r\n\0]/.test(m.command)
+      ? {command:m.command}:launchers().find(p=>p.id===m.profile);
+    if(!profile)throw Error(t("Terminal unavailable"));
+    let prompted=false;
+    const showPrompt=e=>{
+      if(e.newState!=="open"||!e.target.matches("#workspaceHookDialog,#localInstallDialog,#remoteHookDialog,#agentInstallDialog"))return;
+      prompted=true;
+      call("show",{label:webview.label}).catch(report);
+    };
+    document.addEventListener("beforetoggle",showPrompt,true);
+    try{return await adapter.create(m.key,m.group,profile,m.account);}
+    finally{
+      document.removeEventListener("beforetoggle",showPrompt,true);
+      if(prompted&&!document.querySelector("dialog[open]"))await call("show",{label:m.label}).catch(report);
+    }
+  }
   async function receive({payload:m}){
+    if(desk && m.type==="close"){
+      await syncDesk();
+      return call("board",{labels:[webview.label]}).catch(report);
+    }
+    if(desk && m.type==="select"){adapter.select?.(m.id);return;}
     if(m.type==="catalog"){catalog(m);return;}
     if(m.type!=="request")return;
     let result,error;
     try{
-      if(m.action==="saveLayout")await saveLayout(presetKey+".batch");
+      if(desk && m.action==="finishWorkspace"){
+        const rows=inventory();
+        if(finishing || rows.length!==m.ids.length ||
+          rows.some((p,i)=>p.id!==m.ids[i] || p.session!==m.sessions[i]))throw Error("Workspace changed");
+        finishing=true;
+        try{await adapter.finish(m.mode,rows);}
+        catch(e){finishing=false;throw e;}
+      }
+      else if(m.action==="saveLayout")await saveLayout(presetKey+".batch");
       else if(m.action==="restoreLayout")result=await restoreLayout(presetKey+".batch");
       else if(m.action==="mcpOpen"){
         const ctx=await adapter.resolve(m.key,m.group);
@@ -95,11 +184,33 @@
           next.set(p.id,m.label);
         }
         applyOwners(next);
+      }else if(m.action==="launchers"){
+        const local=adapter.kind==="local";
+        result={
+          items:launchers().map(({id,name,icon,command})=>({id,name,icon:icon||id,command:command||id})),
+          defaultId:local?window.wincmuxLaunchProfiles.getAll().defaultId:null,
+          context:adapter.accountContext?.(m.key)
+        };
+        if(!local)result.items.push({id:"shell",name:t("Shell"),command:"shell",icon:"terminal"});
+      }else if(m.action==="launcherTool" && m.tool==="inputs"){
+        if(adapter.context()?.key!==m.key)throw Error("Workspace changed");
+        adapter.openInputs();
+        await call("show",{label:webview.label});
+      }else if(m.action==="launcherTool"){
+        if(adapter.context()?.key!==m.key)throw Error("Workspace changed");
+        const local=adapter.kind==="local";
+        const tool={manage:local?"launchSettingsBtn":null,accounts:local?"localAccountManager":"accountManager",
+          history:local?"conversationBtn":"remoteConversationBtn",files:local?"workspaceViewerBtn":"toggleRemoteViewer"}[m.tool];
+        if(typeof tool!=="string")throw Error("Terminal unavailable");
+        await call("show",{label:webview.label});
+        if(m.tool==="files"&&local)window.wincmuxWorkspaceViewer.open(m.tab==="git"?"git":"files");
+        else document.getElementById(tool)?.click();
       }else if(m.action==="create"){
-        result=await adapter.create(m.key,m.group);
+        result=m.profile!=null?await launchProfile(m):await adapter.create(m.key,m.group);
       }else{
         if(!["draft","snapshot"].includes(m.action)&&owners.get(m.pane.id)!==m.label)throw Error("Workspace changed");
         result=await adapter.handle(m.action,m.pane,m.payload||{});
+        if(m.action==="openComparison")await call("show",{label:webview.label});
       }
     }catch(e){error=String(e?.message||e);}
     await call("reply",{token:m.token,result:result??null,error:error||null}).catch(report);
@@ -113,7 +224,7 @@
     return [];
   }
   async function saveLayout(key=presetKey){
-    const local=windows.filter(item=>item.host===webview.label);
+    const local=windows.filter(item=>!item.independent && item.host===webview.label);
     if(!local.length)throw Error("Workspace changed");
     const rows=await Promise.all(local.map(async item=>({
       key:item.key, group:item.group, ids:item.panes.map(p=>p.id),
@@ -162,12 +273,14 @@
       menu.append(b);
     }
     if(context){
+      option(t("New workspace window"),()=>open("workspace"));
+      if(!desk){
       const selected=context.panes.find(p=>p.id===context.selected);
       const moved=owners.has(context.selected);
-      option(t(moved?"Go to focus window":"Move selected pane to new window"),()=>open("pane"),!selected&&!moved);
+      option(t(moved?"Go to terminal window":"Move selected terminal to new window"),()=>open("pane"),!selected&&!moved);
       option(t("Move group to new window"),()=>open("group"),!context.panes.some(p=>!owners.has(p.id)));
-      option(t("New window with a shell"),()=>open("new"));
-      option(t("Open empty focus window"),()=>open("empty"));
+      option(t("Open empty terminal window"),()=>open("empty"));
+      }
     }
     menu.append(document.createElement("hr"));
     const label=document.createElement("strong");
@@ -176,11 +289,11 @@
     for(const item of windows){
       option("#"+item.serial+"   "+item.title+"  ·  "+item.group+"  ("+item.count+")   ↗",()=>call("show",{label:item.label}));
     }
-    option(t("Window overview"),()=>call("board"));
-    option(t("Save this environment’s layout"),saveLayout,!windows.some(w=>w.host===webview.label));
-    option(t("Restore this environment’s layout"),restoreLayout,!saved().length);
+    option(t("Open window manager"),()=>call("board"));
+    if(!desk)option(t("Save this environment’s layout"),saveLayout,!windows.some(w=>!w.independent&&w.host===webview.label));
+    if(!desk)option(t("Restore this environment’s layout"),restoreLayout,!saved().length);
     if(windows.length>1)option(t("Arrange on this monitor"),()=>call("arrange"));
-    window.focusActions({windows,host:webview.label,context,option,board:data=>call("board",data)});
+    window.focusActions({windows,host:windows.find(w=>w.label===webview.label)?.host||webview.label,context,option,board:data=>call("board",data)});
   }
   function showMenu(){
     renderMenu();
@@ -193,8 +306,8 @@
   }
   function refreshShortcut(button){
     const count=windows.filter(w=>w.key===button.dataset.focusKey).length;
-    button.textContent=count?"⧉ "+count:"↗";
-    button.title=t(count?"Go to focus window":"Open in focus window");
+    button.textContent=count?"⧉ "+count+" +":"⧉ +";
+    button.title=t("New workspace window")+(count?" · "+count:"");
     button.setAttribute("aria-label",button.title+" · "+button.dataset.focusTitle);
   }
   function shortcut(key,title,resolve){
@@ -205,12 +318,9 @@
     refreshShortcut(button);
     button.onclick=e=>{
       e.stopPropagation();
-      const matches=windows.filter(w=>w.key===key);
-      if(matches.length===1){call("show",{label:matches[0].label}).catch(report);return;}
-      if(matches.length>1){showMenu();return;}
       Promise.resolve().then(resolve).then(ctx=>{
         if(!ctx||ctx.key!==key)throw Error("Workspace changed");
-        return open(ctx.panes.length?"group":"empty",ctx);
+        return open("workspace",ctx);
       }).catch(report);
     };
     return button;
@@ -223,6 +333,10 @@
     if(mode==="pane"&&owners.has(ctx.selected))return reveal(ctx.selected);
     opening=true;
     try {
+      if(mode==="workspace"){
+        const original=windows.find(w=>w.label===webview.label);
+        return await call("desktop",{...ctx,source:ctx.source,connection:original?.connection??ctx.connection,container:original?.container??ctx.container,panes:[]});
+      }
       const panes=mode==="empty"?[]:mode==="new"?[await adapter.create(ctx.key,ctx.group)]:
         ctx.panes.filter(p=>!owners.has(p.id)&&(mode==="group"||p.id===ctx.selected));
       if(!panes.length&&mode!=="empty")throw Error("Select a running terminal");
@@ -264,6 +378,11 @@
     });
     await webview.listen("workspace-"+webview.label,receive);
     catalog(await call("list"));
+    if(webview.label!=="main"){
+      refreshCaption();
+      window.addEventListener("wincmux:input-history-context",()=>queueMicrotask(refreshCaption));
+      if(!desk)setInterval(refreshCaption,1000);
+    }
     if(!btn.isConnected)window.addEventListener("load",attach,{once:true});
   }
   function findSession(session){
@@ -276,7 +395,8 @@
     statuses.set(session,status);
     void call("activity",{session,status}).catch(console.error);
   }
-  window.wincmuxFocus={activity,findSession,hasWorkspace:key=>windows.some(w=>w.key===key),register:ad=>register(ad).catch(report),owner:id=>owners.get(id),reveal,mark,open,shortcut,
+  window.wincmuxFocus={startDesk,activity,findSession,hasWorkspace:key=>windows.some(w=>w.key===key),register:ad=>register(ad).catch(report),owner:id=>owners.get(id),reveal,mark,open,shortcut,
+    get windowSerial(){return desk?windows.find(w=>w.label===webview.label)?.serial:undefined;},
     output:(id,data,offset)=>{if(owners.has(id))void call("output",{id,data,offset}).catch(console.error);},
     ended:id=>{
       if(!owners.has(id))return;

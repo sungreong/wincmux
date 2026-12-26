@@ -16,7 +16,7 @@ fn inventory(state: &Registry, workspace: Option<&str>) -> Vec<Value> {
             _=>"local"
         };
         let panes:Vec<_>=e.panes.iter().map(|p|json!({"pane_id":p.id,"session_id":p.session,"name":p.name,"group_name":p.group,"status":p.status})).collect();
-        json!({"window_id":id,"window_number":e.serial,"workspace_id":e.key,"title":e.title,"group_name":e.group,"environment":environment,"generation":e.generation,"pane_count":panes.len(),"panes":panes})
+        json!({"window_id":id,"independent":independent(id),"window_number":e.serial,"workspace_id":e.key,"title":e.title,"group_name":e.group,"environment":environment,"generation":e.generation,"pane_count":panes.len(),"panes":panes})
     }).collect()
 }
 
@@ -40,7 +40,7 @@ pub async fn dispatch(app: &AppHandle, request: Value) -> Response {
         let key = field("workspace_id");
         let mode = field("mode");
         if key.is_empty()
-            || !matches!(mode, "empty" | "pane" | "group" | "new")
+            || !matches!(mode, "workspace" | "empty" | "pane" | "group" | "new")
             || (mode == "pane" && (field("pane_id").is_empty() || field("session_id").is_empty()))
         {
             return Err("Invalid window selection".into());
@@ -112,7 +112,9 @@ pub async fn dispatch(app: &AppHandle, request: Value) -> Response {
         let dest = field("target_window_id");
         if op == "move" {
             let book = state.book.lock().unwrap();
-            if dest == id
+            if independent(id)
+                || independent(dest)
+                || dest == id
                 || !book
                     .entries
                     .get(dest)
