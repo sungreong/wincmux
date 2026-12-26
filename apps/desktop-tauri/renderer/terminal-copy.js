@@ -190,9 +190,12 @@ window.wincmuxTerminalCopy = (() => {
             editor.value += added;
             editor.dispatchEvent(new Event("input", {bubbles:true}));
             editor.setSelectionRange(editor.value.length, editor.value.length);
-            if (window.wincmuxInput.mode === "dock") editor.focus();
-            else window.wincmuxInput.open();
-            window.wincmuxInput.sync(true);
+            if (input.focusDraft) input.focusDraft();
+            else {
+              if (window.wincmuxInput.mode === "dock") editor.focus();
+              else window.wincmuxInput.open();
+              window.wincmuxInput.sync(true);
+            }
           } catch { failed(); }
           finally {
             for (const item of [search, ...list.children]) item.disabled = false;

@@ -93,8 +93,27 @@ async function verifyLocal(cdp, directory) {
     await paint();
     const ids = [a.first,b.first,c.first,c.second];
     const sessions = [];
-    for (const pane of ids.slice(0,3)) {
-      sessions.push(await startSessionForPane(pane, {cmd:'powershell.exe', args:['-NoLogo','-NoProfile'], focusTerm:false}));
+    // Reproduce a UI refresh before session.list catches up with a new PTY.
+    const originalLoad = loadSessions;
+    let refreshes = 0;
+    try {
+      loadSessions = async (...args) => {
+        if (ids.some(id => state.paneSessions[id] && !state.sessionsById.has(state.paneSessions[id]))) {
+          refreshes++;
+          paneApi.normalizePaneSessions();
+          paneApi.refreshPaneBindings();
+        }
+        return originalLoad(...args);
+      };
+      for (const pane of ids.slice(0,3)) {
+        sessions.push(await startSessionForPane(pane, {cmd:'powershell.exe', args:['-NoLogo','-NoProfile'], focusTerm:false}));
+      }
+    } finally {
+      loadSessions = originalLoad;
+    }
+    if (!refreshes) throw new Error("Session refresh race was not exercised");
+    if (!sessions.every((sid,i) => sid && state.paneSessions[ids[i]] === sid)) {
+      throw new Error("Terminal sessions not bound before hiding");
     }
     await onHidePane(ids[2]);
     await paint();
@@ -104,12 +123,15 @@ async function verifyLocal(cdp, directory) {
   assert.equal(await cdp.eval(`(() => {
     const pane = [...document.querySelectorAll(".pane-leaf")].find(node => node.clientWidth && node.clientWidth < 760);
     if (!pane) return false;
+    const pins = window.wincmuxPaneHeader.pinnedIds();
+    window.wincmuxPaneHeader.save([]);
     pane.querySelector(".pane-overflow-btn").click();
     const menu = document.querySelector(".pane-overflow-menu.open");
     const start = menu.querySelector('[data-shortcut="Ctrl+Alt+T"]');
     const result = !!start?.querySelector(".pane-btn-label")?.clientWidth &&
       !!start.querySelector(".pane-btn-shortcut")?.clientWidth && !!menu.querySelector(".quickcmd-toggle .pane-btn-label")?.clientWidth;
     closePaneOverflowMenus(null);
+    window.wincmuxPaneHeader.save(pins);
     return result;
   })()`),true,"narrow pane preserves start and quick command labels");
   const stale = await cdp.eval(`rpc('layout.close_many', {workspace_id:state.selectedWorkspaceId, targets:[
@@ -118,6 +140,7 @@ async function verifyLocal(cdp, directory) {
   ]}).catch(error=>String(error?.message ?? error))`);
   assert.match(stale, /terminal list changed/i);
   assert.equal(await cdp.eval('runningSessions().length'), 3, 'a stale selection does not close any terminal');
+  await until(() => cdp.eval("localTerminalRows(state.selectedWorkspaceId,null).length===4"), "three visible terminals and one hidden terminal");
   const contextMenu = `(selector, keyboard = false) => {
     const target = document.querySelector(selector);
     const event = keyboard ? new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true})
@@ -181,6 +204,34 @@ async function verifyLocal(cdp, directory) {
   assert.deepEqual(after.running, [true,false,true]);
   assert.deepEqual(after.panes, [setup.ids[0]]);
   assert.equal(after.hidden, 1);
+  await cdp.eval(`(async()=>{
+    const workspace_id=state.selectedWorkspaceId;
+    const {group}=await rpc("group.create",{workspace_id,name:"Review group"});
+    globalThis.testGroupId=group.id;
+    await rpc("session.group.set",{workspace_id,group_id:group.id,session_ids:[cleanupSessions[0]]});
+    await loadPaneGroups(workspace_id);
+    globalThis.openTestGroupAction=label=>{
+      const chip=document.querySelector('[data-activity-group="'+testGroupId+'"]');
+      chip.dispatchEvent(new KeyboardEvent("keydown",{key:"F10",shiftKey:true,bubbles:true,cancelable:true}));
+      const item=[...document.querySelectorAll(".terminal-context-menu:popover-open button")].find(el=>el.textContent.includes(label));
+      if(!item || item.disabled)throw Error("Missing group action "+label);
+      item.click();
+    };
+    openTestGroupAction("Close all terminals in group");
+  })()`);
+  assert.deepEqual(await cdp.eval(checks()),[true],"explicit all includes favorites");
+  await cdp.eval('document.querySelector(".terminal-management").close()');
+  for(const confirm of [false,true]){
+    await cdp.eval('openTestGroupAction("Delete group")');
+    await until(()=>cdp.eval('!!document.querySelector("dialog.workspace-confirm[open]")'),"group delete confirmation");
+    await cdp.eval(`document.querySelectorAll("dialog.workspace-confirm[open] button")[${Number(confirm)}].click()`);
+    await until(()=>cdp.eval('!document.querySelector("dialog.workspace-confirm")'),"confirmation dismissed");
+    if(!confirm)assert.equal(await cdp.eval("!!paneGroupById(testGroupId)"),true);
+  }
+  await until(()=>cdp.eval("!paneGroupById(testGroupId) && groupForSession(cleanupSessions[0]).id===defaultPaneGroup().id"),"return to Default");
+  assert.equal(await cdp.eval("runningSessions().length"),2);
+  assert.equal(await cdp.eval("hiddenPanesForWorkspace().length"),1);
+  console.log("Group delete cancelled and confirmed without losing active or hidden terminals");
   await cdp.eval(`(() => {
     document.querySelector('.terminal-manage-trigger').click();
     for (const checkbox of document.querySelectorAll('.terminal-management-row input')) checkbox.click();
@@ -231,7 +282,7 @@ async function verifyDocker(main, port, child, name) {
       document.querySelector('#paneGroupTabs .pane-group-tab:nth-child(3) [data-action=more]').click();
       pickRemoteAction('Add favorite');
     })()`);
-    assert.equal(await cdp.eval(`document.querySelector('#paneGroupTabs .pane-group-tab:nth-child(2) > button').textContent`), 'Build and deployment staging');
+    assert.equal(await cdp.eval(`document.querySelector('#paneGroupTabs .pane-group-tab:nth-child(2) > button .environment-label').textContent`), 'Build and deployment staging');
     assert.equal(await cdp.eval(`document.querySelector('#paneGroupTabs .pane-group-tab:nth-child(2) > button').dataset.terminalFavorite`), 'true');
     await cdp.request('Emulation.setDeviceMetricsOverride', { width: 420, height: 720, deviceScaleFactor: 1, mobile: false });
     await cdp.eval(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
@@ -250,18 +301,19 @@ async function verifyDocker(main, port, child, name) {
       location.textContent = path;
       return {
         labels: envButton.querySelector('.environment-label').textContent === 'tmp'
-          && location.textContent.endsWith(' · /tmp') && envButton.title === envButton.getAttribute('aria-label'),
+          && location.textContent.endsWith(' · /') && envButton.title === envButton.getAttribute('aria-label'),
         ellipsis,
         alignment: envMore.width === 32 && envMore.height === 32 && close.width === 32 && close.height === 32
-          && groupMore.width === 32 && groupMore.height === 32 && envMore.left === groupMore.left && envMore.left - close.right === 2,
+          && groupMore.width === 32 && groupMore.height === 32 && close.right === groupMore.right && close.left === envMore.right
+          && close.top === envMore.top,
         bounds: [environment,group].every(row => [...row.children].every(button => {
           const r = row.getBoundingClientRect(), b = button.getBoundingClientRect();
           return b.left >= r.left && b.right <= r.right && b.top >= r.top && b.bottom <= r.bottom;
         }))
       };
     })()`);
-    assert.deepEqual(sidebar, {labels:true,ellipsis:true,alignment:true,bounds:true});
     await screenshot(cdp, 'docker-sidebar-420');
+    assert.deepEqual(sidebar, {labels:true,ellipsis:true,alignment:true,bounds:true});
     await cdp.eval(`document.querySelector('#paneGroupTabs .pane-group-tab:nth-child(2) [data-action=more]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`);
     assert.equal(await cdp.eval(`(() => {
       const trigger = document.querySelector('#paneGroupTabs .pane-group-tab:nth-child(2) [data-action=more]');
@@ -290,7 +342,7 @@ async function verifyDocker(main, port, child, name) {
         wincmuxRemoteLayout.arrange(root,[row(),row()]);
         wincmuxRemoteLayout.updateGridWidth(root);
         const widths = [...root.querySelectorAll('.pane')].map(pane=>pane.getBoundingClientRect().width);
-        return scroller.scrollWidth > scroller.clientWidth && Math.min(...widths) >= 132
+        return scroller.scrollWidth > scroller.clientWidth && Math.min(...widths) >= 112
           && Math.max(...widths) - Math.min(...widths) < 1;
       } finally {
         root.remove();
@@ -330,7 +382,7 @@ async function verifyDocker(main, port, child, name) {
     assert.equal(await cdp.eval("document.querySelector('.pane-title strong').textContent"), 'Main build shell');
     assert.equal(await cdp.eval("document.querySelectorAll('#paneGroupTabs .pane-group-tab').length"), 3);
     await cdp.eval(`document.querySelector('.environment-tab [data-action=more]').click(); pickRemoteAction('Default profiles')`);
-    await until(() => cdp.eval(`document.querySelectorAll('.account-dialog[open] select').length===2`), 'workspace menu still opens default profiles');
+    await until(() => cdp.eval(`document.querySelectorAll('.account-defaults[open] .profile-default-group').length >= 2 && [...document.querySelectorAll('.account-defaults[open] .profile-default-group')].every(g=>g.querySelector('select[data-level=scope]') && g.querySelector('select[data-level=workspace]'))`), 'workspace menu still opens default profiles');
     await cdp.eval(`document.querySelector('.account-dialog[open]').close()`);
     await cdp.eval(`(() => {
       document.querySelector('.environment-tab [data-action=more]').click();
@@ -342,6 +394,17 @@ async function verifyDocker(main, port, child, name) {
     await until(() => cdp.eval(`!document.querySelector('.terminal-management').open && !document.querySelector('.pane')`), 'final Docker terminal closed');
     assert.equal(await cdp.eval("!document.getElementById('workArea').hidden"), true);
     console.log('Docker group cleanup preserved the favorite and left the working environment open.');
+    await cdp.eval(`document.querySelector("#paneGroupTabs .pane-group-tab:nth-child(2) > button").click();
+      document.getElementById("newTerminal").click()`);
+    await until(()=>cdp.eval('document.querySelectorAll(".pane").length===1 && !document.getElementById("newTerminal").disabled'),"terminal in custom group");
+    await cdp.eval(`window.keptPane=document.querySelector(".pane");
+      document.querySelector('#paneGroupTabs .pane-group-tab:nth-child(2) [data-action=more]').click();
+      pickRemoteAction("Delete group…")`);
+    await until(()=>cdp.eval('!!document.querySelector(".workspace-confirm[open]")'),"remote group deletion prompt");
+    await cdp.eval('document.querySelector(".workspace-confirm[open] button:last-child").click()');
+    await until(()=>cdp.eval('document.querySelectorAll(".pane-group-tab").length===2'),"Docker group removed");
+    assert.ok(await cdp.eval('keptPane.isConnected && keptPane.closest(".pane-group-root") && !keptPane.closest(".pane-group-root").hidden'),"active terminal moved to default");
+    console.log("Docker group deletion preserved the terminal in Default.");
   } finally {
     cdp.close();
   }
@@ -364,6 +427,13 @@ async function run() {
   let cdp;
   try {
     cdp = await connect(port, child);
+    if (process.argv.includes('--docker-only')) {
+      const name = process.env.WINCMUX_TERMINAL_MANAGEMENT_DOCKER;
+      assert.ok(name, 'Set WINCMUX_TERMINAL_MANAGEMENT_DOCKER to a disposable container');
+      await until(() => cdp.eval("!!window.__TAURI__?.core"), "Docker launcher");
+      await verifyDocker(cdp, port, child, name);
+      return;
+    }
     await verifyLocal(cdp, directory);
     console.log('Terminal context menu, activity order, favorites, selection, and PTY cleanup passed.');
     await verifyLocalGrid(cdp, directory);

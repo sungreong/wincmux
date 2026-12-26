@@ -75,7 +75,7 @@
 }
 /* One framed surface split like a Finder window: saved list on the left, form on the right. */
 #setup .setup-grid {
-  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  grid-template-columns: clamp(230px, 34%, 310px) minmax(0, 1fr);
   gap: 0;
   overflow: hidden;
   background: var(--surface-panel);
@@ -114,6 +114,8 @@
   border: 0;
   overflow-wrap: anywhere;
 }
+#setup #profileFilter { width: calc(100% - 16px); margin: 0 8px 8px; }
+#setup #profiles li[hidden], #setup [hidden], #authProgress[hidden] { display: none; }
 #setup #profiles {
   gap: 1px;
   max-height: min(60vh, 520px);
@@ -128,6 +130,7 @@
 #setup #profiles li:hover { background: color-mix(in srgb, var(--surface-hover) 55%, transparent); }
 #setup #profiles button[data-name] {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: 1px;
   min-height: 40px;
@@ -189,7 +192,7 @@
 }
 #setup .connection-modes button {
   flex: 1 1 auto;
-  min-height: 26px;
+  min-height: var(--form-control-height);
   padding: 2px 12px;
   color: var(--text-secondary);
   background: transparent;
@@ -232,7 +235,7 @@
 }
 #setup #aliasHint:empty { display: none; }
 #setup .form-row { grid-template-columns: minmax(0, 1fr) minmax(88px, 120px); gap: var(--space-3); }
-#setup .form-row label { min-width: 0; }
+#setup .form-row label { min-width: 0; margin-bottom: 0; }
 #setup .form-row label input { margin: var(--space-1) 0 var(--space-3); }
 
 /* Actions: primary first and widest, test next, alias save as a quiet trailing link. */
@@ -377,6 +380,28 @@
 .workspace-start #workspaceStart svg { width: 16px; height: 16px; }
 
 /* ---------- Narrow widths ---------- */
+@media (min-width: 721px) {
+  #setup #manual:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    column-gap: var(--space-3);
+    align-items: end;
+  }
+  #setup #manual label[for=host] { grid-area: 1 / 1; }
+  #setup #manual #host { grid-area: 2 / 1; }
+  #setup #manual .form-row input { margin-top: var(--space-1); }
+  #setup #manual .form-row { grid-area: 1 / 2 / 3 / 3; grid-template-columns: minmax(0,1fr) 82px; }
+  #setup #manual :is(label[for=identity],.key-picker) { grid-column: 1 / -1; }
+}
+@media (max-height: 620px) {
+  #setup { padding-block: 10px 12px; }
+  #setup .setup-heading { margin-bottom: 8px; }
+  #setup #connectionForm { padding: 12px 16px; }
+  #setup #connectionForm h2 { margin-bottom: 6px; }
+  #setup #connectionForm > input:not([type=checkbox]), #setup #manual input:not(#identity), #setup .connection-modes { margin-bottom: 8px; }
+  #setup .connection-actions { margin-top: 2px; padding-top: 8px; }
+  #setup #profiles { max-height: 48vh; }
+}
 @media (max-width: 720px) {
   #setup { padding: var(--space-5) var(--space-3) var(--space-4); }
   #setup .setup-grid { grid-template-columns: minmax(0, 1fr); }
@@ -385,9 +410,9 @@
   #setup #connectionForm { padding: var(--space-4); }
 }
 @media (max-width: 420px) {
-  #setup .form-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  #setup .form-row { grid-template-columns: minmax(0, 1fr) 80px; gap: 8px; }
   #setup .connection-modes { display: flex; }
-  #setup .connection-actions > button:not([hidden]) { flex: 1 1 100%; }
+  #setup .connection-actions > button:not([hidden]) { flex: 1 1 auto; }
   #setup #registerAlias { margin-inline-start: 0; }
   :is(#authDialog, #registerDialog) footer > button { flex: 1 1 auto; }
 }

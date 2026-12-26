@@ -7,11 +7,21 @@ window.wincmuxViewerFilters = function(form, fields, extensions, scopeName) {
     summary.className = "viewer-filter-summary";
     form.append(summary);
   }
+  const active = document.activeElement;
+  const index = [...summary.children].indexOf(active);
+  const previousKey = active?.dataset.filterKey;
   summary.replaceChildren();
   function chip(label, reset) {
     const chip = document.createElement("button");
     chip.type = "button";
-    chip.textContent = label + " ×";
+    chip.dataset.filterKey = label;
+    chip.dataset.i18nIgnore = "";
+    chip.title = t("Remove filter") + " · " + label;
+    chip.setAttribute("aria-label", chip.title);
+    const mark = document.createElement("span");
+    mark.setAttribute("aria-hidden","true");
+    mark.textContent = " ×";
+    chip.append(label,mark);
     chip.onclick = () => { reset(); form.requestSubmit(); };
     summary.append(chip);
   }
@@ -24,5 +34,11 @@ window.wincmuxViewerFilters = function(form, fields, extensions, scopeName) {
     fields.scope.checked=false; fields.scope.dispatchEvent(new Event("change"));
   });
   for(const ext of extensions.values()) chip("."+ext,()=>extensions.remove(ext));
+  if (index >= 0) {
+    const buttons = [...summary.children];
+    const target = buttons.find(button=>button.dataset.filterKey===previousKey)
+      ?? buttons[Math.min(index,buttons.length-1)] ?? form.querySelector("#viewerSearchInput,#search");
+    target?.focus();
+  }
   return summary.childElementCount;
 };

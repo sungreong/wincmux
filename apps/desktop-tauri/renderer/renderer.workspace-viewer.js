@@ -644,10 +644,11 @@
     if (viewer.selectedElement !== item.element) {
       viewer.selectedElement?.classList.remove("selected");
       viewer.selectedElement?.removeAttribute("aria-selected");
+      viewer.selectedElement?.removeAttribute("aria-current");
     }
     viewer.selectedElement = item.element || null;
     item.element?.classList.add("selected");
-    item.element?.setAttribute("aria-selected", "true");
+    item.element?.setAttribute(item.element.getAttribute("role") === "treeitem" ? "aria-selected" : "aria-current", "true");
     if (viewer.tab === "files" && item.directory) { viewer.searchFolder = item.relativePath || null; updateScope(); }
     updateActions();
     if (item.directory) {
@@ -736,6 +737,8 @@
     const button = document.createElement("button");
     button.type = "button";
     button.className = "workspace-viewer-row";
+    button.setAttribute("role", "treeitem");
+    button.setAttribute("aria-level", String(depth + (savedMode() ? 1 : 0)));
     if (item.directory) button.classList.toggle("is-saved", saved.has(item.relativePath));
     button.style.paddingLeft = `${8 + depth * 15}px`;
     button.style.setProperty("--tree-depth", String(depth));
@@ -875,7 +878,10 @@
         button.viewerItem = { ...item, element: button };
         hiddenFolders.bind(button, item.relativePath, false);
         button.addEventListener("click", () => select(button.viewerItem));
-        tree.append(button);
+        const resultRow = document.createElement("div");
+        resultRow.setAttribute("role", "listitem");
+        resultRow.append(button);
+        tree.append(resultRow);
       }
       restoreSelection(previous, tree);
       tree.scrollTop = scroll;
@@ -1090,6 +1096,8 @@
           const toggle = document.createElement("button");
           toggle.type = "button";
           toggle.className = "viewer-saved-toggle";
+          toggle.setAttribute("role", "treeitem");
+          toggle.setAttribute("aria-level", "1");
           hiddenFolders.bind(toggle, path);
           toggle.title = path;
           toggle.setAttribute("aria-expanded", String(!children.hidden));
@@ -1579,16 +1587,35 @@
     $v("viewerPasteFile").addEventListener("click", () => pasteFile(viewer.selected.relativePath).catch(showError));
     window.wincmuxViewerPanel.bindViewerWidth($v("workspaceContent"), $v("workspaceViewer"), $v("workspaceViewerResize"), () => globalThis.fitAllPanes?.());
     const innerSplitter = $v("viewerInnerResize");
-    innerSplitter.addEventListener("pointerdown", (event) => {
+    const main = $v("viewerMain");
+    const sidebar = main.querySelector(".workspace-viewer-sidebar");
+    const maxWidth = () => Math.max(140, main.clientWidth - 180);
+    const resizeList = width => {
+      const next = Math.max(140, Math.min(width, maxWidth()));
+      main.style.setProperty("--viewer-nav-width", next + "px");
+    };
+    const sizes = new ResizeObserver(() => {
+      if (!sidebar.clientWidth) return;
+      innerSplitter.setAttribute("aria-valuemin", "140");
+      innerSplitter.setAttribute("aria-valuemax", String(maxWidth()));
+      innerSplitter.setAttribute("aria-valuenow", String(sidebar.offsetWidth));
+    });
+    sizes.observe(main);
+    sizes.observe(sidebar);
+    innerSplitter.addEventListener("keydown", event => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const width = sidebar.offsetWidth;
+      const next = { ArrowLeft: width - 16, ArrowRight: width + 16, Home: 140, End: maxWidth() }[event.key];
+      if (typeof next !== "number") return;
+      event.preventDefault();
+      event.stopPropagation();
+      resizeList(next);
+    });
+    innerSplitter.addEventListener("pointerdown", event => {
       innerSplitter.setPointerCapture(event.pointerId);
-      const move = (ev) => {
-        const rect = $v("viewerMain").getBoundingClientRect();
-        const width = Math.max(140, Math.min(ev.clientX - rect.left, rect.width - 180));
-        $v("viewerMain").style.setProperty("--viewer-nav-width", `${width}px`);
-      };
-      const end = () => { innerSplitter.removeEventListener("pointermove", move); innerSplitter.removeEventListener("pointerup", end); };
+      const move = ev => resizeList(ev.clientX - main.getBoundingClientRect().left);
       innerSplitter.addEventListener("pointermove", move);
-      innerSplitter.addEventListener("pointerup", end);
+      innerSplitter.addEventListener("lostpointercapture", () => innerSplitter.removeEventListener("pointermove", move), {once:true});
     });
   }
 

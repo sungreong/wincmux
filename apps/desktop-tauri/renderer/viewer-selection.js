@@ -1,7 +1,7 @@
 "use strict";
 
-window.wincmuxViewerSelection = (area, context) => {
-  const bar = document.getElementById("viewerFindBar");
+window.wincmuxViewerSelection = (area, context, bar = document.getElementById("viewerFindBar")) => {
+  const events = new AbortController();
   const t = key => window.wincmuxI18n.t(key);
   const controls = document.createElement("div");
   controls.className = "viewer-selection-actions";
@@ -26,11 +26,17 @@ window.wincmuxViewerSelection = (area, context) => {
 
   function read() {
     const selected = window.getSelection();
-    if (!selected || selected.isCollapsed || selected.rangeCount !== 1 || bar.hidden) return;
+    if (!selected || selected.isCollapsed || selected.rangeCount !== 1) return;
     const range = selected.getRangeAt(0);
     if (!area.contains(range.commonAncestorContainer)) return;
     const file = context();
     if (!file) return;
+    const doc = area.querySelector(".workspace-viewer-markdown");
+    if (doc?.contains(range.commonAncestorContainer)) {
+      const raw = selected.toString();
+      if (raw) return {file, raw, current:()=>file.current() && area.contains(doc)};
+    }
+    if (bar.hidden) return;
     const {lines} = file;
     const start = point(lines, range.startContainer, range.startOffset);
     const end = point(lines, range.endContainer, range.endOffset);
@@ -82,15 +88,18 @@ window.wincmuxViewerSelection = (area, context) => {
   document.addEventListener("selectionchange", () => {
     if (controls.contains(document.activeElement) && window.getSelection()?.isCollapsed) return;
     selection = read();
+    const parent = bar.hidden ? document.getElementById("markdownToggle")?.parentElement : bar;
+    if (selection && parent && controls.parentElement !== parent) parent.append(controls);
     controls.hidden = !selection;
-  });
+  }, {signal:events.signal});
   document.addEventListener("keydown", event => {
     if (event.key !== "Tab" || event.shiftKey || !selection || !selection.current() ||
         !(area.contains(event.target) || event.target === document.body)) return;
     event.preventDefault();
     copy.focus();
-  });
+  }, {signal:events.signal});
   controls.addEventListener("focusout", event => {
     if (!controls.contains(event.relatedTarget) && window.getSelection()?.isCollapsed) clear();
   });
+  return () => { events.abort(); controls.remove(); };
 };

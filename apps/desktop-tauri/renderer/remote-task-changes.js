@@ -44,6 +44,7 @@
   start.title = t("훅으로 요청을 인식하지 못하는 터미널에서 직접 시작과 종료를 표시합니다.");
   const reload = button("remote-task-reload", "새로 고침", () => void load());
   const close = button("remote-task-close", "×", () => dialog.close());
+  close.innerHTML = paneIcon.close;
   close.setAttribute("aria-label", t("닫기"));
   const head = node("header", "remote-task-head");
   head.append(title, where, toggle, titleInput, start, reload, close);

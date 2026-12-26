@@ -36,6 +36,47 @@ async function run() {
         await until(()=>cdp.eval('location.href==='+JSON.stringify(url)+' && document.readyState==="complete" && !!window.wincmuxBindViewerFilters').catch(()=>false),mode+' load');
       }
       await checkWindow();
+      if(remote){
+        const checkRemoteSize = async (width,height) => {
+          const frame=document.createElement("iframe");
+          frame.style.cssText="position:fixed;inset:0;border:0;width:"+width+"px;height:"+height+"px";
+          const loaded=new Promise(resolve=>frame.onload=resolve);
+          const styles=[...document.querySelectorAll('link[rel="stylesheet"]')].map(link=>link.outerHTML).join("");
+          const layout=document.body.cloneNode(true);
+          layout.querySelectorAll("script,iframe").forEach(node=>node.remove());
+          frame.srcdoc="<!doctype html>"+styles+layout.outerHTML;
+          document.body.append(frame);
+          try{
+            await loaded;
+            const doc=frame.contentDocument, id=key=>doc.getElementById(key);
+            id("setup").hidden=true;
+            doc.body.classList.toggle("workspace-child",width===400);
+            id("workspaceSidebar").hidden=width===400;
+            for(const key of ["workspace","workArea","remoteViewer","remoteViewerResize"])id(key).hidden=false;
+            const panes=id("panes"), area=id("workArea");
+            panes.innerHTML='<div class="pane-split"><div class="pane"></div><div class="pane-split-divider"></div><div class="pane"></div></div>';
+            const action=doc.createElement("button");
+            action.textContent="…";
+            action.style.alignSelf="flex-end";
+            panes.querySelector(".pane:last-child").append(action);
+            const reachable=el=>{
+              el.focus();
+              const rect=el.getBoundingClientRect();
+              const hit=doc.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+              return doc.activeElement===el && el.contains(hit);
+            };
+            area.scrollTop=area.scrollHeight;
+            const viewer=id("remoteViewer").getBoundingClientRect().bottom<=height+1 && reachable(id("closeRemoteViewer"));
+            panes.scrollLeft=panes.scrollWidth;
+            const reach=reachable(action) && panes.querySelector(".pane:last-child").getBoundingClientRect().right<=panes.getBoundingClientRect().right+1;
+            return {height:panes.clientHeight,reach,viewer};
+          }finally{frame.remove();}
+        };
+        for(const size of [[400,280],[780,550],[800,550]]){
+          const stats=await cdp.eval("("+checkRemoteSize+")("+size.join(",")+")");
+          assert(stats.height>0 && stats.reach && stats.viewer,mode+" "+size+" "+JSON.stringify(stats));
+        }
+      }
       const setup = (remote,width,language) => {
         const id = name => document.getElementById(name);
         window.wincmuxI18n.setLanguage(language);
@@ -67,13 +108,37 @@ async function run() {
         }).map(el=>el.id||el.tagName);
         const v=menu.closest('section').getBoundingClientRect();
         const find=document.querySelector('#viewerFindBar');
-        const splitArrows=find && Math.abs(find.querySelector('button').getBoundingClientRect().y-find.querySelector('button:last-child').getBoundingClientRect().y)>1;
+        const splitArrows=find && Math.abs(find.querySelector('#viewerFindPrevious').getBoundingClientRect().y-find.querySelector('#viewerFindNext').getBoundingClientRect().y)>1;
         return {id:menu.id,x:b.x,y:b.y,w:b.width,h:b.height,clipped,overflow:menu.scrollWidth-menu.clientWidth,splitArrows,
           fitsViewer:b.left>=v.left-1 && b.right<=v.right+1,
           inside:b.left>=0 && b.top>=0 && b.right<=innerWidth+1 && b.bottom<=innerHeight+1 && b.width>0 && b.height>0};
       };
-      for(const lang of ['ko','en']) for(const width of [320,524,760]) {
+      for(const lang of ['ko','en']) for(const width of (remote?[300,320,524,760]:[320,524,760])) {
         await cdp.eval('('+setup+')('+[remote,width,JSON.stringify(lang)].join(',')+')');
+        if(remote){
+          const headerFits=await cdp.eval(`(()=>{
+            const bar=document.querySelector("#remoteViewer > header").getBoundingClientRect();
+            return [".remote-task-open","#closeRemoteViewer"].every(selector=>{
+              const box=document.querySelector(selector)?.getBoundingClientRect();
+              return box?.width>0 && box.left>=bar.left && box.right<=bar.right+1 &&
+                box.top>=bar.top && box.bottom<=bar.bottom+1;
+            });
+          })()`);
+          assert(headerFits,mode+" "+lang+" "+width+" viewer header buttons");
+        }
+        const folders=await cdp.eval(`(()=>{
+          const commands=document.querySelector('.viewer-folder-commands');
+          const summary=commands.querySelector('summary');
+          const hidden=commands.closest('[hidden]');
+          if(hidden)hidden.hidden=false;
+          summary.click();
+          const rect=commands.getBoundingClientRect();
+          const opened=commands.open && rect.width>0 && commands.scrollWidth<=commands.clientWidth+1;
+          summary.click();
+          if(hidden)hidden.hidden=true;
+          return {opened,closed:!commands.open,width:rect.width};
+        })()`);
+        assert(folders.opened && folders.closed,mode+" "+width+" folder commands "+JSON.stringify(folders));
         for(const selector of ['.preview-settings',remote?'#searchOptionsToggle':'#viewerSearchOptionsToggle',remote?'#remoteCopyOptions':'#viewerCopyOptions']){
           await cdp.eval('document.querySelector('+JSON.stringify(selector)+').click()');
           await new Promise(resolve=>setTimeout(resolve,100));
@@ -106,7 +171,7 @@ async function run() {
       await cdp.request('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
       await until(()=>cdp.eval('!document.querySelector(":popover-open")'),mode+' Escape closes menu');
       await checkWindow();
-      console.log(mode+' passed 18 popup checks, live resize, upward placement and Escape');
+      console.log(mode+' passed popup checks, live resize, upward placement and Escape');
     }
   } finally {
     cdp?.close();

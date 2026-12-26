@@ -465,6 +465,22 @@ async function run() {
           await page.request('Emulation.clearDeviceMetricsOverride');
         }
         await verifyHiddenWindow(page,mode);
+        if (mode === 'ssh') {
+          await until(()=>page.eval('!document.querySelector("#testConnect").disabled && !!document.querySelector("#aliasHint")?.textContent'),"SSH form ready");
+          await page.eval(`(()=>{
+            const el=id=>document.getElementById(id);
+            el("newSshMode").click();
+            el("host").value="127.0.0.1";
+            el("user").value="fixture";
+            el("port").value="0";
+            el("testConnect").focus();
+            el("connectionForm").dispatchEvent(new SubmitEvent("submit",{submitter:el("testConnect"),cancelable:true}));
+            el("host").focus();
+          })()`);
+          await until(()=>page.eval('document.querySelector("#connectFeedback").dataset.tone==="error"'),"invalid port feedback");
+          await page.eval('new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))');
+          assert.ok(await page.eval('document.activeElement.id==="host" && document.querySelector("#emptyProfiles").getAttribute("role")==="status"'),"retry preserves host editing");
+        }
         if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
           fs.mkdirSync(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR,{recursive:true});
           const shot = await page.request('Page.captureScreenshot',{format:'png',fromSurface:true});

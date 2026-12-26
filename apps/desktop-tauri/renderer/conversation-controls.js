@@ -11,6 +11,17 @@ window.wincmuxConversationControls = ({dialog, list, info, search, provider, fro
     if (Number.isNaN(date.getTime())) return '';
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
+  // The dates stay as entered; a reversed range explains why the list is empty. The same day is valid.
+  info.id ||= 'conversationInfo';
+  info.setAttribute('role', 'status');
+  function reversedDates() {
+    const reversed = Boolean(fromDate.value && toDate.value && fromDate.value > toDate.value);
+    for (const control of [fromDate, toDate]) {
+      control.setAttribute('aria-invalid', String(reversed));
+      control.setAttribute('aria-describedby', reversed ? info.id : '');
+    }
+    return reversed;
+  }
   const timeValue = item => Number.isFinite(item.updated_at) ? item.updated_at : 0;
   const newestFirst = (a, b) => timeValue(b) - timeValue(a) || itemKey(a).localeCompare(itemKey(b));
   function compareConversations(a, b) {
@@ -44,7 +55,8 @@ window.wincmuxConversationControls = ({dialog, list, info, search, provider, fro
     page = Math.min(page, pages);
     const start = (page - 1) * size;
     const hiddenCount = items.filter(item => marked(item, 'hidden')).length;
-    info.textContent = `${visible.length}개 대화 · 숨김 ${hiddenCount}개 · 원본은 각 도구가 보관합니다.`;
+    info.textContent = reversedDates() ? window.wincmuxI18n.t('End date must be on or after the start date.')
+      : `${visible.length}개 대화 · 숨김 ${hiddenCount}개 · 원본은 각 도구가 보관합니다.`;
     pageLabel.textContent = `${page} / ${pages} 페이지${visible.length ? ` · ${start + 1}–${Math.min(start + size, visible.length)} / ${visible.length}` : ''}`;
     previous.disabled = page <= 1; next.disabled = page >= pages;
     dialog.classList.toggle('conversation-compact', compact.checked);

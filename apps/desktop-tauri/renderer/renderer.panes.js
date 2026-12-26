@@ -718,12 +718,12 @@ function overlayShellArgs(shellCmd, commandText) {
 }
 
 async function startShellCommandForPane(paneId, commandText, options = {}) {
-  const ws = selectedWorkspace();
+  const ws = options.launchWorkspace ?? selectedWorkspace();
   const provider = workspaceHookProvider(commandText);
   const selected = {...(options.accountProfiles ?? (ws?.id ? window.wincmuxLocalAccounts?.selection(ws.id) : undefined))};
   if (provider !== "cursor-agent") delete selected["cursor-agent"];
   if (provider && ws?.id && !options.silent && !options.accountAuth) {
-    commandText = await window.wincmuxHookRegistration.prepareLocal(paneId, ws, provider, commandText, selected);
+    commandText = await window.wincmuxHookRegistration.prepareLocal(paneId, ws, provider, commandText, selected, options.installInNewPane);
     if (!commandText) return null;
     const choice = await window.wincmuxHookRegistration.promptForLaunch(ws, provider);
     if (choice === 'cancel') {
@@ -750,7 +750,8 @@ async function startShellCommandForPane(paneId, commandText, options = {}) {
     for (const shell of shells) {
       if (options.workspaceId && state.selectedWorkspaceId !== options.workspaceId) throw new Error("프로젝트가 변경되었습니다.");
       try {
-        return await paneHandlers.startSessionForPane(paneId, {
+        const start = options.startInNewPane ?? ((id, launch) => paneHandlers.startSessionForPane(id, launch));
+        return await start(paneId, {
           force: options.force !== false,
           cmd: shell,
           args: profileShell ? ["-NoProfile", ...overlayShellArgs(shell, commandText)] : overlayShellArgs(shell, commandText),
@@ -1068,21 +1069,7 @@ async function renderPaneOverlayRecentSessions(view, mode) {
       });
       recentEl.appendChild(row);
     }
-    const form = document.createElement("form");
-    form.className = "pane-terminal-overlay-command";
-    form.innerHTML = '<input class="pane-terminal-overlay-command-input" placeholder="claude / codex / pwsh" /><button class="pane-terminal-overlay-command-run" type="submit">Run</button>';
-    const run = form.querySelector("button");
-    run.disabled=true;
-    form.oninput=()=>{run.disabled=!form.querySelector("input").value.trim();};
-    form.addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const input = form.querySelector("input");
-      const command = input?.value?.trim();
-      if (!command) {
-        input?.focus();
-        return;
-      }
+    const form = window.wincmuxLaunchProfiles.commandForm(command=>{
       setPaneOverlay(view, "starting", "Starting session...", command);
       runOverlayCommand(view, command).catch((err) => {
         setStatus(String(err?.message ?? err), true);
@@ -1149,7 +1136,7 @@ function markPaneDetached(view, detail = "Terminal process is no longer attached
     meta.statusEl.dataset.connection = "detached";
     meta.statusEl.title = detail;
     meta.startBtn.dataset.fullLabel = "Restart";
-    meta.closeBtn.disabled = false;
+    meta.menuCloseSession.disabled = meta.closeBtn.disabled = false;
   }
 }
 
@@ -1395,7 +1382,7 @@ function normalizePaneSessions() {
     // Only clean up entries belonging to the CURRENT workspace's panes.
     // paneIds not in leafIds belong to other workspaces — preserve them for workspace-switch cache.
     if (!leafIds.has(paneId)) continue;
-    if (sid && (!running.has(sid) || hiddenSessions.has(sid))) {
+    if (sid && (hiddenSessions.has(sid) || (!running.has(sid) && !state.pendingSessionBindings?.has(sid)))) {
       paneWarn("[normalize] DELETING pane session:", paneId.slice(0,8), "->", sid?.slice(0,8), "reason: running=", running.has(sid), "hidden=", hiddenSessions.has(sid));
       clearPromptDetectorSession(sid);
       delete state.paneSessions[paneId];
@@ -2015,6 +2002,20 @@ function positionPaneOverflowMenu(paneId) {
   menu.style.left = `${Math.round(position.left)}px`;
   menu.style.top = `${Math.round(position.top)}px`;
   menu.style.visibility = "";
+  menu.style.scrollPaddingTop = `${(meta.menuHeading?.offsetHeight ?? 36) + 4}px`;
+}
+
+// The header drops its unread badge when narrow, so More always carries the exact count.
+function syncPaneMenuContext(paneId, unreadCount) {
+  const meta = state.paneMeta.get(paneId);
+  if (!meta?.menuHeading) return;
+  const count = Number(unreadCount) || 0;
+  const text = count > 0 ? window.wincmuxI18n.t(`${count} unread notifications`) : "";
+  meta.menuUnreadCount = count;
+  if (meta.menuContextText === text) return;
+  meta.menuContextText = text;
+  window.wincmuxPaneHeader.setMenuContext(meta.menuHeading, meta.actionsOverflowBtn, text);
+  if (paneOverflowOpenPaneId === paneId) positionPaneOverflowMenu(paneId);
 }
 
 function closePaneOverflowMenus(exceptPaneId = null) {
@@ -2062,7 +2063,8 @@ function togglePaneOverflowMenu(paneId, forceOpen = null) {
   meta.actionsOverflowBtn.setAttribute("aria-expanded", "true");
   paneOverflowOpenPaneId = paneId;
   positionPaneOverflowMenu(paneId);
-  meta.actionsOverflowMenu.querySelector("button:enabled")?.focus({ preventScroll: true });
+  meta.actionsOverflowMenu.scrollTop = 0;
+  meta.actionsOverflowMenu.querySelector(".pane-btn:enabled")?.focus({ preventScroll: true });
   return true;
 }
 
@@ -2140,6 +2142,9 @@ function updatePaneActionLayout(paneId) {
   for (const button of allActionButtons) {
     if (primarySet.has(button)) {
       meta.actionsPrimary.appendChild(button);
+      // Keep closing discoverable even when the shortcut is pinned.
+      if (button === meta.closePaneBtn) meta.actionsOverflowMenu.appendChild(meta.menuClosePane);
+      if (button === meta.closeBtn) meta.actionsOverflowMenu.appendChild(meta.menuCloseSession);
       continue;
     }
     meta.actionsOverflowMenu.appendChild(button);
@@ -2149,12 +2154,6 @@ function updatePaneActionLayout(paneId) {
   if (meta.pinSettingsBtn) {
     meta.actionsOverflowMenu.appendChild(meta.pinSettingsBtn);
   }
-  if (focused instanceof HTMLElement && focused !== document.body && document.activeElement !== focused
-    && (meta.actionsPrimary.contains(focused) || meta.actionsOverflowMenu.contains(focused))) {
-    const target = focused.getClientRects().length ? focused : meta.actionsOverflowBtn;
-    target?.focus({ preventScroll: true });
-  }
-
   if (meta.autoResizeBtn) {
     const autoLabel = autoEnabled ? "Compact On" : "Compact Off";
     const shortcut = meta.autoResizeBtn.dataset.shortcut ?? "";
@@ -2166,9 +2165,21 @@ function updatePaneActionLayout(paneId) {
     meta.actionsOverflowMenu.prepend(meta.autoResizeBtn);
   }
 
+  // Reuse the heading so its close button and context survive a layout change.
+  meta.menuHeading ??= headerApi.menuHeading(() => {
+    closePaneOverflowMenus(null);
+    meta.actionsOverflowBtn.focus({preventScroll:true});
+  });
+  meta.actionsOverflowMenu.prepend(meta.menuHeading);
   // 더보기는 설정 항목이 있으므로 항상 헤더에 남긴다.
   meta.actionsOverflowWrap.hidden = false;
   meta.actionsPrimary.appendChild(meta.actionsOverflowWrap);
+  // Restore after every node is back, including the heading and More itself.
+  if (focused instanceof HTMLElement && focused !== document.body && document.activeElement !== focused
+    && (meta.actionsPrimary.contains(focused) || meta.actionsOverflowMenu.contains(focused))) {
+    const target = focused.getClientRects().length ? focused : meta.actionsOverflowBtn;
+    target?.focus({ preventScroll: true });
+  }
 
   if (paneOverflowOpenPaneId === paneId && meta.actionsOverflowMenu.classList.contains("open")) {
     window.requestAnimationFrame(() => positionPaneOverflowMenu(paneId));
@@ -3046,7 +3057,8 @@ function bindTerminalPrompt() {
         standalone:requestProvider ? standalone : null,
         queue:waiting.dataset.sessionId===view.sessionId ? waiting : null,
         schedule:time=>submitPrompt(send,time),
-        submit: action=>submitPrompt(action==="insert"?insert:send)};
+        terminalActions:true,
+        submit: action=>submitPrompt(action==="insert"?insert:action==="singleLine"?insertSingleLine:send)};
     }
   });
 }
@@ -3395,9 +3407,10 @@ function createPaneLeaf(node, hosts) {
     openSessionPicker(paneId, sessionPickerBtn);
   }, "pane-btn", paneIcon.sessions, "Menu");
   sessionPickerBtn.className = "pane-btn session-picker-btn";
-  const closeBtn = makeBtn("Close Session", "Close session (pane stays open)", (ev) => {
+  const closeBtn = makeBtn("Close session (pane stays open)", "Close session (pane stays open)", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
+    closePaneOverflowMenus(null);
     paneHandlers.closeSessionForPane(paneId).catch((err) => setStatus(String(err), true));
   }, "pane-btn", paneIcon.closeSession, "Ctrl+Alt+R");
   const movePaneBtn = sharedButton("movePane", "Move this pane to another position", (ev) => {
@@ -3409,8 +3422,12 @@ function createPaneLeaf(node, hosts) {
   const closePaneBtn = sharedButton("closePane", "Close pane and end its running session", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
+    closePaneOverflowMenus(null);
     paneHandlers.closePane(paneId).catch((err) => setStatus(String(err), true));
   }, "pane-btn pane-btn-danger");
+  const menuClosePane = sharedButton("closePane", closePaneBtn.title, () => closePaneBtn.click(), "pane-btn pane-btn-danger");
+  const menuCloseSession = makeBtn("Close session (pane stays open)", closeBtn.title,
+    () => closeBtn.click(), "pane-btn", paneIcon.closeSession, "Ctrl+Alt+R");
   const hidePaneBtn = sharedButton("hidePane", "Hide this pane without ending session", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
@@ -3489,6 +3506,9 @@ function createPaneLeaf(node, hosts) {
       for (const id of state.paneCards.keys()) {
         updatePaneActionLayout(id);
       }
+    });
+    window.addEventListener("wincmux:languagechange", () => {
+      for (const [id, meta] of state.paneMeta) syncPaneMenuContext(id, meta.menuUnreadCount);
     });
   }
   if (!paneOverflowPositionBound) {
@@ -3609,6 +3629,8 @@ function createPaneLeaf(node, hosts) {
     closeBtn,
     movePaneBtn,
     closePaneBtn,
+    menuClosePane,
+    menuCloseSession,
     hidePaneBtn,
     searchBtn,
     fontDownBtn,
@@ -3889,6 +3911,7 @@ function createPaneView(paneId, host) {
       }
       if (key === "q") {
         ev.preventDefault();
+        closePaneOverflowMenus(null);
         paneHandlers.closePane(paneId).catch((err) => setStatus(String(err), true));
         return false;
       }
@@ -4190,6 +4213,7 @@ function refreshPaneBindings() {
     let sessionId = state.paneSessions[paneId] ?? null;
 
     if (sessionId && !runningMap.has(sessionId)) {
+      if (state.pendingSessionBindings?.has(sessionId)) continue;
       // Only clear if the session is not in the DB at all (truly gone),
       // not merely absent from runningSessions yet (could be newly starting).
       // runningSessions() reflects state.sessions which may lag behind session.run.
@@ -4221,10 +4245,16 @@ function refreshPaneBindings() {
         meta.statusEl.title = binding.statusTitle;
         meta.statusEl.dataset.connection = sessionId ? "running" : dormant?.spawn_cmd ? "dormant" : "idle";
         meta.startBtn.dataset.fullLabel = binding.startLabel;
-        meta.closeBtn.disabled = binding.closeDisabled;
+        meta.menuCloseSession.disabled = meta.closeBtn.disabled = binding.closeDisabled;
         meta.fontDownBtn.disabled = fontSize <= PANE_FONT_LIMITS.min;
         meta.fontUpBtn.disabled = fontSize >= PANE_FONT_LIMITS.max;
-        meta.closePaneBtn.disabled = leafCount <= 1;
+        meta.menuClosePane.disabled = meta.closePaneBtn.disabled = leafCount <= 1;
+        meta.menuClosePane.title = meta.closePaneBtn.title = window.wincmuxI18n.t(leafCount <= 1
+          ? "At least one pane must remain open." : "Close pane and end its running session");
+        for (const btn of [meta.menuClosePane,meta.closePaneBtn]) {
+          btn.querySelector(".pane-btn-label").textContent = window.wincmuxI18n.t(
+            leafCount <= 1 ? "Last terminal must stay open" : "Close Pane");
+        }
         meta.hidePaneBtn.disabled = leafCount <= 1;
         meta.unreadBadgeEl.hidden = unreadCount <= 0;
         meta.unreadBadgeEl.textContent = binding.unreadText;
@@ -4247,6 +4277,7 @@ function refreshPaneBindings() {
     if (shouldUpdateBinding) {
       updatePaneActionLayout(paneId);
     }
+    syncPaneMenuContext(paneId, unreadCount);
 
     if (view && shouldUpdateBinding) {
       applyPaneFontToView(paneId, fontSize);

@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="./vendor/highlight/github-dark.min.css">
   <link rel="stylesheet" href="./design-tokens.css">
   <link rel="stylesheet" href="./ssh-workspace.css">
+  <link rel="stylesheet" href="./quick-commands.css">
   <link rel="stylesheet" href="./viewer-extension-filter.css">
   <link rel="stylesheet" href="./viewer-folder-picker.css">
   <link rel="stylesheet" href="./agent-command-picker.css">
@@ -54,6 +55,7 @@
         <header class="saved-heading">
           <h2 id="savedTitle">저장한 연결</h2>
         </header>
+        <input type="search" id="profileFilter" placeholder="저장한 연결 검색" aria-label="저장한 연결 검색" hidden>
         <p id="emptyProfiles" class="empty-profiles">연결한 서버가 여기에 표시됩니다.</p>
         <ul id="profiles" aria-labelledby="savedTitle"></ul>
       </div>
@@ -73,7 +75,7 @@
           <datalist id="aliases"></datalist>
           <p id="aliasHint"></p>
         </fieldset>
-        <fieldset id="manual">
+        <fieldset id="manual" hidden disabled>
           <label for="host">호스트</label>
           <input id="host" placeholder="서버 주소" autocomplete="off" spellcheck="false" required>
           <div class="form-row">
@@ -81,7 +83,7 @@
             <label>포트<input id="port" type="number" value="22" min="1" max="65535" required></label>
           </div>
           <label for="identity">개인 키 경로 (선택)</label>
-          <div class="key-picker"><input id="identity" placeholder="예: ~/.ssh/id_ed25519" autocomplete="off" spellcheck="false"><button type="button" id="pickKey" class="icon-control" data-icon="folder" aria-label="파일 선택" title="파일 선택"></button></div>
+          <div class="key-picker"><input id="identity" placeholder="예: ~/.ssh/id_ed25519" autocomplete="off" spellcheck="false"><button type="button" id="pickKey" class="icon-control" data-icon="folder" aria-label="개인 키 파일 선택" title="개인 키 파일 선택"></button></div>
         </fieldset>
         <label for="name">연결 이름 (선택)</label>
         <input id="name" maxlength="64" placeholder="예: 개발 서버" autocomplete="off">
@@ -115,6 +117,7 @@
             <button type="button" id="openCode" class="icon-control" data-icon="code" title="VS Code에서 열기" aria-label="VS Code에서 열기" hidden></button>
           </div>
         </div>
+        <small id="sshCodeHint" role="status" hidden></small>
       </div>
     </form>
     <section class="workspace-sidebar-section">
@@ -151,8 +154,8 @@
         <header>
           <button type="button" id="fileTab" aria-pressed="true">파일</button>
           <button type="button" id="gitTab" aria-pressed="false">Git</button>
-          <button type="button" id="refreshViewer" data-icon="sync" title="다시 불러오기" aria-label="다시 불러오기"></button>
-          <button type="button" id="closeRemoteViewer" class="viewer-close" aria-label="파일 보기 닫기" title="파일 보기 닫기">×</button>
+          <button type="button" id="refreshViewer" data-icon="sync" title="새로고침" aria-label="새로고침"></button>
+          <button type="button" id="closeRemoteViewer" class="viewer-close" aria-label="파일 보기 닫기" title="파일 보기 닫기" data-pane-icon="close"></button>
         </header>
 
         <div class="viewer-columns">
@@ -161,7 +164,7 @@
             <div class="viewer-saved-controls"><div id="location"></div><button id="savedFolderMode" class="viewer-folder-trigger" type="button" aria-haspopup="dialog">전체 폴더 ▾</button><details class="viewer-folder-commands"><summary aria-label="폴더 작업" title="폴더 작업">⋯</summary><div><button id="focusTreeFolder" type="button">이 폴더만 보기</button><button id="restoreTreeRoot" type="button">전체 트리 보기</button><button id="saveCurrentFolder" type="button" title="선택한 폴더 등록" disabled>등록</button><button id="manageHiddenFolders" type="button" aria-haspopup="dialog" title="숨긴 항목 관리">숨긴 항목</button></div></details></div><div id="savedFolderFeedback" class="viewer-saved-feedback" role="status" hidden></div>
 
             <form id="searchForm">
-          <div class="search-primary"><input id="search" aria-label="파일 이름 또는 경로 패턴" placeholder="이름 · *.py"><button type="submit">검색</button><button id="searchClear" type="button" title="검색 지우기" aria-label="검색 지우기">×</button><button id="searchOptionsToggle" type="button" aria-expanded="false" aria-controls="searchOptionsPanel">필터</button></div>
+          <div class="search-primary"><input id="search" aria-label="파일 이름 또는 경로 패턴" placeholder="이름 · *.py"><button type="submit">검색</button><button id="searchClear" type="button" title="검색 지우기" aria-label="검색 지우기" data-pane-icon="close"></button><button id="searchOptionsToggle" type="button" aria-expanded="false" aria-controls="searchOptionsPanel">필터</button></div>
 
           <div id="searchOptionsPanel" class="viewer-search-options" hidden><input id="searchContent" aria-label="파일 내용 검색" placeholder="내용 검색 · 선택 사항">
             <label class="search-scope"><input id="searchScope" type="checkbox" disabled> 선택 폴더에서 검색</label>
@@ -185,7 +188,7 @@
               </div>
               <button id="downloadRemoteFile" type="button" class="viewer-icon-button" data-viewer-icon="install" aria-label="파일 다운로드" title="파일 다운로드" hidden></button>
               <button type="button" id="markdownToggle" hidden>소스 보기</button>
-              <button class="preview-settings" type="button" popovertarget="previewSizeMenu" aria-label="미리보기 설정" title="미리보기 설정">⚙</button><div id="previewSizeMenu" class="viewer-size-menu" popover><label>미리보기 최대 크기 <select id="previewLimit" aria-label="미리보기 최대 크기" title="HTML·이미지·PDF 미리보기 최대 크기"><option value="8">8MB</option><option value="16">16MB</option><option value="32">32MB</option><option value="64">64MB</option></select></label></div>
+              <button class="preview-settings" type="button" popovertarget="previewSizeMenu" aria-label="미리보기 설정" title="미리보기 설정" data-pane-icon="settings"></button><div id="previewSizeMenu" class="viewer-size-menu" popover><label>미리보기 최대 크기 <select id="previewLimit" aria-label="미리보기 최대 크기" title="HTML·이미지·PDF 미리보기 최대 크기"><option value="8">8MB</option><option value="16">16MB</option><option value="32">32MB</option><option value="64">64MB</option></select></label></div>
               <button id="closePreview" type="button" class="viewer-icon-button" data-viewer-icon="sessions" title="목록만" aria-label="목록만"></button>
             </header>
             <div id="viewerFindBar" class="workspace-viewer-find" hidden></div>
@@ -220,12 +223,13 @@
     </footer>
   </form>
 </dialog>
-<dialog id="authDialog" aria-labelledby="authTitle">
+<dialog id="authDialog" aria-labelledby="authTitle" aria-describedby="authMessage">
   <form id="authForm">
     <h2 id="authTitle">SSH 인증</h2>
     <p id="authMessage"></p>
     <pre id="authFingerprint" hidden></pre>
     <div id="authFields"></div>
+    <p id="authProgress" role="status" hidden></p>
     <label id="rememberLabel" hidden><input type="checkbox" id="rememberPassword"> 다음 연결에 비밀번호 사용</label>
     <footer>
       <button type="button" id="authCancel">취소</button>
@@ -341,7 +345,7 @@
   <footer><button id="agentCommandManagerBtn" type="button">명령·스킬 관리</button><button id="terminalRendererClose" type="button">닫기</button></footer>
 </dialog>
 <dialog id="remoteConversationDialog" class="conversation-dialog" aria-labelledby="remoteConversationHeading">
-  <header class="conversation-header"><h2 id="remoteConversationHeading" data-conversation="heading"></h2><button type="button" data-conversation="close" aria-label="닫기">×</button></header>
+  <header class="conversation-header"><h2 id="remoteConversationHeading" data-conversation="heading"></h2><button type="button" data-conversation="close" aria-label="닫기" data-dismiss-icon title="닫기" data-pane-icon="close"></button></header>
   <div class="conversation-controls"><input type="search" data-conversation="search" aria-label="대화 검색" placeholder="제목 · 대화 ID · 폴더 검색"><select data-conversation="provider" aria-label="도구 필터"><option value="">모든 도구</option></select><button type="button" data-conversation="refresh">새로고침</button></div>
   <div class="conversation-filters"><label>시작일 <input type="date" data-conversation="from"></label><label>종료일 <input type="date" data-conversation="to"></label><select data-conversation="visibility" aria-label="숨김 상태 필터"><option value="visible">표시 중</option><option value="hidden">숨긴 대화</option><option value="all">전체</option></select><label><input type="checkbox" data-conversation="favorites"> 즐겨찾기만</label></div>
   <div class="conversation-options"><label><input type="checkbox" data-conversation="children" checked> 하위 폴더 포함</label><label><input type="checkbox" data-conversation="compact"> 간결하게</label><label>정렬 <select data-conversation="sort"><option value="newest">최근 수정순</option><option value="oldest">오래된순</option><option value="largest">파일 큰순</option><option value="smallest">파일 작은순</option></select></label><label>페이지당 <select data-conversation="size"><option value="10">10개</option><option value="20">20개</option><option value="50">50개</option></select></label></div>
@@ -392,6 +396,9 @@
 <script src="./terminal-copy.js"></script>
 <script src="./remote-terminal-clipboard.js"></script>
 <script src="./pane-header-actions.js"></script>
+<script src="./quick-presets.js"></script>
+<script src="./remote-quick.js"></script>
+<script src="./renderer.quickcmd.js"></script>
 <script src="./viewer-popovers.js"></script><script src="./viewer-media.js"></script>
 <script src="./viewer-filter-summary.js"></script>
 <script src="./viewer-extension-filter.js"></script>
@@ -409,7 +416,7 @@
     <script src="./viewer-highlighter.js"></script>
 <script src="./viewer-live.js"></script>
 <dialog id="inputAssetsDialog" aria-label="Input Assets">
-  <header><strong id="inputAssetsLocation" data-i18n-ignore></strong><button type="button" id="inputAssetsClose" title="Close" aria-label="Close">×</button></header>
+  <header><strong id="inputAssetsLocation" data-i18n-ignore></strong><button type="button" id="inputAssetsClose" data-dismiss-icon title="Close input assets" aria-label="Close input assets"></button></header>
   <div id="wsInputAssets" class="ws-input-assets" style="display:none"></div>
   <div id="inputAssetsStatus" role="status"></div>
   <input id="inputAssetsPicker" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
@@ -461,8 +468,10 @@
 <script src="./remote-directory.js"></script>
 <script src="./vendor/addon-serialize.js"></script>
 <script src="./focus-actions.js"></script>
+<script src="./window-caption.js"></script>
 <script src="./focus-host.js"></script>
 <script src="./focus-remote.js"></script>
+<script src="./workspace-tools.js"></script>
 <script src="./ssh-workspace.js"></script>
 <link rel="stylesheet" href="./remote-task-changes.css"><script src="./remote-task-changes.js"></script>
 <script src="./renderer.reminders.js"></script>

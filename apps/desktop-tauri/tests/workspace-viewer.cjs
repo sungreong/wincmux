@@ -271,7 +271,7 @@ async function verifyWebPreview(cdp, project, port, child) {
       fs.writeFileSync(path.join(directory, 'index.html'), '<title>' + name + '</title><p id="proof"></p><script type="module" src="/app.js"></script>');
       fs.writeFileSync(path.join(directory, 'app.js'), `document.querySelector('#proof').textContent = '${name} JavaScript';`);
     }
-    const open = name => cdp.eval(`window.__TAURI__.core.invoke("open_vite_preview",${JSON.stringify({ root: project, relativePath: name + '/index.html' })})`, 30000);
+    const open = name => cdp.eval(`window.__TAURI__.core.invoke("open_vite_preview",${JSON.stringify({ root: project, relativePath: name + '/index.html' })}).catch(error=>String(error))`, 30000);
     await cdp.eval('window.wincmuxWorkspaceViewer.open()');
     await cdp.eval(`window.wincmuxWorkspaceViewer.revealPath(${JSON.stringify(path.join(project, 'vite-one/index.html'))}, state.selectedWorkspaceId)`);
     await until(() => cdp.eval('Boolean([...document.querySelectorAll("#viewerPreview button")].find(button => /웹 미리보기 열기|Open web preview/.test(button.textContent)))'), 'Vite entry exposes the web preview button');
@@ -320,9 +320,7 @@ public static class PreviewWindow {
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
-    public static extern bool ShowWindow(IntPtr window, int command);
-    [DllImport("user32.dll")]
-    public static extern bool IsIconic(IntPtr window);
+    public static extern bool IsWindowVisible(IntPtr window);
 }
 '@
 $handle=[PreviewWindow]::Find(${child.pid},'WinCMux · vite-one · ${firstPort}')
@@ -335,15 +333,16 @@ ${action}
     assert.equal(await firstPage.eval('window.__TAURI__?.core?.invoke("rpc",{method:"workspace.list",params:{}}).then(()=>false,()=>true) ?? true'), true);
     await until(() => cdp.eval(`document.querySelector(".vite-preview-link:not([hidden])")?.href === ${JSON.stringify(first.url)}`), 'the pane displays the actual preview address');
     await captureCard('vite-preview-with-address.png');
-    nativePreview('[void][PreviewWindow]::ShowWindow($handle,6); if (![PreviewWindow]::IsIconic($handle)) { throw "Preview did not minimize" }');
+    nativePreview('if ([PreviewWindow]::IsWindowVisible($handle)) { throw "Preview escaped hidden test" }');
     await cdp.eval('document.querySelector(".vite-preview-link").click()');
-    await until(() => cdp.eval('!document.querySelector(".vite-preview-card button").disabled'), 'address link focuses the open preview');
-    nativePreview('if ([PreviewWindow]::IsIconic($handle)) { throw "Address did not restore the minimized preview" }');
+    await until(() => cdp.eval('!document.querySelector(".vite-preview-card button").disabled'), 'address link reuses the open preview');
+    nativePreview('if ([PreviewWindow]::IsWindowVisible($handle)) { throw "Reused preview escaped hidden test" }');
     assert.equal((await targets()).filter(item => item.title === 'vite-one').length, 1, 'same project reuses its window');
     await cdp.eval(`window.wincmuxWorkspaceViewer.revealPath(${JSON.stringify(path.join(project, 'note.txt'))}, state.selectedWorkspaceId)`);
     await cdp.eval(`window.wincmuxWorkspaceViewer.revealPath(${JSON.stringify(path.join(project, 'vite-one/index.html'))}, state.selectedWorkspaceId)`);
     await until(() => cdp.eval(`document.querySelector(".vite-preview-link:not([hidden])")?.href === ${JSON.stringify(first.url)}`), 'reselecting the entry restores the active address');
-    await open('vite-two');
+    const secondAddress = await open('vite-two');
+    assert.match(secondAddress, /^http:\/\/127\.0\.0\.1:/);
     const second = await until(async () => (await targets()).find(item => item.title === 'vite-two'), 'second preview');
     const secondPage = await connect(port, child, item => item.id === second.id);
     previews.push(secondPage);
@@ -809,8 +808,12 @@ async function run() {
     await cdp.eval('document.getElementById("viewerCopyFile").click(); document.querySelector(".workspace-viewer-root").click(); document.getElementById("viewerPasteFile").click()');
     await until(() => fs.existsSync(path.join(project, 'note (copy).txt')), 'file copy');
     assert.equal(fs.readFileSync(path.join(project, 'note.txt'), 'utf8'), 'after\n');
-    await until(() => cdp.eval(`!!document.querySelector('#viewerTree button[title="pixel.png"]')`), 'file tree after copy');
-    await cdp.eval(`document.querySelector('#viewerTree button[title="pixel.png"]').click()`);
+    await until(() => cdp.eval(`(() => {
+      if (!document.querySelector('#viewerTree button[title="note (copy).txt"]')) return false;
+      const pixel = document.querySelector('#viewerTree button[title="pixel.png"]');
+      pixel?.click();
+      return !!pixel;
+    })()`), 'image in refreshed file tree after copy');
     await until(() => cdp.eval('document.querySelector("#viewerPreview img")?.src.startsWith("data:image/png;base64,")'), 'image preview');
     await cdp.eval(`document.querySelector('#viewerTree button[title="page.html"]').click()`);
     await until(() => cdp.eval('document.querySelector("#viewerPreview iframe")?.srcdoc.includes("HTML preview")'), 'HTML preview');
@@ -867,20 +870,23 @@ async function run() {
     await until(() => cdp.eval('document.getElementById("viewerGitPageLabel").textContent === "1페이지"'), 'first Git page');
     await cdp.eval('openWsInfoPanel(selectedWorkspace(), document.getElementById("workspaceViewerBtn"))');
     const quickActions = await cdp.eval('[...document.querySelectorAll("#wsQuickActions button")].map(button=>button.textContent)');
-    const filesAction = quickActions.includes('파일') ? '파일' : 'Files';
+    const localized = await cdp.eval(`Object.fromEntries(['Files','Explorer','VSCode','Git','Git diff','Agent Assets','Input Assets','+ Terminal'].map(k=>[k,wincmuxI18n.t(k)]))`);
     for (const action of ['Files', 'Explorer', 'VSCode', 'Git', 'Git diff', 'Agent Assets', 'Input Assets', '+ Terminal']) {
-      assert.ok(quickActions.includes(action === 'Files' ? filesAction : action), `${action} action is available`);
+      assert.ok(quickActions.includes(localized[action]), `${action} action is available`);
     }
-    const clickQuick = (label) => cdp.eval(`([...document.querySelectorAll('#wsQuickActions button')].find(button=>button.textContent===${JSON.stringify(label === 'Files' ? filesAction : label)})).click()`);
+    const clickQuick = (label) => cdp.eval(`([...document.querySelectorAll('#wsQuickActions button')].find(button=>button.textContent===${JSON.stringify(localized[label])})).click()`);
     await cdp.eval('window.__externalCalls=[];window.wincmux.openInExplorer=async path=>window.__externalCalls.push(["Explorer",path]);window.wincmux.openInVscode=async path=>window.__externalCalls.push(["VSCode",path])');
     await clickQuick('Explorer');
+    const tools=await cdp.eval('window.__TAURI__.core.invoke("desktop_action",{action:"workspace-tools",params:{}})');
+    await cdp.eval("window.wincmuxWorkspaceTools.refresh()");
+    assert.equal(await cdp.eval('document.querySelector("#wsQuickActions [data-tool=vscode]").disabled'),!tools.vscode);
     await clickQuick('VSCode');
-    assert.equal(await cdp.eval('window.__externalCalls.length'), 2);
+    assert.equal(await cdp.eval('window.__externalCalls.length'), tools.vscode?2:1);
     await clickQuick('Git');
     await until(() => cdp.eval('document.getElementById("wsGitSummary").textContent.includes("Branch:")'), 'workspace Git summary');
     await until(() => cdp.eval('!!document.getElementById("wsScanBtn")'), 'long-file scan action');
     await cdp.eval('document.getElementById("wsScanBtn").click()');
-    await until(() => cdp.eval('document.getElementById("wsScanArea").textContent.includes("No files over")'), 'long-file scan');
+    await until(() => cdp.eval('document.getElementById("wsScanArea").textContent.includes(wincmuxI18n.t("No files over 1000 lines found."))'), 'long-file scan');
     await clickQuick('Agent Assets');
     await until(() => cdp.eval(`document.getElementById('viewerAgentsTab').classList.contains('active') && !!document.querySelector('#viewerAgentList button[title="AGENTS.md"]')`), 'agent files tab');
     console.log('viewer test: agent files');

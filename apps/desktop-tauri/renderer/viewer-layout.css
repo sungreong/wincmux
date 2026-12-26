@@ -10,6 +10,9 @@
 .viewer-columns:has(.wide-image) .viewer-detail {width:100%;flex:1;}
 .viewer-filter-summary {font-size:.8em;overflow-wrap:anywhere;color:var(--text-secondary,#b5c2cc);}
 .viewer-filter-summary:empty {display:none;}
+.viewer-filter-summary:not(:empty) {display:flex;flex-wrap:wrap;gap:4px;min-width:0;}
+.viewer-filter-summary button {min-height:28px;min-width:28px;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:start;}
+.viewer-filter-summary button:focus-visible {outline:var(--focus-ring);outline-offset:-2px;}
 
 /* File viewer: VS Code-style explorer tree + code reading surface (local, SSH, Docker share these rules). */
 /* Tree rows: 24px dense rows, 13px names, neutral hover, strong selection and focus. */

@@ -5,6 +5,7 @@ window.wincmuxPaneHeader = (() => {
   const KEY = "wincmux.paneHeader.pinned.v1";
   const EVENT = "wincmux:paneheaderchange";
   const actions = {
+    quick: { label: "Quick command", icon: "quick" },
     fontDown: { label: "Decrease font size", icon: "fontDown", shortcut: "Ctrl+-" },
     fontUp: { label: "Increase font size", icon: "fontUp", shortcut: "Ctrl+=" },
     splitRight: { label: "Split right", icon: "splitRight", shortcut: "Ctrl+Alt+\\" },
@@ -18,7 +19,7 @@ window.wincmuxPaneHeader = (() => {
   const tr = text => window.wincmuxI18n?.t(text) || text;
   const read = () => {
     try {
-      const value = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+      const value = JSON.parse(localStorage.getItem(KEY) ?? '["quick"]');
       return Array.isArray(value) ? value.filter(id => typeof id === "string") : [];
     } catch { return []; }
   };
@@ -48,8 +49,46 @@ window.wincmuxPaneHeader = (() => {
     return selected.slice(0, capacity(header, options));
   }
 
+  function menuHeading(dismiss, label = "Terminal actions", closeLabel = "Close menu") {
+    const heading = document.createElement("div");
+    heading.className = "pane-menu-heading";
+    const title = document.createElement("strong");
+    title.textContent = tr(label);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.title = tr(closeLabel);
+    close.setAttribute("aria-label", close.title);
+    close.innerHTML = paneIcon.close;
+    close.onclick = dismiss;
+    heading.append(title, close);
+    return heading;
+  }
+
+  // Facts the header hides when narrow. Pass an empty text to remove the line; focus stays where it is.
+  function setMenuContext(heading, trigger, text = "") {
+    if (text) trigger?.setAttribute("aria-description", text);
+    else trigger?.removeAttribute("aria-description");
+    let context = heading?.querySelector(".pane-menu-context");
+    if (!heading || !text) return context?.remove();
+    if (!context) {
+      context = document.createElement("small");
+      context.className = "pane-menu-context";
+      context.dataset.i18nIgnore = "";
+      heading.insertBefore(context, heading.lastElementChild);
+    }
+    if (context.textContent !== text) context.textContent = text;
+  }
+
+  // "Docker · name" from the visible target label. Its title holds a path and is left out.
+  function executionContext(target) {
+    const name = target?.textContent.trim() ?? "";
+    const kind = target?.dataset.environment ?? "";
+    return kind && name && kind !== name ? `${kind} · ${name}` : name || kind;
+  }
+
   let popover;
   let owner;
+  let restoreFocus = false;
   function ensurePopover() {
     if (popover) return popover;
     popover = document.createElement("div");
@@ -57,12 +96,15 @@ window.wincmuxPaneHeader = (() => {
     popover.setAttribute("popover", "auto");
     popover.setAttribute("role", "dialog");
     popover.setAttribute("aria-label", tr("Pinned header actions"));
+    popover.addEventListener("keydown", event => {
+      if (event.key === "Escape") restoreFocus = true;
+    });
     popover.addEventListener("toggle", () => {
       if (popover.matches(":popover-open")) return;
       const anchor = owner;
       owner = null;
       anchor?.setAttribute("aria-expanded", "false");
-      if (anchor?.isConnected && anchor.getClientRects().length) anchor.focus({ preventScroll: true });
+      if (restoreFocus && anchor?.isConnected && anchor.getClientRects().length) anchor.focus({ preventScroll: true });
     });
     document.body.append(popover);
     return popover;
@@ -73,10 +115,10 @@ window.wincmuxPaneHeader = (() => {
     const box = ensurePopover();
     if (box.matches(":popover-open")) box.hidePopover();
     owner = anchor;
-    const title = document.createElement("strong");
-    title.textContent = tr("Pinned header actions");
+    restoreFocus = false;
+    const heading = menuHeading(() => { restoreFocus = true; box.hidePopover(); }, "Pinned header actions", "Close settings");
     const hint = document.createElement("small");
-    hint.textContent = tr("Copy and More are always shown. Actions that do not fit move into More.");
+    hint.textContent = tr("Changes are saved immediately. Close remains in More even when pinned.");
     const rows = items.map(({ id, label, node }) => {
       const row = document.createElement("label");
       const input = document.createElement("input");
@@ -98,12 +140,13 @@ window.wincmuxPaneHeader = (() => {
       } else row.append(input, text);
       return row;
     });
-    box.replaceChildren(title, hint, ...rows);
+    box.replaceChildren(heading, hint, ...rows);
+    box.scrollTop = 0;
     anchor.setAttribute("aria-expanded", "true");
     box.showPopover({ source: anchor });
     window.wincmuxPlacePaneMenu(box, anchor, null, true);
     box.querySelector("input")?.focus({ preventScroll: true });
   }
 
-  return { EVENT, actions, pinnedIds, save, capacity, visible, openSettings };
+  return { EVENT, menuHeading, setMenuContext, executionContext, actions, pinnedIds, save, capacity, visible, openSettings };
 })();

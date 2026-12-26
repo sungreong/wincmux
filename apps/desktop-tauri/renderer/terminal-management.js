@@ -109,6 +109,14 @@
     menuTrigger = null;
   });
   menu.addEventListener("keydown", event => {
+    if (event.key === "Escape" && menuTrigger && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      event.stopPropagation();
+      const trigger = menuTrigger;
+      menu.hidePopover();
+      if (trigger.isConnected) trigger.focus({ preventScroll: true });
+      return;
+    }
     const items = [...menu.querySelectorAll("button:enabled")];
     const index = items.indexOf(document.activeElement);
     const next = { ArrowDown: (index + 1) % items.length, ArrowUp: (index - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[event.key];
@@ -144,10 +152,23 @@
         item.disabled = Boolean(disabled);
         return item;
       }));
+      if (source === trigger && source?.dataset.action === "more" && source.closest(".remote-pane-actions") && window.wincmuxPaneHeader) {
+        const heading = window.wincmuxPaneHeader.menuHeading(() => {
+          menu.hidePopover();
+          source.focus({preventScroll:true});
+        });
+        heading.querySelector("button").setAttribute("role","menuitem");
+        const target = source.closest(".remote-pane-actions").parentElement?.querySelector(".pane-execution-target");
+        window.wincmuxPaneHeader.setMenuContext(heading, source, window.wincmuxPaneHeader.executionContext(target));
+        menu.prepend(heading);
+      }
       menu.showPopover({ source });
+      menu.scrollTop = 0;
       menuTrigger?.setAttribute("aria-expanded", "true");
       window.wincmuxPlacePaneMenu(menu, source, atPointer ? event : null, source === trigger);
-      menu.querySelector("button:enabled")?.focus({ preventScroll: true });
+      const sticky = menu.querySelector(".pane-menu-heading");
+      menu.style.scrollPaddingTop = sticky ? `${sticky.offsetHeight + 4}px` : "";
+      menu.querySelector(":scope > button:enabled")?.focus({ preventScroll: true });
     }
     surface.addEventListener("contextmenu", event => show(event, event.clientX !== 0 || event.clientY !== 0));
     anchor.addEventListener("keydown", event => {
@@ -386,6 +407,7 @@
       query.focus();
     } finally {
       pending = cancel.disabled = false;
+      if (dialog.open) updateControls();
     }
   });
 
@@ -399,7 +421,7 @@
     destination.value = "";
     selection.clear();
     for (const row of options.list()) {
-      if ((initial === "unstarred" && !row.favorite) || row.id === initial) selection.set(row.id, row.version);
+      if (initial === "all" || (initial === "unstarred" && !row.favorite) || row.id === initial) selection.set(row.id, row.version);
     }
     find(".terminal-management-scope").textContent = options.name;
     error.hidden = true;

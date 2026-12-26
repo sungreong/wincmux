@@ -17,26 +17,29 @@ dialog.viewer-editor-dialog[open] { display: flex; flex-direction: column; gap: 
   font: 13px/22px var(--font-mono, monospace); user-select: text;
 }
 .viewer-editor-dialog > div { flex: 1; min-height: 0; }
-.viewer-selection-actions:not([hidden]) { display:flex; gap:4px; }
+.viewer-selection-actions:not([hidden]) { display:flex; flex-wrap:wrap; gap:4px; grid-column:1/-1; }
 .viewer-selection-actions button { padding-inline:8px; white-space:nowrap; }
 .viewer-selection-actions button:last-child { color:var(--accent); }
 /* File viewer chrome (local, SSH, Docker): top tabs, toolbars, search and preview header.
    Quiet macOS-style hierarchy: hairline dividers, neutral controls, one strong selection and focus. Tree rows and file icons live elsewhere. */
 .workspace-viewer, .viewer { --chrome-h: 28px; --chrome-radius: 6px; }
 
-/* One 36px header row per level; a single hairline separates levels. */
-.workspace-viewer-header, .workspace-viewer-tabs, .viewer > header { min-height: 36px; box-sizing: border-box; padding: 4px 8px; gap: 4px; background: var(--surface-panel); border-bottom: 1px solid var(--border-default); }
+/* Leave room for 32px controls and the divider at each level. */
+.workspace-viewer-header, .workspace-viewer-tabs, .viewer > header { min-height: 40px; box-sizing: border-box; padding: 3px 8px; gap: 4px; background: var(--surface-panel); border-bottom: 1px solid var(--border-default); }
 .workspace-viewer-header strong { font-size: var(--type-body); font-weight: var(--weight-strong); }
 .workspace-viewer-header span, #previewTitle + #language { font-size: var(--type-caption); color: var(--text-tertiary); }
 .workspace-viewer-tabs { flex-wrap: wrap; row-gap: 2px; }
 
 /* Buttons share one quiet style; the strongest signal is the selected tab. */
 .workspace-viewer :is(button, summary, select), .viewer :is(button, summary, select) { font-family: var(--font-ui); font-size: var(--type-label); }
-.workspace-viewer-tabs button, .viewer > header :is(#fileTab, #gitTab) { box-sizing: border-box; min-width: 0; height: var(--chrome-h); padding: 0 10px; border-color: transparent; border-radius: var(--chrome-radius); background: transparent; color: var(--text-secondary); font-size: var(--type-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workspace-viewer-tabs button, .viewer > header :is(#fileTab, #gitTab) { box-sizing: border-box; min-width: 0; height: 32px; padding: 0 10px; border-color: transparent; border-radius: var(--chrome-radius); background: transparent; color: var(--text-secondary); font-size: var(--type-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .workspace-viewer .workspace-viewer-tabs button:hover:not(:disabled), .viewer > header :is(#fileTab, #gitTab):hover { background: var(--surface-hover); color: var(--text-primary); }
 .workspace-viewer .workspace-viewer-tabs button.active, .viewer > header :is(#fileTab, #gitTab)[aria-pressed="true"] { background: var(--surface-selected); color: var(--text-primary); border-color: var(--border-default); font-weight: var(--weight-strong); }
-#viewerRefresh, #viewerClose, #refreshViewer, #closeRemoteViewer { flex: none; width: var(--chrome-h); height: var(--chrome-h); padding: 0; border-color: transparent; background: transparent; color: var(--text-secondary); line-height: 1; }
-#viewerRefresh, #refreshViewer { width: 32px; height: 32px; display: inline-grid; place-items: center; }
+:is(#viewerClose,#closeRemoteViewer,#viewerSearchClear,#searchClear,.preview-settings,#viewerLanguageSearchBtn):not([hidden]) {
+  display:inline-grid; place-items:center; padding:0; flex:none;
+}
+:is(#viewerClose,#closeRemoteViewer,#viewerSearchClear,#searchClear,.preview-settings,#viewerLanguageSearchBtn) svg { display: block; margin: auto; pointer-events: none; }
+#viewerRefresh, #viewerClose, #refreshViewer, #closeRemoteViewer { flex: none; padding: 0; border-color: transparent; background: transparent; color: var(--text-secondary); line-height: 1; width: 32px; height: 32px; display: inline-grid; place-items: center; }
 #viewerRefresh svg, #refreshViewer svg { width: 18px; height: 18px; }
 #viewerRefresh { margin-left: auto; }
 #viewerRefresh:hover, #viewerClose:hover, #refreshViewer:hover, #closeRemoteViewer:hover { background: var(--surface-hover); color: var(--text-primary); }
@@ -85,8 +88,9 @@ dialog.viewer-editor-dialog[open] { display: flex; flex-direction: column; gap: 
 .workspace-viewer-preview-bar #viewerLanguageSelect { max-width: min(160px, 100%); min-width: min(110px, 100%); text-overflow: ellipsis; }
 .workspace-viewer-preview-bar, #previewHeader { flex-shrink: 0; padding-block: 3px; }
 #previewHeader #language { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-.viewer > header, .workspace-viewer-header, .workspace-viewer-find { flex-wrap: wrap; }
-.workspace-viewer-find input { flex-basis: 80px; }
+.viewer > header, .workspace-viewer-header { flex-wrap: wrap; }
+.workspace-viewer-find { display: grid; grid-template-columns: minmax(0, 1fr) auto 32px 32px; }
+.workspace-viewer-find > button { width: 32px; min-width: 0; padding-inline: 0; }
 #viewerFolderBar:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 #viewerFolderBar > :is(span, details[open]) { grid-column: 1 / -1; }
 #viewerFolderBar #viewerSavedFolderMode { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
@@ -97,7 +101,7 @@ dialog.viewer-editor-dialog[open] { display: flex; flex-direction: column; gap: 
   max-width: 100%; white-space: normal; height: auto; min-height: var(--chrome-h); overflow-wrap: anywhere;
 }
 .workspace-viewer-preview-bar .preview-settings, #previewHeader .preview-settings {
-  flex: none; width: var(--chrome-h); height: var(--chrome-h); padding: 0;
+  flex: none; padding: 0;
   border-radius: var(--chrome-radius); color: var(--text-secondary); font-size: 15px;
 }
 .preview-settings:has(+ :popover-open) { background: var(--surface-selected); border-color: var(--accent); }
@@ -127,8 +131,8 @@ dialog.viewer-editor-dialog[open] { display: flex; flex-direction: column; gap: 
   .viewer-size-menu:popover-open { width: max(150px, calc(100cqi - 10px)); }
   .viewer-size-menu label { display: grid; grid-template-columns: minmax(0, 1fr); }
   .viewer-size-menu #viewerPreviewLimit, #previewHeader #previewLimit { width: 100%; max-width: 100%; }
-  .workspace-viewer-find input { flex-basis: 100%; }
-  .workspace-viewer-find span { flex: 1; }
+  .workspace-viewer-find { grid-template-columns: minmax(0, 1fr) 32px 32px; }
+  .workspace-viewer-find input { grid-column: 1 / -1; }
 }
 
 /* Reading surface: 13px mono, calm gutter, tabular numbers; SSH/Docker plain code matches the local rhythm. */
@@ -162,4 +166,20 @@ dialog.viewer-editor-dialog[open] { display: flex; flex-direction: column; gap: 
   .workspace-viewer .workspace-viewer-tabs button.active, .viewer > header :is(#fileTab, #gitTab)[aria-pressed="true"] { border-color: Highlight; outline: 1px solid Highlight; }
   .workspace-viewer-tabs button, .workspace-viewer-search-line > button, #searchForm .search-primary > button { border-color: ButtonText; }
   .workspace-viewer :is(button, summary, input, select, textarea):focus-visible, .viewer :is(button, summary, input, select, textarea):focus-visible { outline: 2px solid Highlight; }
+}
+
+/* Keep the existing display and hidden states, including the grid-based file search. */
+@media (max-height:600px) {
+  .workspace-viewer-preview-bar, #previewHeader, .workspace-viewer-tabs,
+  .viewer > header, .workspace-viewer-pager {
+    flex-wrap:wrap;
+    align-items:center;
+    padding-block:2px;
+    gap:4px;
+    min-height:36px;
+  }
+  :is(.workspace-viewer-tabs, .viewer > header, .workspace-viewer-pager) > button {
+    min-height:32px;
+    min-width:32px;
+  }
 }

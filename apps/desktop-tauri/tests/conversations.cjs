@@ -131,6 +131,17 @@ async function run() {
     assert.equal(await cdp.eval('document.querySelectorAll(".conversation-row").length'),0,'unhidden row leaves hidden list');
     await cdp.eval(`(()=>{const v=document.getElementById('conversationView');v.value='visible';v.dispatchEvent(new Event('change'));const d=document.getElementById('conversationFrom');d.value='2099-01-01';d.dispatchEvent(new Event('change'));})()`);
     assert.equal(await cdp.eval('document.querySelectorAll(".conversation-row").length'),0,'future date filter');
+    assert.ok(await cdp.eval(`(()=>{
+      const start=document.querySelector("#conversationFrom"), end=document.querySelector("#conversationTo");
+      end.focus();
+      end.value="2098-12-31";end.dispatchEvent(new Event("change"));
+      const message=document.getElementById(end.getAttribute("aria-describedby"));
+      return document.activeElement===end && start.value==="2099-01-01" && end.value==="2098-12-31" &&
+        [start,end].every(d=>d.getAttribute("aria-invalid")==="true") &&
+        message?.textContent===wincmuxI18n.t("End date must be on or after the start date.");
+    })()`),"reversed dates keep the user's values and explain the error");
+    await cdp.eval('document.querySelector("#conversationTo").value="2099-01-01";document.querySelector("#conversationTo").dispatchEvent(new Event("change"))');
+    assert.ok(await cdp.eval('!document.querySelector("#conversationDialog [aria-invalid=true]")'),"same day allowed");
     await cdp.eval(`(()=>{const start=document.getElementById('conversationFrom');start.value='';start.dispatchEvent(new Event('change'));const end=document.getElementById('conversationTo');end.value='2000-01-01';end.dispatchEvent(new Event('change'));})()`);
     assert.equal(await cdp.eval('document.querySelectorAll(".conversation-row").length'),0,'end date filter');
     await cdp.eval(`(()=>{const d=document.getElementById('conversationTo');d.value='';d.dispatchEvent(new Event('change'));document.getElementById('conversationCompact').click();})()`);

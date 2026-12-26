@@ -487,6 +487,13 @@
     connectionFeedback();
   }
 
+  function focusConnectionAction(id) {
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      const lost = !active || active === document.body || active.disabled || !active.getClientRects().length;
+      if (lost && !busy && !connected && !document.querySelector("dialog[open]")) el(id).focus();
+    });
+  }
   async function guarded(work, propagate = false) {
     if (busy) {
       if (propagate) throw new Error("다른 작업이 진행 중입니다. 잠시 후 다시 시도하세요.");
@@ -494,6 +501,7 @@
     }
     busy = true;
     el("workspaceProgress").hidden = false;
+    const retry = el("authDialog").open || document.activeElement?.form === el("connectionForm");
     const disabled = ["connect", "testConnect", "editSshConfig", "refreshAliases", "registerAlias", "registerSubmit", "authSubmit", "skipPassphrase", "authCancel", "disconnect", ...Object.keys(launchButtons)].map(el);
     disabled.forEach(node => { node.disabled = true; });
     try {
@@ -511,6 +519,7 @@
         status("연결되지 않음");
         alert(null); // one place only: the inline feedback, not a duplicate toast
         connectionFeedback(String(error), "error", hint);
+        if (retry) focusConnectionAction(testingConnection ? "testConnect" : "connect");
       } else {
         alert(error, hint);
       }
@@ -521,9 +530,28 @@
     }
   }
 
+  const profileFilter = el("profileFilter");
+  el("emptyProfiles").setAttribute("role", "status");
+  let emptyProfilesText = "";
+  function filterProfiles() {
+    const query = profileFilter.value.trim().toLowerCase();
+    const rows = el("profiles").children;
+    let visible = 0;
+    for (const row of rows) {
+      const entry = row.querySelector("button[data-name]");
+      row.hidden = !entry.textContent.toLowerCase().includes(query);
+      if (!row.hidden) visible++;
+    }
+    el("emptyProfiles").hidden = visible > 0;
+    const text = visible ? "" : rows.length ? "검색 결과가 없습니다." : "연결한 서버가 여기에 표시됩니다.";
+    // Rewriting the same text would announce it again on every keystroke.
+    if (text !== emptyProfilesText) el("emptyProfiles").textContent = emptyProfilesText = text;
+  }
+  profileFilter.addEventListener("input", filterProfiles);
   function showProfiles(items, selectedName = selectedProfile?.name) {
     selectedProfile = items.find(item => item.name === selectedName);
-    el("emptyProfiles").hidden = items.length > 0;
+    profileFilter.hidden = items.length < 5;
+    if (profileFilter.hidden) profileFilter.value = "";
     const recent = localStorage.getItem("wincmux.ssh.lastConnection");
     const ordered = [...items].sort((a,b) => Number(b.name === recent) - Number(a.name === recent));
     el("profiles").replaceChildren(...ordered.map(item => {
@@ -557,7 +585,20 @@
       more.className = "icon-control";
       more.innerHTML = paneIcon.more;
       more.title = item.name + " · " + window.wincmuxI18n.t("연결 옵션");
-      more.setAttribute("aria-label", item.name + " 연결 옵션");
+      more.setAttribute("aria-label", more.title);
+      menu.addEventListener("keydown", event => {
+        if (event.key === "Escape" && menu.open) {
+          event.preventDefault();
+          event.stopPropagation();
+          menu.open = false;
+          more.focus();
+        }
+      });
+      menu.addEventListener("toggle", () => {
+        more.innerHTML = menu.open ? paneIcon.close : paneIcon.more;
+        more.title = item.name + " · " + window.wincmuxI18n.t(menu.open ? "Close menu" : "연결 옵션");
+        more.setAttribute("aria-label", more.title);
+      });
       menu.append(more, button("저장 목록에서 삭제", () => guarded(async () => {
         showProfiles((await rpc("forget", {name:item.name})).profiles);
         connectionFeedback(item.name + " 연결을 저장 목록에서 삭제했습니다.");
@@ -565,6 +606,7 @@
       row.append(card, reconnect, menu);
       return row;
     }));
+    filterProfiles();
     updateProfileSelection();
   }
 
@@ -637,7 +679,7 @@
       status("연결되지 않음");
       connectionFeedback("연결 테스트에 성공했습니다. 연결을 누르면 작업공간이 열립니다.", "success");
       el("registerAlias").hidden = !result.manual;
-      requestAnimationFrame(() => el("connect").focus());
+      focusConnectionAction("connect");
       return;
     }
     if (result.state === "connected") {
@@ -655,7 +697,7 @@
         showProfiles(result.profiles, profile.name);
         if (selectedProfile) fill(selectedProfile);
       }
-      el("openCode").hidden = !profile.alias;
+      window.wincmuxWorkspaceTools.ssh(profile.alias);
       el("forgetPassword").hidden = !result.password_cached;
       el("connectionOptions").hidden = false;
       status(`${profile.alias || profile.host} · ${result.used_cached_password ? "저장된 비밀번호로 연결됨" : "SSH 연결 성공"}`);
@@ -683,7 +725,7 @@
     el("authFingerprint").textContent = host ? result.fingerprint : "";
     el("skipPassphrase").hidden = result.kind !== "passphrase";
     el("rememberLabel").hidden = testingConnection || result.kind !== "password";
-    el("authSubmit").textContent = host ? "이 서버 신뢰" : "인증";
+    el("authSubmit").textContent = host ? "이 서버 신뢰" : result.kind === "passphrase" ? "키 잠금 해제" : "인증";
     for (const prompt of result.prompts || []) {
       const label = document.createElement("label");
       const input = document.createElement("input");
@@ -737,19 +779,39 @@
       }
     });
   });
+  let cancelPendingAuth = false;
+  async function verifyAuth(operation, params) {
+    const progress = el("authProgress");
+    progress.textContent = "인증 확인 중…";
+    progress.hidden = false;
+    el("authCancel").disabled = false;
+    try {
+      const response = await rpc(operation, params);
+      if (!cancelPendingAuth) return await auth(response);
+    } catch (error) {
+      if (!cancelPendingAuth) throw error;
+    } finally {
+      progress.hidden = true;
+      if (cancelPendingAuth) {
+        cancelPendingAuth = false;
+        await disconnect();
+        connectionFeedback("연결을 취소했습니다.");
+      }
+    }
+  }
   el("authForm").addEventListener("submit", event => {
     event.preventDefault();
     guarded(async () => {
       if (!challenge) return;
-      if (challenge.state === "host_key") return auth(await rpc("confirm", { id: challenge.id }));
+      if (challenge.state === "host_key") return verifyAuth("confirm", { id: challenge.id });
       const fields = [...el("authFields").querySelectorAll("input")];
       const answers = fields.map(field => field.value);
       fields.forEach(field => { field.value = ""; });
-      await auth(await rpc("answer", { id: challenge.id, answers, remember: !testingConnection && challenge.kind === "password" && el("rememberPassword").checked }));
+      await verifyAuth("answer", { id: challenge.id, answers, remember: !testingConnection && challenge.kind === "password" && el("rememberPassword").checked });
     });
   });
   el("skipPassphrase").addEventListener("click", () => guarded(async () => {
-    if (challenge) await auth(await rpc("answer", { id: challenge.id, answers: [] }));
+    if (challenge) await verifyAuth("answer", { id: challenge.id, answers: [] });
   }));
   async function disconnect() {
     conversations.close();
@@ -793,11 +855,17 @@
     if (count && !await window.confirm(window.wincmuxI18n.t(`Disconnect this workspace? Active terminals: ${count}.`) + (away ? "\n" + away : ""))) return;
     await disconnect();
   }));
-  el("authCancel").addEventListener("click", () => guarded(disconnect));
-  el("authDialog").addEventListener("cancel", event => {
+  function cancelAuth(event) {
     event.preventDefault();
-    guarded(disconnect);
-  });
+    if (!busy) return guarded(disconnect);
+    if (el("authProgress").hidden || connected) return;
+    cancelPendingAuth = true;
+    el("authFields").replaceChildren();
+    el("authDialog").close();
+    connectionFeedback("연결 취소 중…");
+  }
+  el("authCancel").addEventListener("click", cancelAuth);
+  el("authDialog").addEventListener("cancel", cancelAuth);
   el("saveProfile").addEventListener("click", () => guarded(async () => {
     const result = await rpc("save");
     profile.name = result.name;
@@ -1143,6 +1211,9 @@
         { icon: "closePane", label: "Close group terminals…", danger: true,
           disabled: !remoteTerminalRows(environment, group).some(row => !row.favorite),
           run: () => openRemoteTerminalManager(environment, group, "unstarred") },
+        { icon: "closeSession", label: "Close all terminals in group…", danger:true,
+          disabled: !remoteTerminalRows(environment, group).length,
+          run: () => openRemoteTerminalManager(environment, group, "all") },
         !group.isDefault && { icon: "trash", label: "Delete group…", danger: true, run: () => guarded(() => deleteRemotePaneGroup(environment, group)) }
       ], more);
       row.append(tab, more);
@@ -1195,14 +1266,22 @@
       : "Closing these terminals ends their running work. The SSH connection stays open.";
   }
   async function deleteRemotePaneGroup(environment, group) {
-    const members = [...panes].filter(pane => pane.group === group);
+    const target = environment.groups.find(item => item.isDefault);
+    if (!target || group.isDefault) return;
     const t = window.wincmuxI18n.t;
-    const prompt = members.length
-      ? t(`Delete group ${group.name} and close all ${members.length} terminals in it?`) + "\n" + t(remoteCloseWarning(environment))
-      : t(`Delete group ${group.name}?`);
-    const away = focusWindows?.warning(members);
-    if (!await window.confirm(prompt + (away ? "\n" + away : ""))) return;
-    for (const pane of members) await pane.dispose();
+    const prompt = t(`Delete group ${group.name}?`) + "\n" + t("All terminals, including hidden ones, move to Default. Running sessions stay open.");
+    if (!await window.confirm(prompt)) return;
+    if (environments.get(environment.key) !== environment || !environment.groups.includes(group) || !environment.groups.includes(target)) return;
+    for (const pane of panes) {
+      if (pane.group !== group) continue;
+      if (pane.hidden) {
+        pane.group = target;
+        target.hiddenRoot.append(pane.node);
+      } else {
+        movePaneToGroup(pane,target,{defer:true});
+        target.focused ??= pane;
+      }
+    }
     group.root.remove();
     group.hiddenRoot.remove();
     environment.groups.splice(environment.groups.indexOf(group), 1);
@@ -1795,7 +1874,7 @@
     const project = environment.project;
     if (!install && providers.get(launch)?.hookPath) {
       // An MCP launch registers hooks in the approved terminal's folder, not whichever folder is active later.
-      const choice = await promptRemoteHook(launch, environment, source ?? (placement?.sshMcp ? { id:placement.terminal } : null));
+      const choice = await promptRemoteHook(launch, environment, source ?? (placement?.terminal ? { id:placement.terminal } : null));
       if (choice === 'cancel') return;
     }
     if (placement?.sshMcp) {
@@ -1953,6 +2032,7 @@
         closed = true;
         if (!record.ended) focusWindows?.ended(record.managementId);
         observer.disconnect();
+        disposeQuick();
         headerObserver.disconnect();
         window.removeEventListener("wincmux:inputdock", layoutHeaderActions);
         window.removeEventListener(window.wincmuxPaneHeader.EVENT, layoutHeaderActions);
@@ -1982,6 +2062,7 @@
     executionTarget.className = "pane-execution-target";
     executionTarget.textContent = project.container ? containerName : profile?.alias || profile?.host || "SSH";
     executionTarget.title = environmentLocation(project);
+    executionTarget.dataset.environment = localDocker ? "Docker" : project.container ? "SSH · Docker" : "SSH";
     title.append(heading, executionTarget);
     let stopMcp;
     if (placement?.sshMcp) {
@@ -2002,6 +2083,7 @@
     heading.tabIndex = 0;
     const more = paneAction("more", window.wincmuxI18n.t("Terminal actions"), null, "Ctrl+Alt+M");
     more.setAttribute("aria-keyshortcuts", "Control+Alt+M");
+    window.wincmuxPaneHeader.setMenuContext(null, more, window.wincmuxPaneHeader.executionContext(executionTarget));
     terminalManager.bindMenu(label, heading, () => [
       { icon: "edit", label: "Rename terminal", run: () => renameRemoteTerminalItem("Rename terminal", "Terminal name", terminalName, 64, name => {
         record.renamed = true;
@@ -2013,8 +2095,6 @@
       { icon: "star", label: terminalMetadata.get(record.managementId).favorite ? "Remove favorite" : "Add favorite",
         run: () => toggleRemoteFavorite(record) },
       { icon: "group", label: "Manage group terminals", run: () => openRemoteTerminalManager(environment, record.group) },
-      { icon: "closePane", label: "Close this terminal…", danger: true,
-        run: () => openRemoteTerminalManager(environment, record.group, record.managementId) },
       ...hiddenActionItems()
     ], more);
     let profileTool = launch;
@@ -2108,6 +2188,21 @@
     const movePane = sharedAction("movePane", event => event.shiftKey ? openMoveDialog(record) : startPaneMove(record));
     record.moveButton = movePane;
     movePane.title = `${moveLabel} (Shift+클릭: 목록) (Ctrl+Alt+P)`;
+    const quick = sharedAction("quick", () => {});
+    const disposeQuick = window.wincmuxRemoteQuick.bind(record, quick, more, async (text, run) => {
+      const target = id;
+      if (!target || record.focusOwner || record.hidden || record.ended || closed || record.environment !== activeEnvironment)
+        throw Error(window.wincmuxI18n.t("The terminal session changed. Open Quick command again."));
+      if (run && record.launch !== "shell") throw Error(window.wincmuxI18n.t("Select a shell terminal to run this command."));
+      record.focus();
+      if (run) return writeShell(text + "\r");
+      if (/[\r\n]/.test(text) && !term.modes.bracketedPasteMode)
+        throw Error(window.wincmuxI18n.t("Use a single line to insert without running."));
+      return record.focusIo.ordered(request => {
+        if (record.focusOwner || target !== id || record.ended) throw Error(window.wincmuxI18n.t("Terminal is no longer available."));
+        return request("terminal-input", { text: term.modes.bracketedPasteMode ? "\x1b[200~" + text + "\x1b[201~" : text });
+      });
+    });
     const find = sharedAction("find", () => search?.open());
     const hide = sharedAction("hidePane", () => hidePane(record));
     const closeRecord = async () => record.ended || await window.confirm(window.wincmuxI18n.t("Close this pane and end its running work?")) ? record.dispose().catch(alert) : undefined;
@@ -2119,10 +2214,10 @@
     // 복사·더보기만 항상 헤더에 두고, 나머지는 고정으로 고른 동작만 폭이 허락하는 만큼 앞에 둔다.
     // 숨겨진 동작은 같은 버튼 노드를 더보기 메뉴에서 호출하므로 동작 구현은 하나뿐이다.
     const pinItems = [["fontDown", sizeDown], ["fontUp", sizeUp], ["splitRight", splitRight], ["splitDown", splitDown],
-      ["movePane", movePane], ["hidePane", hide], ["find", find], ["files", showPaneFiles], ["closePane", close]];
+      ["movePane", movePane], ["hidePane", hide], ["find", find], ["quick", quick], ["files", showPaneFiles], ["closePane", close]];
     let shownIds = [];
     function layoutHeaderActions() {
-      const next = window.wincmuxPaneHeader.visible(pinItems.map(([key]) => key), label, { item: 28, titleMin: 120, fixed: document.documentElement.classList.contains("input-undocked") ? 3 : 2 });
+      const next = window.wincmuxPaneHeader.visible(pinItems.map(([key]) => key), label, { gap: 2, titleMin: 120, fixed: document.documentElement.classList.contains("input-undocked") ? 3 : 2 });
       if (next.join(",") === shownIds.join(",")) return;
       shownIds = next;
       const focused = document.activeElement;
@@ -2131,7 +2226,7 @@
       if (hadActionFocus) (actions.contains(focused) ? focused : more).focus({ preventScroll: true });
     }
     const hiddenActionItems = () => [
-      ...pinItems.filter(([key]) => !shownIds.includes(key)).map(([key, node]) => ({
+      ...pinItems.filter(([key]) => key === "closePane" || !shownIds.includes(key)).map(([key, node]) => ({
         ...window.wincmuxPaneHeader.actions[key],
         ...(node === movePane && movingPane === record ? { label: cancelMoveLabel } : {}),
         disabled: node.disabled, danger: node.classList.contains("pane-close"), run: () => node.click()
@@ -2591,11 +2686,33 @@
       || `remote:${localDocker ? "docker" : "ssh"}:${JSON.stringify([account_scope || profile?.alias || profile?.host || "", container || "", path])}`;
   }
   const focusWindows = window.wincmuxFocusRemote?.({
+    openInputs(){
+      if (!document.getElementById("workspaceAlertDialog").open) document.getElementById("workspaceAlerts").click();
+      refreshActivity.openWorkspaceInputs();
+    },
+    activity(record,action,payload) {
+      if (record.environment !== activeEnvironment) throw Error(window.wincmuxI18n.t("Workspace changed"));
+      if (action === "history") return rpc("input_history.entries", {
+        workspace_id:record.environment.project.notification_workspace, session_id:record.id,
+        session_wide:true, limit:10, before:payload.before, snapshot:payload.snapshot
+      });
+      const button = document.querySelector(".remote-task-open");
+      if (!button || button.disabled) throw Error(window.wincmuxI18n.t("Terminal unavailable"));
+      button.click();
+      return true;
+    },
     kind: localDocker ? "docker" : "ssh",
     mount: () => document.querySelector(".workspace-notice-tools"),
     find: id => [...panes].find(pane => pane.managementId === id),
     hide: hidePane,
     context: () => remoteFocusContext(activeEnvironment),
+    caption(){
+      const env=activeEnvironment,p=env?.focused;
+      const current=p&&!p.hidden&&p.group===env.activeGroup?p:null;
+      return {kind:localDocker?"docker":env?.project.container?"ssh-docker":"ssh",
+        workspace:env?.tab.querySelector(".environment-label")?.textContent,
+        name:current?.heading.textContent,provider:current?.launch};
+    },
     resolve: (key,name) => remoteFocusContext([...environments.values()].find(env=>focusKey(env)===key),name),
     files: async (record,{op,path="",page=0,section,text,original}) => {
       if (record.ended) throw Error("Session ended");
@@ -2618,6 +2735,12 @@
       if(result.truncated)return {kind:"large"};
       return result;
     },
+    inventory:()=>[...panes].filter(p=>p.id&&!p.ended).map(focusPane),
+    async finish(mode){
+      if(mode!=="terminate")throw Error("End these terminals");
+      for(const pane of [...panes])await pane.dispose();
+    },
+    accountContext:key=>accountContext([...environments.values()].find(item=>focusKey(item)===key)??null),
     create: createFocusTerminal
   });
   const focusScopes = new Map();
@@ -2635,12 +2758,12 @@
       const name = environment.tab.querySelector(".environment-label")?.textContent || path;
       const scope=environment.project.account_scope;
       const authority=scope && JSON.parse(scope)[0];
-      return { key: focusKey(environment),
+      return { key: focusKey(environment),source:[...panes].find(p=>p.environment===environment&&p.id&&!p.ended)?.id,
         connection: !localDocker && authority ? scopeToken("ssh:"+authority) : "",
         container: container && scope ? scopeToken("container:"+scope) : "", title: [name, place].filter(Boolean).join(" · "), path, panes: live.map(focusPane),
         selected: live.includes(environment.focused) ? environment.focused.managementId : "", group: selectedGroup.name };
   }
-  function createFocusTerminal(key, groupName) {
+  function createFocusTerminal(key, groupName, profile, account) {
     return guarded(async () => {
       const environment = [...environments.values()].find(item => focusKey(item) === key);
       const missing = () => Error(window.wincmuxI18n.t("Workspace not found."));
@@ -2654,7 +2777,9 @@
         else await switchEnvironment(environment);
         if (activeEnvironment !== environment) throw missing();
       }
-      const pane = await openTerminal("shell", null, null, null, null, false, {}, null, { environment, group, terminal: live() });
+      const override=profile&&account&&(account.id===null||typeof account.id==="string")?{[profile.id]:account.id}:{};
+      const pane = await openTerminal(profile?.id ?? "shell", null, null, null, null, false, override, null, { environment, group, terminal: live() });
+      if (!pane && profile) return null;
       if (!pane) throw Error(window.wincmuxI18n.t("Terminal is no longer available."));
       return focusPane(pane);
     }, true);
@@ -3778,7 +3903,32 @@
     if (preview) { preview.source = !preview.source; paintPreview().catch(alert); }
   });
 
-  if (localDocker) {
+  if(new URLSearchParams(location.search).get("independent")==="1"){
+    guarded(async()=>{
+      const data=await rpc("window-project");
+      connected=true;
+      profile=data.profile||{};
+      if(localDocker)document.body.dataset.docker="";
+      document.body.classList.add("workspace-child");
+      el("setup").hidden=true;
+      el("workspaceSidebarToggle").hidden=false;
+      el("workspace").hidden=false;
+      el("connectionOptions").hidden=true;
+      el("dockerAttach").hidden=true;
+      el("workspaceTitle").textContent=localDocker?"Docker":"SSH";
+      if(data.project.container){restoredDocker=true;await refreshContainers();}
+      el("container").value=data.project.container||"";
+      el("directory").value=data.project.path;
+      el("directory").readOnly=true;
+      el("targetForm").addEventListener("submit",event=>{
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      },true);
+      await openProject(data.project);
+      await window.wincmuxFocus.startDesk();
+      status(environmentLocation(activeEnvironment.project));
+    });
+  } else if (localDocker) {
     connected = true;
     el("connectionOptions").hidden = false;
     document.body.dataset.docker = "";

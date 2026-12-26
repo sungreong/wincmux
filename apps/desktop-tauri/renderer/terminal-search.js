@@ -7,6 +7,11 @@ window.wincmuxTerminalSearch = (term, host) => {
   panel.hidden = true;
   panel.innerHTML = '<input type="search" aria-label="터미널 출력 검색" placeholder="터미널 출력 검색"><span class="terminal-search-count" role="status">0/0</span><button type="button" data-search="previous" title="이전 결과 (Shift+Enter)" aria-label="이전 결과">↑</button><button type="button" data-search="next" title="다음 결과 (Enter)" aria-label="다음 결과">↓</button><label title="대소문자 구분"><input type="checkbox" aria-label="대소문자 구분">Aa</label><button type="button" data-search="close" title="검색 닫기 (Esc)" aria-label="검색 닫기">×</button>';
   host.append(panel);
+  if (typeof paneIcon !== "undefined") {
+    panel.querySelector('[data-search="close"]').innerHTML=paneIcon.close;
+    panel.querySelector('[data-search="previous"]').innerHTML=paneIcon.pagePrevious;
+    panel.querySelector('[data-search="next"]').innerHTML=paneIcon.pageNext;
+  }
   const input = panel.querySelector('input[type="search"]');
   const caseSensitive = panel.querySelector('input[type="checkbox"]');
   const count = panel.querySelector(".terminal-search-count");
