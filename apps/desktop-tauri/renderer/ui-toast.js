@@ -77,7 +77,7 @@
     text = document.createElement("span");
     closeButton = document.createElement("button");
     closeButton.type = "button";
-    closeButton.textContent = "×";
+    closeButton.innerHTML = typeof paneIcon === "undefined" ? "×" : paneIcon.close;
     closeButton.addEventListener("click", () => dismiss(true));
     toast.addEventListener("keydown", (event) => {
       if (event.key === "Escape") { event.stopPropagation(); dismiss(true); }

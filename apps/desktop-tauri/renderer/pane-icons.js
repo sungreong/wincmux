@@ -12,6 +12,9 @@ const paneDetachSvg = paneSvg(`<path d="M8 6.5H6a3.5 3.5 0 0 0 0 7h2M12 6.5h2a3.
 
 const paneIcon = Object.freeze({
   // 스크롤·레이아웃
+  imageImport: paneSvg('<rect x="2" y="3" width="16" height="14" rx="2"/><circle cx="7" cy="8" r="1.5"/><path d="M3 15l4-4 3 3 4-5 4 5"/>'),
+  gitBranch: paneSvg('<circle cx="5" cy="4" r="2"/><circle cx="15" cy="5" r="2"/><circle cx="5" cy="16" r="2"/><path d="M5 6v8m10-7c0 6-10 3-10 7"/>'),
+  compareFiles: paneSvg('<rect x="2" y="3" width="16" height="14" rx="2"/><path d="M10 3v14M4.5 10h3m5-1h3m-1.5-1.5v3"/>'),
   scrollTop: paneSvg(`<path d="M5 4h10M10 16V7.5M6.5 11 10 7.5l3.5 3.5"/>`),
   scrollBottom: paneSvg(`<path d="M5 16h10M10 4v8.5M6.5 9 10 12.5 13.5 9"/>`),
   sidebar: paneSvg(`<rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M8 4v12"/>`),

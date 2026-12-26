@@ -145,12 +145,15 @@
     source.className = "agent-command-source";
     const hint = control("p", "", panel);
     hint.className = "agent-command-hint";
-    let picker, pickerStatus, pickerRetry, pickedCommand = false;
+    let picker, pickerStatus, pickerRetry, pickedCommand = false, skillsLoading = false;
     let renderPicker = () => {};
     function showSkillScope(message, failed = false) {
       scope.textContent = message;
       scope.title = message;
-      if (pickerStatus) pickerStatus.textContent = message;
+      if (pickerStatus) {
+        pickerStatus.setAttribute("role", failed ? "alert" : "status");
+        pickerStatus.textContent = pickerStatus.title = message;
+      }
       if (pickerRetry) pickerRetry.hidden = !failed;
     }
     if (compact) {
@@ -171,14 +174,23 @@
           picker.className = "agent-command-picker";
           picker.setAttribute("aria-label", "명령·스킬 검색");
           const title = control("h2", "", picker);
+          const close = control("button", "닫기", picker);
+          close.className = "agent-picker-close";
+          close.type = "button";
+          close.setAttribute("aria-label", "닫기");
+          close.title = "닫기";
+          if (typeof paneIcon !== "undefined") close.innerHTML = paneIcon.close;
+          close.addEventListener("click", () => picker.close());
           const search = control("input", "", picker);
           search.type = "search";
           search.placeholder = translate("이름 또는 설명 검색");
           search.setAttribute("aria-label", "이름 또는 설명 검색");
-          pickerStatus = control("p", "", picker);
+          const feedbackRow = control("div", "", picker);
+          feedbackRow.className = "agent-picker-feedback";
+          pickerStatus = control("p", "", feedbackRow);
           pickerStatus.className = "agent-picker-status";
           pickerStatus.setAttribute("role", "status");
-          pickerRetry = control("button", "다시 시도", picker);
+          pickerRetry = control("button", "다시 시도", feedbackRow);
           pickerRetry.type = "button";
           pickerRetry.hidden = true;
           pickerRetry.addEventListener("click", () => {
@@ -187,14 +199,24 @@
           });
           const results = control("div", "", picker);
           results.className = "agent-picker-results";
-          const close = control("button", "닫기", picker);
-          close.type = "button";
-          close.addEventListener("click", () => picker.close());
           picker.addEventListener("close", () => {
             if (!picker.open && !pickedCommand && active && !panel.hidden && trigger.isConnected) trigger.focus();
           });
+          // Selection moves focus to the draft, so a held Enter must not go on to submit it.
+          const ignoreHeldEnter = () => {
+            const types = ["keydown", "keyup"];
+            const guard = event => {
+              if (event.type === "keydown" && event.key === "Enter" && event.repeat) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+              } else types.forEach(type => window.removeEventListener(type, guard, true));
+            };
+            types.forEach(type => window.addEventListener(type, guard, true));
+          };
           renderPicker = () => {
+            const previous = results.contains(document.activeElement) && document.activeElement.dataset.command;
             results.replaceChildren();
+            let restore;
             const query = search.value.trim().toLowerCase();
             let number = 0;
             for (const group of saved.querySelectorAll("optgroup")) {
@@ -210,27 +232,58 @@
                 }
                 const target = control("button", "", section);
                 target.type = "button";
+                target.dataset.command = command;
+                target.title = option.textContent;
+                target.dataset.i18nIgnore = "";
+                if (previous === command) restore = target;
                 control("small", index, target);
                 control("strong", command, target);
                 if (detail) control("span", detail, target);
                 target.addEventListener("click", () => {
                   pickedCommand = true;
+                  ignoreHeldEnter();
                   picker.close();
                   saved.value = command;
                   saved.dispatchEvent(new Event("change", { bubbles: true }));
                 });
               }
             }
-            if (!results.childElementCount) results.textContent = translate("검색 결과가 없습니다.");
+            results.setAttribute("aria-busy", String(skillsLoading));
+            // While loading, the status row speaks for the list; "no results" would be premature.
+            if (!results.childElementCount && !skillsLoading) {
+              const empty = control("p",translate("검색 결과가 없습니다."),results);
+              empty.setAttribute("role","status");
+            }
+            if (previous) (restore || search).focus();
+            else results.scrollTop = 0;
           };
           search.addEventListener("input", renderPicker);
           search.addEventListener("keydown", event => {
-            if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
+            if (event.isComposing || event.keyCode === 229) return;
+            if (event.key === "ArrowDown") {
               event.preventDefault();
-              results.querySelector("button")?.click();
+              results.querySelector("button")?.focus();
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              if (!event.repeat) results.querySelector("button")?.click();
             }
           });
-          picker.addEventListener("keydown", event => event.stopPropagation());
+          results.addEventListener("keydown", event => {
+            if (!["ArrowDown","ArrowUp"].includes(event.key) || event.isComposing || event.altKey || event.ctrlKey) return;
+            const buttons=Array.from(results.querySelectorAll("button"));
+            const index=buttons.indexOf(event.target);
+            if(index<0)return;
+            event.preventDefault();
+            const next=index+(event.key==="ArrowDown"?1:-1);
+            (next<0 ? search : buttons[next])?.focus();
+          });
+          picker.addEventListener("keydown", event => {
+            event.stopPropagation();
+            // A search field would use the first Esc only to clear its text.
+            if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            picker.close();
+          });
           picker.addEventListener("cancel", event => { event.preventDefault(); picker.close(); });
         }
         picker.querySelector("h2").textContent = provider.textContent + " · " + translate("명령·스킬 검색");
@@ -255,10 +308,13 @@
     async function reloadSkills() {
       const token = ++skillRequest;
       const selectedProvider = provider.value;
+      skillsLoading = true;
       showSkillScope("워크스페이스 스킬 확인 중…");
+      if (picker?.open) renderPicker();
       try {
         const result = await api.workspaceLoader?.(selectedProvider);
         if (token !== skillRequest || selectedProvider !== provider.value) return;
+        skillsLoading = false;
         workspaceSkills = (result?.items || []).filter(item => item && valid(item.command));
         showSkillScope(result?.title
           ? `${result.title} · 워크스페이스 스킬 ${workspaceSkills.length}개`
@@ -266,6 +322,7 @@
         refresh(saved.value);
       } catch (error) {
         if (token !== skillRequest) return;
+        skillsLoading = false;
         workspaceSkills = [];
         showSkillScope(`스킬 목록을 읽지 못했습니다: ${error?.message || error}`, true);
         refresh();
@@ -399,6 +456,7 @@
       },
       resetTarget() {
         ++skillRequest;
+        skillsLoading = false;
         if (picker?.open) picker.close();
         workspaceSkills = [];
         showSkillScope("");

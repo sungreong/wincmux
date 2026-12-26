@@ -29,6 +29,11 @@
   const orient = () => list.setAttribute("aria-orientation",narrow.matches ? "horizontal" : "vertical");
   narrow.addEventListener("change",orient);
   orient();
+  new ResizeObserver(() => {
+    if (!dialog.open) return;
+    const current = sidebar.contains(document.activeElement) ? document.activeElement : list.querySelector('[aria-selected=true]');
+    current?.scrollIntoView({block:"nearest",inline:"nearest"});
+  }).observe(sidebar);
   function select(id,focus = false) {
     if (!tabs.has(id)) return;
     for (const [key,{tab,page}] of tabs) {
@@ -44,7 +49,9 @@
     const keys = [...tabs.keys()];
     const index = keys.indexOf(event.target.dataset.page);
     if (index < 0) return;
-    const next = {Home:0,End:keys.length-1,ArrowUp:index-1,ArrowDown:index+1,ArrowLeft:index-1,ArrowRight:index+1}[event.key];
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const arrows = narrow.matches ? {ArrowLeft:index-1,ArrowRight:index+1} : {ArrowUp:index-1,ArrowDown:index+1};
+    const next = {Home:0,End:keys.length-1,...arrows}[event.key];
     if (next === undefined) return;
     event.preventDefault();
     select(keys[(next+keys.length)%keys.length],true);

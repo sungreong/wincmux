@@ -36,6 +36,39 @@ async function run() {
       fs.writeFileSync(path.join(artifacts, name), Buffer.from(result.data, 'base64'));
     };
     await capture('empty-pane.png');
+    if (process.argv.includes('--capture-readme')) {
+      for (const lang of ['ko', 'en']) {
+        await cdp.eval(`wincmuxI18n.setLanguage('${lang}', false)`);
+        const clip = await cdp.eval(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          const overlay=state.paneViews.get(state.selectedPaneId).overlayEl;
+          const rect=selector=>overlay.querySelector(selector).getBoundingClientRect();
+          const title=rect('.pane-terminal-overlay-title');
+          const tools=rect('.launch-tool-strip');
+          const command=rect('.pane-terminal-overlay-command');
+          resolve({x:tools.left-28,y:title.top-24,width:tools.width+56,height:command.bottom-title.top+48,scale:1});
+        })))`);
+        const shot = await cdp.request('Page.captureScreenshot', { format: 'png', clip });
+        fs.writeFileSync(path.join(artifacts, 'launcher-'+lang+'.png'), Buffer.from(shot.data, 'base64'));
+      }
+      return;
+    }
+    const start = await cdp.eval(`(() => {
+      const host = state.paneViews.get(state.selectedPaneId).overlayLaunchEl;
+      const strip = host.querySelector(".launch-tool-strip");
+      const cards = [...strip.querySelectorAll(".launch-profile-card")];
+      const toolbar = document.querySelector(".panel-center > .toolbar");
+      return {
+        names: cards.filter(card => {
+          const label = card.querySelector(".launch-profile-name");
+          return label.offsetHeight > 10 && label.scrollWidth <= label.clientWidth &&
+            getComputedStyle(label).clipPath === "none";
+        }).length,
+        rows: new Set(cards.map(card => card.getBoundingClientRect().top)).size,
+        stripOverflow: strip.scrollWidth - strip.clientWidth,
+        toolbarOverflow: toolbar.scrollWidth - toolbar.clientWidth
+      };
+    })()`);
+    assert.deepEqual(start, { names: 4, rows: 1, stripOverflow: 0, toolbarOverflow: 0 });
     await cdp.eval(`(() => {
       const view = state.paneViews.get(state.selectedPaneId);
       setPaneOverlay(view, "dormant", "Restore available", "powershell.exe", "Restore");

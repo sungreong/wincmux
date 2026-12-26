@@ -1,16 +1,25 @@
+const remoteQuick = window.wincmuxRemoteQuick;
+const quickModel = remoteQuick?.model ?? state;
+const quickStatus = (...args) => remoteQuick ? remoteQuick.status(...args) : setStatus(...args);
+window.addEventListener("storage", event => {
+  if (event.key === QUICK_KEYS.quickPresets) quickModel.quickPresets = loadQuickPresets();
+  if (!remoteQuick && event.key === QUICK_KEYS.quickHistory) quickModel.quickHistory = loadQuickHistory();
+});
+
 function saveQuickPresets() {
-  localStorage.setItem(STORAGE_KEYS.quickPresets, JSON.stringify(state.quickPresets));
+  localStorage.setItem(QUICK_KEYS.quickPresets, JSON.stringify(quickModel.quickPresets));
 }
 
 function saveQuickHistory() {
-  localStorage.setItem(STORAGE_KEYS.quickHistory, JSON.stringify(state.quickHistory));
+  if (remoteQuick) return;
+  localStorage.setItem(QUICK_KEYS.quickHistory, JSON.stringify(quickModel.quickHistory));
 }
 
 function quickHistoryForAssistant(assistant) {
   const normalized = normalizeQuickAssistant(assistant);
   const seen = new Set();
   const rows = [];
-  for (const item of state.quickHistory) {
+  for (const item of quickModel.quickHistory) {
     if (item.assistant !== normalized) {
       continue;
     }
@@ -34,14 +43,14 @@ function addQuickHistory(assistant, text) {
     return;
   }
   const lower = value.toLowerCase();
-  state.quickHistory = state.quickHistory.filter((item) => !(item.assistant === normalized && item.text.toLowerCase() === lower));
-  state.quickHistory.unshift({
+  quickModel.quickHistory = quickModel.quickHistory.filter((item) => !(item.assistant === normalized && item.text.toLowerCase() === lower));
+  quickModel.quickHistory.unshift({
     assistant: normalized,
     text: value,
     ts: Date.now()
   });
-  if (state.quickHistory.length > QUICK_HISTORY_LIMIT) {
-    state.quickHistory.length = QUICK_HISTORY_LIMIT;
+  if (quickModel.quickHistory.length > QUICK_HISTORY_LIMIT) {
+    quickModel.quickHistory.length = QUICK_HISTORY_LIMIT;
   }
   saveQuickHistory();
 }
@@ -54,7 +63,7 @@ function quickParamHints(assistant, paramName) {
 }
 
 function quickPresetsForAssistant(assistant) {
-  return state.quickPresets.filter((preset) => preset.assistant === normalizeQuickAssistant(assistant));
+  return quickModel.quickPresets.filter((preset) => preset.assistant === normalizeQuickAssistant(assistant));
 }
 
 function quickPresetParams(template) {
@@ -93,31 +102,31 @@ function addQuickPreset(assistant, label, template) {
   if (!normalized) {
     throw new Error("Preset label and template are required.");
   }
-  state.quickPresets.push(normalized);
+  quickModel.quickPresets.push(normalized);
   saveQuickPresets();
   return normalized;
 }
 
 function updateQuickPreset(id, patch = {}) {
-  const index = state.quickPresets.findIndex((preset) => preset.id === id);
+  const index = quickModel.quickPresets.findIndex((preset) => preset.id === id);
   if (index < 0) {
     throw new Error("Preset not found.");
   }
-  const next = normalizeQuickPreset({ ...state.quickPresets[index], ...patch, id });
+  const next = normalizeQuickPreset({ ...quickModel.quickPresets[index], ...patch, id });
   if (!next) {
     throw new Error("Preset label and template are required.");
   }
-  state.quickPresets[index] = next;
+  quickModel.quickPresets[index] = next;
   saveQuickPresets();
   return next;
 }
 
 function removeQuickPreset(id) {
-  const index = state.quickPresets.findIndex((preset) => preset.id === id);
+  const index = quickModel.quickPresets.findIndex((preset) => preset.id === id);
   if (index < 0) {
     return false;
   }
-  state.quickPresets.splice(index, 1);
+  quickModel.quickPresets.splice(index, 1);
   saveQuickPresets();
   return true;
 }
@@ -130,12 +139,12 @@ function migrateQuickPresetsToLatestSeedVersion() {
 
   if (currentSeed < 3) {
     const replacedIds = new Set([...QUICK_LEGACY_DEFAULT_IDS, ...QUICK_DEFAULT_IDS]);
-    const preservedCustom = state.quickPresets.filter((preset) => !replacedIds.has(preset.id));
-    state.quickPresets = [...preservedCustom, ...defaultQuickPresets()];
+    const preservedCustom = quickModel.quickPresets.filter((preset) => !replacedIds.has(preset.id));
+    quickModel.quickPresets = [...preservedCustom, ...defaultQuickPresets()];
   } else {
-    const savedIds = new Set(state.quickPresets.map(preset => preset.id));
+    const savedIds = new Set(quickModel.quickPresets.map(preset => preset.id));
     const additions = currentSeed < 4 ? ["gemini-only", "powershell-only", "cursor-agent-only"] : ["cursor-agent-only"];
-    state.quickPresets.push(...defaultQuickPresets().filter(preset =>
+    quickModel.quickPresets.push(...defaultQuickPresets().filter(preset =>
       additions.includes(preset.id) && !savedIds.has(preset.id)));
   }
   saveQuickPresets();
@@ -182,7 +191,7 @@ function clampQuickCommandSize(width, height = 0, margin = 10) {
 }
 
 function positionQuickCommandPanel(paneId) {
-  const meta = state.paneMeta.get(paneId);
+  const meta = quickModel.paneMeta.get(paneId);
   if (!meta?.quickPanel || !meta?.quickBtn) {
     return;
   }
@@ -250,8 +259,8 @@ function ensureQuickCommandGlobalCloseBinding() {
   if (!quickCommandPositionBound) {
     quickCommandPositionBound = true;
     const reposition = () => {
-      if (state.quickCommandOpenPaneId) {
-        positionQuickCommandPanel(state.quickCommandOpenPaneId);
+      if (quickModel.quickCommandOpenPaneId) {
+        positionQuickCommandPanel(quickModel.quickCommandOpenPaneId);
       }
     };
     window.addEventListener("resize", reposition);
@@ -260,7 +269,7 @@ function ensureQuickCommandGlobalCloseBinding() {
 }
 
 function setQuickCommandPanelVisibility(paneId, isOpen) {
-  const meta = state.paneMeta.get(paneId);
+  const meta = quickModel.paneMeta.get(paneId);
   if (!meta?.quickPanel) {
     return;
   }
@@ -284,14 +293,14 @@ function setQuickCommandPanelVisibility(paneId, isOpen) {
 }
 
 function closeQuickCommandPanels(exceptPaneId = null) {
-  for (const [paneId, meta] of state.paneMeta.entries()) {
+  for (const [paneId, meta] of quickModel.paneMeta.entries()) {
     if (!meta?.quickPanel || paneId === exceptPaneId) {
       continue;
     }
     setQuickCommandPanelVisibility(paneId, false);
   }
   if (!exceptPaneId) {
-    state.quickCommandOpenPaneId = null;
+    quickModel.quickCommandOpenPaneId = null;
   }
 }
 
@@ -328,9 +337,9 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
   const closePanelBtn = document.createElement("button");
   closePanelBtn.className = "pane-btn";
   closePanelBtn.type = "button";
-  closePanelBtn.textContent = "×";
-  closePanelBtn.title = "Close";
-  closePanelBtn.setAttribute("aria-label", "Close");
+  closePanelBtn.innerHTML = paneIconMarkup("close");
+  closePanelBtn.title = "Close quick commands";
+  closePanelBtn.setAttribute("aria-label", closePanelBtn.title);
 
   titleActions.append(manageBtn, closePanelBtn);
   titleBar.append(title, titleActions);
@@ -343,6 +352,7 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
   tools.setAttribute("role", "group");
   tools.setAttribute("aria-label", "Command tools");
   for (const { id, label } of QUICK_TOOLS) {
+    if (remoteQuick && id === "powershell") continue;
     if (window.wincmuxProviders.some(p => p.id === id && p.uiEnabled === false)) continue;
     const card = document.createElement("button");
     card.type = "button";
@@ -351,7 +361,7 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
     card.title = label;
     const icon = document.createElement("span");
     icon.className = "launch-profile-icon";
-    icon.innerHTML = window.wincmuxLaunchProfiles.iconMarkup(id);
+    icon.innerHTML = remoteQuick ? remoteQuick.icon(id) : window.wincmuxLaunchProfiles.iconMarkup(id);
     const name = document.createElement("span");
     name.className = "launch-profile-name";
     name.textContent = label;
@@ -434,7 +444,7 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
   const deleteBtn = document.createElement("button");
   deleteBtn.className = "pane-btn pane-btn-danger";
   deleteBtn.type = "button";
-  deleteBtn.textContent = "Delete";
+  deleteBtn.textContent = "Delete saved command";
 
   manageActions.append(addBtn, updateBtn, deleteBtn);
   editor.append(labelInput, templateInput, manageActions);
@@ -443,7 +453,7 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
   let writing = false;
   const closePanel = () => {
     setQuickCommandPanelVisibility(paneId, false);
-    if (state.quickCommandOpenPaneId === paneId) state.quickCommandOpenPaneId = null;
+    if (quickModel.quickCommandOpenPaneId === paneId) quickModel.quickCommandOpenPaneId = null;
   };
 
   const sendCommand = async (text, run = false) => {
@@ -452,11 +462,11 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
     writing = true;
     syncExecution();
     try {
-      if (await paneHandlers.insertQuickCommand(paneId, text, run) === false) return;
+      if (await (remoteQuick ?? paneHandlers).insertQuickCommand(paneId, text, run) === false) return;
       addQuickHistory(assistant, text);
       closePanel();
     } catch (err) {
-      setStatus(String(err), true);
+      quickStatus(String(err), true);
     } finally {
       writing = false;
       syncExecution();
@@ -603,9 +613,9 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
       quickState.presetId = created.id;
       quickState.values = {};
       render();
-      setStatus("Quick preset added");
+      quickStatus("Quick preset added");
     } catch (err) {
-      setStatus(String(err), true);
+      quickStatus(String(err), true);
     }
   });
 
@@ -623,27 +633,30 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
       });
       quickState.values = {};
       render();
-      setStatus("Quick preset updated");
+      quickStatus("Quick preset updated");
     } catch (err) {
-      setStatus(String(err), true);
+      quickStatus(String(err), true);
     }
   });
 
-  deleteBtn.addEventListener("click", (ev) => {
+  deleteBtn.addEventListener("click", async (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
     if (!quickState.presetId) {
       return;
     }
-    const removed = removeQuickPreset(quickState.presetId);
+    const preset = quickModel.quickPresets.find(item => item.id === quickState.presetId);
+    if (!preset || !await window.imageSize.confirmDelete(preset.label, "Delete this command from your saved commands?")) return;
+    if (!deleteBtn.isConnected || quickState.presetId !== preset.id || !quickModel.quickPresets.includes(preset)) return;
+    const removed = removeQuickPreset(preset.id);
     if (!removed) {
-      setStatus("Preset not found.", true);
+      quickStatus("Preset not found.", true);
       return;
     }
     quickState.presetId = null;
     quickState.values = {};
     render();
-    setStatus("Quick preset deleted");
+    quickStatus("Quick preset deleted");
   });
 
   quickPanel.addEventListener("pointerdown", (ev) => {
@@ -654,7 +667,7 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
     ev.preventDefault();
     ev.stopPropagation();
     closePanel();
-    (quickBtn.getClientRects().length ? quickBtn : state.paneMeta.get(paneId)?.actionsOverflowBtn)?.focus();
+    (quickBtn.getClientRects().length ? quickBtn : quickModel.paneMeta.get(paneId)?.actionsOverflowBtn)?.focus();
   });
 
   quickBtn.addEventListener("click", (ev) => {
@@ -669,7 +682,7 @@ function bindQuickCommandPanel(paneId, quickPanel, quickBtn) {
     }
     closeQuickCommandPanels(opening ? paneId : null);
     setQuickCommandPanelVisibility(paneId, opening);
-    state.quickCommandOpenPaneId = opening ? paneId : null;
+    quickModel.quickCommandOpenPaneId = opening ? paneId : null;
     if (opening) {
       editor.hidden = true;
       manageBtn.setAttribute("aria-expanded", "false");

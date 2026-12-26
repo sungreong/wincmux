@@ -1,0 +1,96 @@
+/* Launch tool settings: header, error and Save/Cancel stay visible while the list and the form scroll. */
+#launchSettingsDialog[open] {
+  box-sizing: border-box; display: flex; flex-direction: column;
+  max-width: none; max-height: calc(100dvh - 24px); overflow: hidden;
+}
+#launchSettingsDialog > * { flex: none; min-width: 0; }
+#launchSettingsDialog .launch-settings-header { align-items: center; gap: 12px; padding: 12px 16px; }
+#launchSettingsDialog .launch-settings-header > div { min-width: 0; overflow-wrap: anywhere; }
+#launchSettingsDialog .launch-settings-header h2 { margin: 0 0 2px; line-height: 1.3; }
+#launchSettingsDialog .launch-settings-header p { margin: 0; line-height: 1.4; }
+
+#launchSettingsDialog .launch-settings-body {
+  flex: 0 1 auto; min-height: 0; overflow: hidden;
+  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+}
+#launchSettingsDialog .launch-settings-sidebar { min-width: 0; min-height: 0; gap: 8px; padding: 12px; }
+#launchSettingsDialog .launch-settings-sidebar > * { flex: none; }
+#launchSettingsDialog .launch-settings-list {
+  flex: 1 1 auto; min-height: 0; max-height: none; gap: 2px;
+  overscroll-behavior: contain; scroll-padding: 8px; scrollbar-width: thin;
+}
+#launchSettingsDialog .launch-settings-editor {
+  min-height: 0; gap: 12px; padding: 14px 16px; overflow-y: auto;
+  overscroll-behavior: contain; scroll-padding: 16px; scrollbar-width: thin;
+}
+#launchSettingsDialog .launch-settings-editor > * { flex-shrink: 0; min-width: 0; }
+
+/* Selection: accent bar, filled row and stronger name, so it differs from hover and focus. */
+#launchSettingsDialog .launch-settings-row {
+  box-sizing: border-box; width: 100%; min-height: 40px; padding: 5px 8px;
+  border: 0; border-inline-start: 3px solid transparent; border-radius: var(--radius-control);
+}
+#launchSettingsDialog .launch-settings-row .launch-default-badge { align-self: center; }
+#launchSettingsDialog .launch-settings-row:hover { background: var(--surface-hover); }
+#launchSettingsDialog .launch-settings-row[data-selected="true"] {
+  border-inline-start-color: var(--accent); background: var(--surface-selected); font-weight: var(--weight-strong);
+}
+#launchSettingsDialog .launch-settings-row:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+#launchSettingsDialog .launch-settings-sidebar > button { min-height: 32px; }
+#launchSettingsDialog .launch-order-actions { gap: 4px; }
+#launchSettingsDialog .launch-order-actions button { min-height: 32px; font-size: var(--type-label); }
+#launchSettingsDialog .launch-order-actions :is([data-action="up"], [data-action="down"]) {
+  display: inline-grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; padding: 0; line-height: 1;
+}
+#launchSettingsDialog .launch-order-actions [data-action="reset"] {
+  flex: 1 1 96px; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.25;
+}
+
+#launchSettingsDialog .launch-settings-editor label { gap: 5px; }
+#launchSettingsDialog .launch-settings-editor :is(input:not([type="checkbox"]), select, textarea) { box-sizing: border-box; }
+#launchSettingsDialog .launch-settings-editor textarea { min-height: 72px; line-height: 1.45; resize: vertical; overflow-wrap: anywhere; }
+#launchSettingsDialog .launch-field-help { margin: -6px 0 0; line-height: 1.45; }
+#launchSettingsDialog .launch-default-option { min-height: 28px; }
+#launchSettingsDialog .launch-default-option input { flex: none; margin: 0; }
+#launchSettingsDialog .launch-delete { min-height: 32px; border-color: var(--border-default); }
+#launchSettingsDialog .launch-delete:hover { border-color: var(--danger); background: var(--danger-surface); }
+
+/* Errors sit directly above Save. The hidden attribute still decides whether they show. */
+#launchSettingsDialog .launch-settings-error {
+  max-height: 72px; margin: 0; padding: 8px 16px; overflow-y: auto; overflow-wrap: anywhere;
+  border-top: 1px solid var(--danger); background: var(--danger-surface); line-height: 1.45;
+}
+#launchSettingsDialog .launch-settings-footer { flex-wrap: wrap; padding: 10px 16px; }
+#launchSettingsDialog .launch-settings-footer > span { flex: 1 1 150px; min-width: 0; line-height: 1.4; }
+#launchSettingsDialog .launch-settings-footer button { min-width: 72px; min-height: 32px; }
+#launchSettingsDialog .launch-save { border-color: var(--accent); background: var(--accent); color: var(--text-on-accent); font-weight: var(--weight-strong); }
+#launchSettingsDialog .launch-save:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+
+@media (min-width: 601px) and (max-height: 580px) {
+  #launchSettingsDialog .launch-settings-header { padding-block: 8px; }
+  #launchSettingsDialog .launch-settings-footer { padding-block: 8px; }
+  #launchSettingsDialog .launch-settings-error { padding-block: 5px; }
+  #launchSettingsDialog .launch-settings-editor { gap: 8px; padding-block: 10px; }
+  #launchSettingsDialog .launch-field-help { margin-top: -4px; }
+  #launchSettingsDialog .launch-settings-editor textarea { height: 74px; }
+}
+
+/* Narrow: one column with one main scroll; the tool list stays short so the form is close. */
+@media (max-width: 600px) {
+  #launchSettingsDialog[open] { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  #launchSettingsDialog .launch-settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; overflow-y: auto; scroll-padding: 16px; }
+  #launchSettingsDialog .launch-settings-list { flex: none; max-height: 128px; }
+  #launchSettingsDialog .launch-settings-editor { overflow: visible; }
+}
+/* Very short windows: scroll the whole dialog instead of squeezing the form. */
+@media (max-height: 420px) {
+  #launchSettingsDialog[open] { overflow-y: auto; scroll-padding: 16px; }
+  #launchSettingsDialog .launch-settings-body { flex: none; grid-template-rows: auto; overflow: visible; }
+  #launchSettingsDialog .launch-settings-list { max-height: 168px; }
+  #launchSettingsDialog .launch-settings-editor { overflow: visible; }
+}
+@media (forced-colors: active) {
+  #launchSettingsDialog .launch-settings-row { border-inline-start-color: Canvas; }
+  #launchSettingsDialog .launch-settings-row[data-selected="true"] { border-inline-start-color: Highlight; }
+}

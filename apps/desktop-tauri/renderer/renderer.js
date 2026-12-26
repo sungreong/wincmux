@@ -201,6 +201,7 @@ function showShortcutHelp() {
     return;
   }
   shortcutOverlay.hidden = false;
+  shortcutOverlay.showModal();
   shortcutCloseBtn?.focus();
 }
 
@@ -208,8 +209,9 @@ function hideShortcutHelp() {
   if (!shortcutOverlay) {
     return;
   }
+  shortcutOverlay.close();
   shortcutOverlay.hidden = true;
-  paneApi.focusPaneTerm(state.selectedPaneId);
+  if (document.activeElement === document.body) paneApi.focusPaneTerm(state.selectedPaneId);
 }
 
 function toggleShortcutHelp() {
@@ -718,6 +720,7 @@ async function openStoredNotification(notificationId) {
 async function loadWorkspaces() {
   const res = await rpc("workspace.list", {});
   state.workspaces = res.workspaces ?? [];
+  if(window.workspaceWindowId) state.workspaces=state.workspaces.filter(ws=>ws.id===window.workspaceWindowId);
   const rememberedWorkspaceId = localStorage.getItem(STORAGE_KEYS.selectedWorkspaceId);
   if (
     rememberedWorkspaceId &&
@@ -1047,29 +1050,36 @@ async function startSessionForPane(paneId, options = {}) {
   terminalMetadata.transfer(existing ?? dormant?.session_id ?? paneId, sid);
   if (accountProfiles && Object.values(accountProfiles).some(Boolean)) localStorage.setItem("wincmux.accounts.session."+sid,JSON.stringify(accountProfiles));
   clearDormantPaneSession(paneId);
-  state.paneSessions[paneId] = sid;
-  const newGroupId = groupIdForNewPaneSession(paneId, effectiveCmd, effectiveArgs, options.groupId ?? null);
-  if (newGroupId) {
-    await setSessionGroup(workspaceId, sid, newGroupId).catch(() => {});
+  // A paint between session.run and session.list still sees the previous session list.
+  const pending = state.pendingSessionBindings ??= new Set();
+  pending.add(sid);
+  try {
+    state.paneSessions[paneId] = sid;
+    const newGroupId = groupIdForNewPaneSession(paneId, effectiveCmd, effectiveArgs, options.groupId ?? null);
+    if (newGroupId) {
+      await setSessionGroup(workspaceId, sid, newGroupId).catch(() => {});
+    }
+    setPaneGroupHint(paneId, null);
+    await rpc("pane.session.bind", {
+      workspace_id: workspaceId,
+      pane_id: paneId,
+      session_id: sid,
+    }).catch(() => {});
+    if (typeof globalThis.recordOverlayPaneSession === "function") {
+      globalThis.recordOverlayPaneSession({
+        workspaceId,
+        paneId,
+        sessionId: sid,
+        command: effectiveCmd ?? state.terminal.default_shell ?? "pwsh.exe",
+        args: effectiveArgs ?? [],
+        cwd: effectiveCwd ?? ws.path,
+        time: new Date().toISOString()
+      });
+    }
+    await loadSessions(workspaceId, transitionSeq);
+  } finally {
+    pending.delete(sid);
   }
-  setPaneGroupHint(paneId, null);
-  await rpc("pane.session.bind", {
-    workspace_id: workspaceId,
-    pane_id: paneId,
-    session_id: sid,
-  }).catch(() => {});
-  if (typeof globalThis.recordOverlayPaneSession === "function") {
-    globalThis.recordOverlayPaneSession({
-      workspaceId,
-      paneId,
-      sessionId: sid,
-      command: effectiveCmd ?? state.terminal.default_shell ?? "pwsh.exe",
-      args: effectiveArgs ?? [],
-      cwd: effectiveCwd ?? ws.path,
-      time: new Date().toISOString()
-    });
-  }
-  await loadSessions(workspaceId, transitionSeq);
   await loadPaneGroups(workspaceId, transitionSeq);
   if (isTransitionStale(transitionSeq, workspaceId)) {
     return sid;
@@ -1295,6 +1305,7 @@ async function runWorkspaceTransition(workspaceId, options = {}) {
   }
 }
 async function switchWorkspace(workspaceId) {
+  if(window.workspaceWindowId && workspaceId!==window.workspaceWindowId)throw Error("Workspace changed");
   await runWorkspaceTransition(workspaceId, { reason: "switch", forceLayout: true, autoSession: true });
   window.dispatchEvent(new Event("wincmux-profile-context"));
 }
@@ -1451,7 +1462,7 @@ async function onCreateWorkspace({ automatic = false } = {}) {
   }
 }
 async function deleteWorkspaceById(workspaceId) {
-  if (window.wincmuxFocus?.hasWorkspace(workspaceId)) throw Error(window.wincmuxI18n.t("Return focus windows before deleting this workspace."));
+  if (window.wincmuxFocus?.hasWorkspace(workspaceId)) throw Error(window.wincmuxI18n.t("Move terminals back before deleting this workspace."));
   const ws = state.workspaces.find((item) => item.id === workspaceId);
   if (!ws) {
     return;
@@ -2876,27 +2887,32 @@ function openWsInfoPanel(ws, anchorEl) {
 
   panel.classList.remove("ws-info-panel-agent-assets", "ws-info-panel-input-assets");
   titleEl.textContent = ws.name;
+  titleEl.title = ws.name;
   $("wsInfoPath").value = ws.path;
+  $("wsInfoPath").title = ws.path;
   $("wsInfoCopyPath").onclick = () => {
     void window.wincmux.clipboardWrite(ws.path)
       .then(() => setStatus(`폴더 경로 복사: ${ws.path}`))
       .catch((err) => setStatus(String(err), true));
   };
   descInput.value = ws.description ?? "";
+  overlay.dataset.workspaceId = ws.id;
   overlay.style.display = "";
+  overlay.showModal();
+  $("wsInfoCloseBtn").focus();
 
   // Quick action buttons
   const qaEl = $("wsQuickActions");
   if (qaEl) {
     qaEl.innerHTML = "";
     const openWorkspaceViewer = (tab) => {
-      closeWsInfoPanel();
+      closeWsInfoPanel(false);
       void (state.selectedWorkspaceId === ws.id ? Promise.resolve() : runWorkspaceTransition(ws.id, { reason: "viewer", forceLayout: true, autoSession: false }))
         .then(() => window.wincmuxWorkspaceViewer.open(tab))
         .catch((e) => setStatus(String(e?.message ?? e), true));
     };
     const startQuickTerminal = () => {
-      closeWsInfoPanel();
+      closeWsInfoPanel(false);
       void (async () => {
         if (state.selectedWorkspaceId !== ws.id) await switchWorkspace(ws.id);
         const groupId = state.selectedGroupId
@@ -2918,11 +2934,27 @@ function openWsInfoPanel(ws, anchorEl) {
     for (const a of actions) {
       const btn = document.createElement("button");
       btn.className = "ws-quick-btn";
-      btn.textContent = a.label;
+      const [icon, tool] = {
+        Files:["files"], Explorer:["folder"], VSCode:["code","vscode"], Git:["gitBranch","git"],
+        "Git diff":["compareFiles","git"], "Agent Assets":["skills"], "Input Assets":["insert"], "+ Terminal":["modeTerminal"]
+      }[a.label];
+      btn.type = "button";
+      btn.innerHTML = paneIconMarkup(icon);
+      const caption = document.createElement("span");
+      caption.textContent = a.label;
+      btn.append(caption);
+      btn.setAttribute("aria-label", a.label);
+      if (a.label === "Input Assets") {
+        btn.setAttribute("aria-controls","wsInputAssets");
+        btn.setAttribute("aria-expanded","false");
+      }
+      if (tool) btn.dataset.tool = tool;
       btn.title = a.title;
       btn.addEventListener("click", a.fn);
       qaEl.appendChild(btn);
     }
+    window.wincmuxWorkspaceTools.update();
+    void window.wincmuxWorkspaceTools.refresh();
   }
 
   // Position popup near the workspace row while keeping it inside the viewport.
@@ -2969,7 +3001,7 @@ function openWsInfoPanel(ws, anchorEl) {
         </div>`;
       }).join("");
       const more = sessions.length > 8 ? `<div class="ws-summary-more">+ ${sessions.length - 8} more</div>` : "";
-      const body = sessions.length === 0 ? '<div class="ws-section-none">none</div>' : items + more;
+      const body = sessions.length === 0 ? '<div class="ws-section-none">No recent sessions</div>' : items + more;
       return `<div class="ws-section-card">
         <div class="ws-section-card-title">${label} (${sessions.length})</div>
         <div class="ws-section-card-body">${body}</div>
@@ -3083,9 +3115,17 @@ function openWsInfoPanel(ws, anchorEl) {
   }
 }
 
-function closeWsInfoPanel() {
+function closeWsInfoPanel(restore = true) {
   const overlay = $("wsInfoOverlay");
-  if (overlay) overlay.style.display = "none";
+  if (!overlay?.open) return;
+  overlay.close();
+  overlay.style.display = "none";
+  if (restore) {
+    const id = CSS.escape(overlay.dataset.workspaceId);
+    const info = document.querySelector(`.ws-info-btn[data-workspace-id="${id}"]`);
+    const trigger = info?.checkVisibility() ? info : info?.closest("li")?.querySelector(".ws-actions-toggle");
+    (trigger?.checkVisibility() ? trigger : $("toggleWorkspacePanelBtn"))?.focus({preventScroll:true});
+  }
 }
 
 async function loadGitSummary(ws) {
@@ -3097,6 +3137,7 @@ async function loadGitSummary(ws) {
   if (inputArea) inputArea.style.display = "none";
   const panel = $("wsInfoPanel");
   if (panel) panel.classList.remove("ws-info-panel-agent-assets", "ws-info-panel-input-assets");
+  document.querySelector('#wsQuickActions [aria-controls="wsInputAssets"]')?.setAttribute("aria-expanded","false");
   const summaryEl = $("wsSessionSummary");
   if (summaryEl) summaryEl.style.display = "";
 
@@ -3112,10 +3153,11 @@ async function loadGitSummary(ws) {
 
   try {
     const info = await window.wincmux.gitInfo(ws.path);
+    if ($("wsInfoOverlay").dataset.workspaceId !== ws.id) return;
     let html = "";
 
     if (info.branch) {
-      html += `<div class="ws-git-branch">Branch: ${info.branch}</div>`;
+      html += `<div class="ws-git-branch">Branch: ${htmlEscape(info.branch)}</div>`;
     }
 
     if (info.dirty_files.length > 0) {
@@ -3128,7 +3170,7 @@ async function loadGitSummary(ws) {
                   : status === "??" ? "ws-git-untracked"
                   : status === "D"  ? "ws-git-deleted"
                   : status === "A"  ? "ws-git-added" : "";
-        html += `<div class="ws-git-file ${cls}"><span class="ws-git-status">${status || "?"}</span><span class="ws-git-path" title="${file}">${file}</span></div>`;
+        html += `<div class="ws-git-file ${cls}"><span class="ws-git-status">${status || "?"}</span><span class="ws-git-path" title="${htmlEscape(file)}">${htmlEscape(file)}</span></div>`;
       }
       if (info.dirty_files.length > 20) {
         html += `<div class="ws-summary-more">+ ${info.dirty_files.length - 20} more</div>`;
@@ -3144,14 +3186,17 @@ async function loadGitSummary(ws) {
       for (const line of info.recent_commits) {
         const sha = line.slice(0, 7);
         const msg = line.slice(8);
-        html += `<div class="ws-git-commit"><span class="ws-git-sha">${sha}</span><span class="ws-git-msg" title="${msg}">${msg}</span></div>`;
+        html += `<div class="ws-git-commit"><span class="ws-git-sha">${sha}</span><span class="ws-git-msg" title="${htmlEscape(msg)}">${htmlEscape(msg)}</span></div>`;
       }
       html += "</div>";
     }
 
     if (!html) {
-      const hint = info.debug_error ? `<div class="ws-git-error-detail">${info.debug_error}</div>` : "";
-      html = `<div class="ws-git-loading">Not a git repository (.git folder not found)</div>${hint}`;
+      const hint = info.debug_error ? `<div class="ws-git-error-detail">${htmlEscape(info.debug_error)}</div>` : "";
+      const reason = /not a git repository/i.test(info.debug_error || "")
+        ? "Not a git repository (.git folder not found)" : "Could not read Git status.";
+      html = `<div class="ws-git-loading">${reason}</div>${hint}`;
+      void window.wincmuxWorkspaceTools.refresh();
     }
 
     gitArea.innerHTML = html;
@@ -3207,7 +3252,7 @@ function bindWsInfoPanel() {
   }
   const overlay = $("wsInfoOverlay");
   if (overlay) {
-    // Click on backdrop (overlay itself, not the panel) closes it
+    overlay.addEventListener("cancel", ev => { ev.preventDefault(); closeWsInfoPanel(); });
     overlay.addEventListener("click", (ev) => {
       if (ev.target === overlay) closeWsInfoPanel();
     });
@@ -3306,6 +3351,10 @@ function bindEvents() {
   const setAddMode=()=>{
     $("workspaceFolderFields").hidden=addMode.value==="clone";
     cloneForm.hidden=addMode.value!=="clone";
+    if (!cloneForm.hidden) {
+      window.wincmuxWorkspaceTools.update();
+      void window.wincmuxWorkspaceTools.refresh();
+    }
   };
   addMode.onchange=setAddMode;
   $("clonePickParent").onclick=async()=>{
@@ -3314,7 +3363,7 @@ function bindEvents() {
   };
   cloneForm.onsubmit=async event=>{
     event.preventDefault();
-    if(addMode.disabled || workspaceCreatePending) return;
+    if(addMode.disabled || workspaceCreatePending || cloneForm.querySelector('[type="submit"]').disabled) return;
     const controls=[addMode,...cloneForm.elements];
     for(const item of controls) item.disabled=true;
     $("cloneStatus").textContent="복제 중…";
@@ -3370,6 +3419,10 @@ function bindEvents() {
   }
   shortcutHelpBtn?.addEventListener("click", () => toggleShortcutHelp());
   shortcutCloseBtn?.addEventListener("click", () => hideShortcutHelp());
+  shortcutOverlay?.addEventListener("close", () => {
+    if (!shortcutOverlay.open) shortcutOverlay.hidden = true;
+  });
+  shortcutOverlay?.addEventListener("cancel", ev => { ev.preventDefault(); hideShortcutHelp(); });
   shortcutOverlay?.addEventListener("click", (ev) => {
     if (ev.target === shortcutOverlay) {
       hideShortcutHelp();
@@ -3436,19 +3489,26 @@ function bindKeyboardShortcuts() {
     const shift = ev.shiftKey;
     const alt = ev.altKey;
 
-    if (ev.key === "Escape" && shortcutOverlay && !shortcutOverlay.hidden) {
-      ev.preventDefault();
-      hideShortcutHelp();
+    const panel = ev.target.closest?.("#shortcutOverlay:modal, #wsInfoOverlay:modal");
+    if (panel && ev.key === "Tab" && !ctrl && !alt) {
+      const stops = [...panel.querySelectorAll("button, input, select, textarea, a[href], summary, [tabindex]")]
+        .filter(el => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert]") && el.checkVisibility({visibilityProperty:true}));
+      if (stops.length && document.activeElement === (shift ? stops[0] : stops.at(-1))) {
+        ev.preventDefault();
+        (shift ? stops.at(-1) : stops[0]).focus();
+      }
       return;
     }
+    if (shortcutOverlay?.open) {
+      if (ev.key === "Escape" || (ctrl && !alt && !shift && ev.code === "Slash")) {
+        ev.preventDefault();
+        if (!ev.repeat) hideShortcutHelp();
+      }
+      return;
+    }
+    if ($("wsInfoOverlay")?.open) return;
 
-    const inputAssetOverlay = $("inputAssetPromptOverlay");
-    if (ev.key === "Escape" && document.querySelector(".asset-zoom[open],.image-markup[open],.image-size-dialog[open],.asset-confirm[open]")) return;
-    if (ev.key === "Escape" && inputAssetOverlay && !inputAssetOverlay.hidden) {
-      ev.preventDefault();
-      closeInputAssetPrompt();
-      return;
-    }
+    if (ev.key === "Escape" && document.querySelector("#inputAssetPromptOverlay[open],.asset-zoom[open],.image-markup[open],.image-size-dialog[open],.asset-confirm[open]")) return;
 
     if (ev.key === "Escape" && state.paneMove?.sourcePaneId) {
       ev.preventDefault();
@@ -3647,6 +3707,7 @@ async function bootstrap() {
       localStorage.getItem(STORAGE_KEYS.lastWorkspacePath) ?? "C:\\";
     wsPathInput.value = rememberedPath;
     await loadWorkspaces();
+    if(window.workspaceWindowId && !state.workspaces.length) throw Error("Workspace unavailable");
     if (state.workspaces.length === 0) {
       wsNameInput.value = "workspace-1";
       await onCreateWorkspace({ automatic: true });
@@ -3667,6 +3728,11 @@ async function bootstrap() {
     }, 3000);
     const activation = await window.wincmux.takeActivation();
     if (activation?.notification_id) await openNotificationById(activation.notification_id, activation.notification);
+    if(window.workspaceWindowId){
+      const pane=state.selectedPaneId;
+      if(pane && !state.paneSessions[pane] && !state.dormantPaneSessions[pane]) await startSessionForPane(pane,{focusTerm:false});
+      await window.wincmuxFocus.startDesk();
+    }
     state.bootstrapReady = true;
     void window.wincmuxMcpSettings?.refresh();
     setStatus("Ready");

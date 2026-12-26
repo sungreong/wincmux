@@ -1,0 +1,187 @@
+.quickcmd-toggle.active {
+  border-color: var(--accent);
+  background: var(--success-surface);
+  color: var(--success);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.quickcmd-toggle {
+  width: 30px;
+  min-width: 30px;
+  height: 28px;
+  padding: 0;
+}
+
+.quickcmd-popover {
+  display: none;
+  position: fixed;
+  right: auto;
+  top: auto;
+  z-index: var(--z-popover);
+  width: min(480px, calc(100vw - 20px));
+  max-height: calc(100vh - 20px);
+  overflow-y: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-container);
+  background: var(--surface-input);
+  padding: var(--space-2);
+  gap: var(--space-2);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--surface-canvas) 35%, transparent);
+}
+
+.quickcmd-popover.open {
+  display: grid;
+}
+
+.quickcmd-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.quickcmd-title {
+  font-size: var(--type-label);
+  color: var(--text-primary);
+}
+
+.quickcmd-manage-actions,
+.quickcmd-execute {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.quickcmd-tools .launch-profile-card[aria-pressed="true"] {
+  border-color: var(--launcher-color, var(--accent));
+  background: var(--surface-control);
+}
+
+.quickcmd-execute {
+  justify-content: flex-end;
+}
+
+.quickcmd-execute .pane-btn,
+.quickcmd-titlebar .pane-btn,
+.quickcmd-editor .pane-btn {
+  min-height: 32px;
+}
+
+.quickcmd-titlebar .pane-btn:last-child {
+  width: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.quickcmd-editor .pane-btn.pane-btn-danger {
+  margin-inline-start: auto;
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+
+.quickcmd-execute .quickcmd-run:enabled {
+  border-color: var(--accent);
+  background: var(--surface-control);
+  color: var(--text-primary);
+}
+
+.quickcmd-editor {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+  border-top: 1px solid var(--border-default);
+  padding-top: var(--space-2);
+}
+
+.quickcmd-popover [hidden] {
+  display: none;
+}
+
+.quickcmd-popover :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.quickcmd-select,
+.quickcmd-input,
+.quickcmd-template,
+.quickcmd-preview {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border-default);
+  background: var(--surface-input);
+  color: var(--text);
+  border-radius: var(--radius-container);
+  padding: var(--space-2) var(--space-2);
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: var(--type-label);
+}
+
+.quickcmd-template,
+.quickcmd-preview {
+  resize: vertical;
+  min-height: 48px;
+}
+
+.quickcmd-preview {
+  color: var(--text-primary);
+}
+
+.quickcmd-params {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.quickcmd-param-row {
+  display: block;
+}
+
+.quickcmd-chip-row {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.quickcmd-chip {
+  border: 1px solid var(--border-default);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  border-radius: var(--radius-pill);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--type-caption);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quickcmd-recent-label {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: var(--type-caption);
+}
+
+.quickcmd-danger-confirm {
+  display: none;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-container);
+  background: color-mix(in srgb, var(--danger) 45%, transparent);
+  padding: var(--space-2);
+  gap: var(--space-2);
+}
+
+.quickcmd-danger-confirm.open {
+  display: grid;
+}
+
+.quickcmd-danger-text {
+  font-size: var(--type-label);
+  color: var(--danger);
+}
+
+.quickcmd-danger-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}

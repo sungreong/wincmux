@@ -12,9 +12,7 @@ const STORAGE_KEYS = {
   splitRatios: "wincmux.splitRatios",
   paneFontSizes: "wincmux.paneFontSizes",
   paneAutoResize: "wincmux.paneAutoResize",
-  quickPresets: "wincmux.quickPresets.v1",
-  quickHistory: "wincmux.quickHistory.v1",
-  quickPresetSeedVersion: "wincmux.quickPresets.seedVersion",
+  ...QUICK_KEYS,
   rendererPromptFallback: "wincmux.features.rendererPromptFallback",
   selectedWorkspaceId: "wincmux.selectedWorkspaceId",
   workspaceNotes: "wincmux.workspaceNotes",
@@ -36,185 +34,6 @@ function parseStoredMap(storageKey) {
     return {};
   }
 }
-
-const QUICK_TOOLS = [
-  ...window.wincmuxProviders.filter(provider => provider.launcher),
-  { id: "powershell", label: "PowerShell" }
-];
-const QUICK_ASSISTANTS = QUICK_TOOLS.map(tool => tool.id);
-const QUICK_HISTORY_LIMIT = 24;
-const QUICK_PRESET_SEED_VERSION = 5;
-const QUICK_LEGACY_DEFAULT_IDS = ["codex-basic", "codex-full-auto", "claude-basic", "claude-with-model"];
-const QUICK_PRESET_DEFAULTS = [
-  {
-    assistant: "codex",
-    id: "codex-only",
-    label: "Codex Only",
-    template: "codex "
-  },
-  {
-    assistant: "codex",
-    id: "codex-read-only",
-    label: "Read-only",
-    template: "codex --sandbox read-only --ask-for-approval on-request "
-  },
-  {
-    assistant: "codex",
-    id: "codex-auto-edit",
-    label: "Auto Edit",
-    template: "codex --sandbox workspace-write --ask-for-approval on-request "
-  },
-  {
-    assistant: "codex",
-    id: "codex-no-prompt",
-    label: "No Prompt",
-    template: "codex --sandbox workspace-write --ask-for-approval never "
-  },
-  {
-    assistant: "codex",
-    id: "codex-dangerous",
-    label: "Dangerous",
-    template: "codex --dangerously-bypass-approvals-and-sandbox "
-  },
-  {
-    assistant: "claude",
-    id: "claude-only",
-    label: "Claude Only",
-    template: "claude "
-  },
-  {
-    assistant: "claude",
-    id: "claude-read-only",
-    label: "Read-only",
-    template: "claude --permission-mode plan "
-  },
-  {
-    assistant: "claude",
-    id: "claude-auto-edit",
-    label: "Auto Edit",
-    template: "claude --permission-mode acceptEdits "
-  },
-  {
-    assistant: "claude",
-    id: "claude-no-prompt",
-    label: "No Prompt",
-    template: "claude --permission-mode dontAsk "
-  },
-  {
-    assistant: "claude",
-    id: "claude-dangerous",
-    label: "Dangerous",
-    template: "claude --dangerously-skip-permissions "
-  },
-  { assistant: "cursor-agent", id: "cursor-agent-only", label: "Cursor", template: "cursor-agent" },
-  { assistant: "gemini", id: "gemini-only", label: "Gemini CLI", template: "gemini" },
-  { assistant: "powershell", id: "powershell-only", label: "PowerShell", template: "powershell.exe" }
-];
-const QUICK_DEFAULT_IDS = QUICK_PRESET_DEFAULTS.map((preset) => preset.id);
-const QUICK_PARAM_HINTS = {
-  codex: {
-    "ask-for-approval": ["on-request", "on-failure", "never", "untrusted"],
-    sandbox: ["danger-full-access", "workspace-write", "read-only"],
-    model: ["gpt-5", "gpt-5-mini", "gpt-5-codex"],
-    "permission-mode": ["on-request", "never", "untrusted"]
-  },
-  claude: {
-    model: ["sonnet", "opus", "haiku"],
-    "permission-mode": ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"],
-    permission_mode: ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"],
-    "allow-dangerously-skip-permissions": ["true"],
-    "dangerously-skip-permissions": ["true"]
-  }
-};
-
-function normalizeQuickAssistant(value) {
-  return QUICK_ASSISTANTS.includes(value) ? value : "codex";
-}
-
-function quickPresetId(assistant) {
-  const seed = Math.random().toString(36).slice(2, 8);
-  return `${normalizeQuickAssistant(assistant)}-${Date.now().toString(36)}-${seed}`;
-}
-
-function normalizeQuickPreset(raw) {
-  if (!raw || typeof raw !== "object") {
-    return null;
-  }
-  const assistant = normalizeQuickAssistant(raw.assistant);
-  const label = typeof raw.label === "string" ? raw.label.trim() : "";
-  const template = typeof raw.template === "string" ? raw.template.trim() : "";
-  if (!label || !template) {
-    return null;
-  }
-  const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : quickPresetId(assistant);
-  if (id === "cursor-agent-only" && template === "cursor-agent" && /^Cursor\s+CLI$/.test(label)) {
-    return { assistant, id, label: "Cursor", template };
-  }
-  return { assistant, id, label, template };
-}
-
-function defaultQuickPresets() {
-  return QUICK_PRESET_DEFAULTS.map((item) => ({ ...item }));
-}
-
-function readQuickPresetSeedVersion() {
-  const raw = localStorage.getItem(STORAGE_KEYS.quickPresetSeedVersion);
-  const parsed = Number(raw);
-  if (Number.isFinite(parsed)) {
-    return parsed;
-  }
-  return localStorage.getItem(STORAGE_KEYS.quickPresets) ? 1 : 0;
-}
-
-function writeQuickPresetSeedVersion(version) {
-  localStorage.setItem(STORAGE_KEYS.quickPresetSeedVersion, String(version));
-}
-
-function loadQuickPresets() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.quickPresets);
-    if (!raw) {
-      return defaultQuickPresets();
-    }
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return defaultQuickPresets();
-    }
-
-    const normalized = parsed.map((item) => normalizeQuickPreset(item)).filter(Boolean);
-    if (normalized.length === 0) {
-      return defaultQuickPresets();
-    }
-    return normalized;
-  } catch {
-    return defaultQuickPresets();
-  }
-}
-
-function loadQuickHistory() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.quickHistory);
-    if (!raw) {
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    return parsed
-      .filter((item) => item && typeof item === "object")
-      .map((item) => ({
-        assistant: normalizeQuickAssistant(item.assistant),
-        text: String(item.text ?? "").trim(),
-        ts: Number.isFinite(Number(item.ts)) ? Number(item.ts) : Date.now()
-      }))
-      .filter((item) => item.text.length > 0);
-  } catch {
-    return [];
-  }
-}
-
-
 
 const state = {
   workspaces: [],
@@ -630,6 +449,31 @@ function openLocalTerminalManager(groupId, initial) {
   }, initial);
 }
 
+async function deleteLocalPaneGroup(ws, group) {
+  const target = defaultPaneGroup();
+  if (!target || group.name === "Default" || target.id === group.id) return;
+  const t = window.wincmuxI18n.t;
+  const prompt = t(`Delete group ${group.name}?`) + "\n" + t("All terminals, including hidden ones, move to Default. Running sessions stay open.");
+  if (!await window.confirm(prompt)) return;
+  if (state.selectedWorkspaceId !== ws.id || !paneGroupById(group.id)) return;
+  const selected = state.selectedGroupId === group.id;
+  await rpc("group.delete", {group_id:group.id, move_to_group_id:target.id});
+  for (const map of [state.workspacePaneGroupHints[ws.id], state.selectedWorkspaceId === ws.id && state.paneGroupHints]) {
+    for (const [id,value] of Object.entries(map || {})) if (value === group.id) map[id] = target.id;
+  }
+  if (state.workspaceSelectedGroups[ws.id] === group.id) state.workspaceSelectedGroups[ws.id] = target.id;
+  if (state.selectedWorkspaceId !== ws.id) return;
+  if (selected && (!state.selectedGroupId || state.selectedGroupId === group.id)) setWorkspaceSelectedGroup(target.id);
+  persistWorkspaceGroupState(ws.id);
+  await Promise.all([loadPaneGroups(ws.id),loadHiddenSessions(ws.id)]);
+  if (state.selectedWorkspaceId !== ws.id) return;
+  renderGroupBar();
+  paneApi.renderPaneSurface(true);
+  paneApi.refreshPaneBindings();
+  groupBar.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+  setStatus(t("Group deleted. Terminals kept in Default."));
+}
+
 function renderGroupBar() {
   if (!groupBar) {
     return;
@@ -714,7 +558,12 @@ function renderGroupBar() {
       { icon: "group", label: "Manage group terminals", run: () => openLocalTerminalManager(group.id) },
       { icon: "closePane", label: "Close group terminals…", danger: true,
         disabled: !localTerminalRows(ws.id, group.id).some(row => !row.favorite),
-        run: () => openLocalTerminalManager(group.id, "unstarred") }
+        run: () => openLocalTerminalManager(group.id, "unstarred") },
+      { icon: "closeSession", label: "Close all terminals in group…", danger: true,
+        disabled: !localTerminalRows(ws.id, group.id).length,
+        run: () => openLocalTerminalManager(group.id, "all") },
+      group.name !== "Default" && { icon:"trash", label:"Delete group…", danger:true,
+        run:()=>deleteLocalPaneGroup(ws,group).catch(error=>setStatus(String(error),true)) }
     ]);
     tabList.appendChild(btn);
   }
@@ -1616,6 +1465,27 @@ function updateWorkspaceSidebarOptions(changes) {
   renderWorkspaces();
 }
 
+document.querySelector(".ws-reset-filters")?.addEventListener("click", () => {
+  updateWorkspaceSidebarOptions({ query: "", favorites: false, running: false, unread: false });
+  workspaceSearchInput?.focus();
+});
+
+// Rows are rebuilt on every update. Only a focused star is restored; focus moved elsewhere is left alone.
+function keepWorkspaceStarFocus() {
+  const active = document.activeElement;
+  if (!active?.matches(".ws-favorite-btn") || !workspaceList.contains(active)) return null;
+  const visibleStars = () => [...workspaceList.querySelectorAll(".ws-favorite-btn")].filter((star) => !star.closest("li").hidden);
+  const ids = visibleStars().map((star) => star.dataset.workspaceId);
+  const id = active.dataset.workspaceId;
+  const index = ids.indexOf(id);
+  const candidates = index < 0 ? [id] : [id, ...ids.slice(index + 1), ...ids.slice(0, index).reverse()];
+  return () => {
+    const stars = new Map(visibleStars().map((star) => [star.dataset.workspaceId, star]));
+    const target = candidates.map((candidate) => stars.get(candidate)).find(Boolean) ?? workspaceSearchInput;
+    target?.focus({ preventScroll: target.dataset.workspaceId === id });
+  };
+}
+
 function setWorkspaceCreateOpen(open) {
   state.workspaceCreateOpen = Boolean(open);
   localStorage.setItem(STORAGE_KEYS.workspaceCreateOpen, state.workspaceCreateOpen ? "1" : "0");
@@ -1762,7 +1632,7 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
     const editBtn = document.createElement("button");
     editBtn.className = "ws-rename-btn";
     editBtn.title = "Rename workspace";
-    editBtn.setAttribute("aria-label", editBtn.title);
+    editBtn.setAttribute("aria-label", `Rename workspace ${ws.name}`);
     editBtn.innerHTML = paneIconMarkup("edit");
     editBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -1804,8 +1674,9 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
     const favoriteBtn = document.createElement("button");
     favoriteBtn.type = "button";
     favoriteBtn.className = "ws-favorite-btn";
+    favoriteBtn.dataset.workspaceId = String(ws.id);
     favoriteBtn.title = ws.pinned ? "Remove favorite" : "Add favorite";
-    favoriteBtn.setAttribute("aria-label", favoriteBtn.title);
+    favoriteBtn.setAttribute("aria-label", ws.pinned ? `Remove ${ws.name} from favorites` : `Add ${ws.name} to favorites`);
     favoriteBtn.setAttribute("aria-pressed", String(Boolean(ws.pinned)));
     favoriteBtn.innerHTML = `<svg aria-hidden="true" viewBox="0 0 20 20" fill="${ws.pinned ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m10 2 2.4 5 5.5.8-4 4 .9 5.5-4.8-2.6-4.8 2.6.9-5.5-4-4 5.5-.8z"/></svg>`;
     favoriteBtn.addEventListener("click", (ev) => {
@@ -1816,8 +1687,9 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
 
     const infoBtn = document.createElement("button");
     infoBtn.className = "ws-info-btn";
+    infoBtn.dataset.workspaceId = ws.id;
     infoBtn.title = "Workspace info & sessions";
-    infoBtn.setAttribute("aria-label", infoBtn.title);
+    infoBtn.setAttribute("aria-label", `Workspace details and sessions for ${ws.name}`);
     infoBtn.innerHTML = paneIconMarkup("info");
     infoBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -2022,6 +1894,7 @@ function renderWorkspaces() {
     if (selectedPage >= 0) options.page = selectedPage;
   }
   options.page = Math.max(0, Math.min(Number(options.page) || 0, Math.max(0, pages.length - 1)));
+  const restoreStarFocus = keepWorkspaceStarFocus();
   workspaceList.innerHTML = "";
   for (const entry of pages[options.page] ?? []) {
     if (entry.type === "workspace") {
@@ -2043,8 +1916,20 @@ function renderWorkspaces() {
     empty.textContent = state.workspaces.length ? "No matching workspaces" : "No workspaces yet";
     workspaceList.appendChild(empty);
   }
+  const filtering = Boolean(query || options.favorites || options.running || options.unread);
+  const filterStatus = $("workspaceFilterStatus");
+  const resetFilters = document.querySelector(".ws-reset-filters");
+  if (resetFilters) resetFilters.hidden = !filtering;
+  if (filterStatus) {
+    const message = filtering ? window.wincmuxI18n.t(`${filtered.length} matches shown`) : "";
+    if (filterStatus.textContent !== message) filterStatus.textContent = message;
+  }
   if (workspacePager) workspacePager.hidden = pages.length <= 1;
-  if (workspacePageStatus) workspacePageStatus.textContent = `${options.page + 1} / ${Math.max(1, pages.length)} · ${filtered.length}`;
+  if (workspacePageStatus) {
+    const page = `${options.page + 1} / ${Math.max(1, pages.length)}`;
+    const label = filtering ? page : `${page} · ${filtered.length}`;
+    if (workspacePageStatus.textContent !== label) workspacePageStatus.textContent = label;
+  }
   if (workspacePagePrevious) workspacePagePrevious.disabled = options.page <= 0;
   if (workspacePageNext) workspacePageNext.disabled = options.page >= pages.length - 1;
   if (workspaceCurrentJump) {
@@ -2062,6 +1947,7 @@ function renderWorkspaces() {
   if (openInVscodeBtn) {
     openInVscodeBtn.disabled = !selectedWorkspace();
   }
+  restoreStarFocus?.();
 }
 
 const localNoticeActionLabel = row => notificationActionLabel(row, state.runningSessionIds.has(row.session_id)

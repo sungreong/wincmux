@@ -2,7 +2,8 @@
 (() => {
   const settings = document.getElementById("terminalRendererDialog");
   const opener = document.getElementById("agentCommandManagerBtn");
-  if (!settings || !opener) return;
+  const floating = document.getElementById("commandTools");
+  if (!floating && (!settings || !opener)) return;
   const el = (tag, className, text, parent) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -76,7 +77,10 @@
   reload.setAttribute("aria-label", reload.title);
   const workspace = el("button", "agent-manager-workspace", "Workspace skills");
   workspace.type = "button";
-  workspace.addEventListener("click", () => document.getElementById("workspaceSkillsBtn")?.click());
+  workspace.addEventListener("click", () => {
+    if (floating) floating.dispatchEvent(new Event("workspace-skills"));
+    else document.getElementById("workspaceSkillsBtn")?.click();
+  });
   actions.append(save, remove, reload, workspace);
 
   const help = el("details", "agent-manager-help");
@@ -88,14 +92,16 @@
   panel.append(targets, select, edit, actions, feedback, help);
   dialog.append(panel);
   document.body.append(dialog);
-  opener.addEventListener("click", () => {
-    settings.close();
+  function open() {
+    settings?.close();
+    if (floating) commands.setProvider(floating.dataset.provider);
     icon(close, "close");
     icon(reload, "refresh");
     commands.reload();
     void commands.reloadSkills();
     dialog.showModal();
     saved.focus();
-  });
-  window.wincmuxAgentCommandManager = { open: () => opener.click() };
+  }
+  opener?.addEventListener("click", open);
+  window.wincmuxAgentCommandManager = { open };
 })();

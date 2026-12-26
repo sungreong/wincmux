@@ -75,6 +75,7 @@ u.EnumWindows(visit,0)
         if (!clear?.querySelector("svg") || !clear.getAttribute("aria-label") || clear.textContent.trim()) {
           errors.push(["date reset icon",clear?.textContent]);
         }
+        const controls=[];
         const check=(d,label)=>{
           const b=d.getBoundingClientRect();
           if (!b.width) return;
@@ -82,16 +83,27 @@ u.EnumWindows(visit,0)
           for (const el of d.querySelectorAll("button,select,input,textarea,summary")){
             const r=el.getBoundingClientRect();
             if(!r.width||!r.height||!el.checkVisibility())continue;
+            if(el.tagName==="BUTTON"||el.tagName==="SUMMARY"){
+              const svg=el.querySelector(":scope > svg:only-child");
+              const rect=svg?.getBoundingClientRect();
+              const round=n=>Math.round(n*10)/10;
+              const icon=rect?.width>0 && !el.textContent.trim();
+              const dx=icon?round(rect.x+rect.width/2-r.x-r.width/2):null;
+              const dy=icon?round(rect.y+rect.height/2-r.y-r.height/2):null;
+              const name=el.id || el.className || el.getAttribute("aria-label") || el.tagName;
+              controls.push({label,name,w:round(r.width),h:round(r.height),dx,dy});
+            }
             if(r.left<b.left-2||r.right>b.right+2||el.tagName==="BUTTON"&&el.scrollWidth>el.clientWidth+3&&getComputedStyle(el).textOverflow!=="ellipsis")errors.push([label,el.id||el.className||el.textContent.slice(0,20),Math.round(r.width),el.scrollWidth-el.clientWidth]);
           }
         };
-        let n=0;
-        for(const d of document.querySelectorAll("dialog:not([open])")){
+        const dialogs=[];
+        for(const d of document.querySelectorAll("dialog:not([open]):not(#wsInfoOverlay):not(#shortcutOverlay)")){
           d.showModal();check(d,d.id||d.className);
           for(const tab of d.querySelectorAll("#activityPicker button")){
             if(tab.scrollWidth>tab.clientWidth)errors.push([tab.textContent,tab.scrollWidth,tab.clientWidth]);
           }
-          d.close();n++;
+          dialogs.push(d.id||d.className||d.getAttribute("aria-label"));
+          d.close();
         }
         for (const el of document.querySelectorAll(".panel-left,.panel-right,.top,.toolbar,#connectionForm,#setup,.terminal-launch"))check(el,el.id||el.className);
         const host=document.createElement("div");
@@ -139,13 +151,32 @@ u.EnumWindows(visit,0)
         for(const tab of document.querySelectorAll("#activityPicker button")){
           if(tab.scrollWidth>tab.clientWidth)errors.push([tab.textContent,tab.scrollWidth,tab.clientWidth]);
         }
-        return {mode,lang,n,widths,width:innerWidth,height:innerHeight,errors};
+        if(mode==="ssh"){
+          const manual=document.querySelector("#newSshMode");
+          const alias=document.querySelector("#windowsSshMode");
+          const initial=manual.getAttribute("aria-pressed")==="true"?manual:alias;
+          for(const tab of [alias,manual]){
+            tab.click();
+            const boxes = (tab===alias?["alias","editSshConfig","refreshAliases"]:["host","user","port"])
+              .map(id=>document.getElementById(id).getBoundingClientRect());
+            if(boxes.some(r=>!r.width||Math.abs(r.bottom-boxes[0].bottom)>1))
+              errors.push(["SSH fields",tab.id,boxes.map(b=>b.bottom)]);
+            const actions = ["connect","testConnect"].map(id=>document.getElementById(id).getBoundingClientRect());
+            if(actions.some(b=>!b.width||b.bottom>innerHeight+1||Math.abs(b.top-actions[0].top)>1))
+              errors.push(["SSH actions",tab.id,actions.map(b=>b.bottom)]);
+          }
+          initial.click();
+        }
+        return {mode,lang,n:dialogs.length,dialogs,widths,width:innerWidth,height:innerHeight,errors,controls};
       };
       for (const size of [[800,550],[1024,680]]) {
         await checkWindow(size);
         for(const lang of ["ko","en"]){
           const report=await cdp.eval("("+scan+")("+JSON.stringify(mode)+","+JSON.stringify(lang)+")");
-          console.log(JSON.stringify(report));
+          if(output)fs.writeFileSync(path.join(output,mode+"-"+lang+"-"+size[0]+"-controls.json"),JSON.stringify(report.controls,null,2));
+          const offCenter=report.controls.filter(c=>Math.abs(c.dx)>1 || Math.abs(c.dy)>1);
+          console.log(JSON.stringify({...report,controls:report.controls.length,offCenter}));
+          if(offCenter.length)failures.push({mode,lang,size,offCenter});
           if(report.errors.length)failures.push(report);
           if(output && size[0]===800){
             const clip={x:5,y:50,width:225,height:82,scale:2};
@@ -169,6 +200,8 @@ u.EnumWindows(visit,0)
           const composer = document.getElementById("terminalComposer");
           const queue = composer.querySelector(".pane-followup-queue");
           const previous = rpc;
+          const details = queue.closest("details");
+          const wasOpen = details.open;
           const oldStyle = composer.style.cssText;
           const hidden = composer.hidden;
           const errors = [];
@@ -185,6 +218,8 @@ u.EnumWindows(visit,0)
             window.wincmuxFollowups.bindComposer("audit","audit");
             await window.wincmuxFollowups.refresh();
             await new Promise(resolve => setTimeout(resolve,50));
+            if (!details.open) details.querySelector("summary").click();
+            if (!details.open || !queue.getClientRects().length) errors.push({lang,action:"expand queue"});
             for (const width of [180,220,260,380,540]) {
               composer.style.width = width + "px";
               const prompt = queue.querySelector(".pane-followup-queue-row span");
@@ -197,13 +232,14 @@ u.EnumWindows(visit,0)
                 const bounds = button.getBoundingClientRect();
                 const panel = queue.getBoundingClientRect();
                 if (document.activeElement !== button || bounds.left < panel.left-1 || bounds.right > panel.right+1) {
-                  errors.push({lang,width,action:button.textContent});
+                  errors.push({lang,width,action:button.title||button.textContent,active:document.activeElement.id,disabled:button.disabled,open:document.querySelector("dialog[open]")?.id, left:bounds.left,right:bounds.right,container:[panel.left,panel.right]});
                 }
               }
             }
           } finally {
             window.wincmuxFollowups.bindComposer(null,null);
             rpc = previous;
+            details.open = wasOpen;
             composer.hidden = hidden;
             composer.style.cssText = oldStyle;
           }

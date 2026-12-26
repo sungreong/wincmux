@@ -98,6 +98,10 @@ async function run() {
     assert.equal(await cdp.eval('state.workspaceListMode'), 'compact');
     await cdp.eval(`(()=>{const input=document.getElementById('workspaceSearchInput');input.value='project-a';input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
     assert.equal(await cdp.eval('document.querySelectorAll("#workspaceList li:not(.ws-empty)").length'), 1);
+    await cdp.eval(`workspaceSearchInput.value='unmatched-90218';workspaceSearchInput.dispatchEvent(new Event("input"))`);
+    assert.ok(await cdp.eval('!!document.querySelector(".ws-empty") && !!document.querySelector(".ws-reset-filters")?.offsetHeight'));
+    await cdp.eval('document.querySelector(".ws-reset-filters").click()');
+    assert.ok(await cdp.eval('!workspaceSearchInput.value && document.activeElement===workspaceSearchInput && !document.querySelector(".ws-empty")'));
     await cdp.eval(`(()=>{const input=document.getElementById('workspaceSearchInput');input.value='';input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
     await cdp.eval(`(async()=>{await rpc('workspace.pin',{id:${JSON.stringify(ids.other)},pinned:true});await loadWorkspaces()})()`);
     await cdp.eval('document.getElementById("workspaceFavoriteOnly").click()');
@@ -106,10 +110,15 @@ async function run() {
     assert.equal(await cdp.eval('document.querySelector("#workspaceList .ws-favorite-btn").getAttribute("aria-pressed")'), 'true');
     assert.equal(await cdp.eval('document.querySelector("#workspaceList .ws-pinned-mark")'), null);
     assert.equal(await cdp.eval('document.querySelector("#workspaceList .ws-actions").contains(document.querySelector("#workspaceList .ws-favorite-btn"))'), false);
+    await cdp.eval('document.querySelector("#workspaceList .ws-favorite-btn").focus();document.activeElement.click()');
+    await until(()=>cdp.eval('!!document.querySelector(".ws-empty") && document.activeElement===workspaceSearchInput'),"last favorite returns to search");
+    await cdp.eval(`(async()=>{await rpc('workspace.pin',{id:${JSON.stringify(ids.other)},pinned:true});await loadWorkspaces()})()`);
     await cdp.eval('document.getElementById("workspaceFavoriteOnly").click()');
     const toggleOtherFavorite = `([...document.querySelectorAll('#workspaceList li')].find(row=>row.querySelector('.ws-title')?.textContent==='other').querySelector('.ws-favorite-btn').click())`;
+    await cdp.eval('document.querySelector("#workspaceList .ws-favorite-btn[aria-pressed=true]").focus()');
     await cdp.eval(toggleOtherFavorite);
     await until(() => cdp.eval(`state.workspaces.find(ws=>ws.id===${JSON.stringify(ids.other)})?.pinned===0`), 'favorite removed by star');
+    assert.equal(await cdp.eval("document.activeElement.dataset.workspaceId"),ids.other);
     assert.equal(await cdp.eval(`([...document.querySelectorAll('#workspaceList li')].find(row=>row.querySelector('.ws-title')?.textContent==='other').querySelector('.ws-favorite-btn').getAttribute('aria-pressed'))`), 'false');
     await cdp.eval(toggleOtherFavorite);
     await until(() => cdp.eval(`state.workspaces.find(ws=>ws.id===${JSON.stringify(ids.other)})?.pinned===1`), 'favorite restored by star');
@@ -117,7 +126,7 @@ async function run() {
     assert.equal(await cdp.eval('state.workspaceSidebarOptions.sort'), 'name');
     await cdp.eval('document.getElementById("workspaceSortSelect").value="manual";document.getElementById("workspaceSortSelect").dispatchEvent(new Event("change"))');
     const narrowLayout = await cdp.eval(`(() => {
-      const row=renderWorkspaceRow({id:'layout-fixture',name:'markdown-pattern-studio',path:'C:\\\\Users\\\\leesu\\\\Documents\\\\ProjectCode\\\\markdown-pattern-studio',pinned:1,running_count:3},0,new Map([['layout-fixture',5]]),'compact');
+      const row=renderWorkspaceRow({id:'layout-fixture',name:'markdown-pattern-studio',path:'C:\\\\Users\\\\demo-user\\\\Documents\\\\ProjectCode\\\\markdown-pattern-studio',pinned:1,running_count:3},0,new Map([['layout-fixture',5]]),'compact');
       const unpinned=renderWorkspaceRow({id:'layout-other',name:'WinTodoList',path:'C:\\\\app\\\\WinTodoList',pinned:0,running_count:0},1,new Map(),'compact');
       workspaceList.replaceChildren(row,unpinned);
       const result=[];
@@ -138,7 +147,7 @@ async function run() {
     })()`);
     assert.deepEqual(narrowLayout, [220,260,320].map(width=>({width,titleClear:true,pathClear:true,rowFits:true,starsAligned:true,actionsBelow:true,actionsFit:true})));
     await cdp.eval(`(() => {
-      const row=renderWorkspaceRow({id:'narrow-preview',name:'markdown-pattern-studio',path:'C:\\\\Users\\\\leesu\\\\Documents\\\\ProjectCode\\\\markdown-pattern-studio',pinned:1,running_count:3},0,new Map([['narrow-preview',5]]),'compact');
+      const row=renderWorkspaceRow({id:'narrow-preview',name:'markdown-pattern-studio',path:'C:\\\\Users\\\\demo-user\\\\Documents\\\\ProjectCode\\\\markdown-pattern-studio',pinned:1,running_count:3},0,new Map([['narrow-preview',5]]),'compact');
       workspaceList.replaceChildren(row);
       appGrid.style.setProperty('--left-panel-width','220px');
       row.querySelector('.ws-actions-toggle').click();
@@ -149,6 +158,31 @@ async function run() {
     await cdp.eval("appGrid.style.removeProperty('--left-panel-width');renderWorkspaces()");
     await cdp.eval(`(()=>{const real=state.workspaces;state.workspaces=[...Array.from({length:14},(_,i)=>({id:'fake-'+i,name:'fake-'+i,path:'C:\\\\unique-'+i,pinned:0,running_count:0})),...real];workspaceLastRenderedSelection=null;renderWorkspaces()})()`);
     assert.equal(await cdp.eval('document.getElementById("workspacePager").hidden'), false);
+    const sizes = await cdp.eval(`(()=>{
+      const pager=document.getElementById("workspacePager");
+      const original=pager.style.cssText, results=[];
+      for(const width of [220,240,320]){
+        pager.style.width=width+"px";
+        const rects=[...pager.children].map(el=>el.getBoundingClientRect());
+        const centers=rects.map(b=>b.top+b.height/2);
+        const arrows=[...pager.querySelectorAll("button svg")].map(svg=>{
+          const p=svg.parentNode.getBoundingClientRect(),r=svg.getBoundingClientRect();
+          return Math.abs(r.y+r.height/2-p.y-p.height/2);
+        });
+        results.push({width,heights:rects.slice(1).map(b=>b.height),delta:Math.max(...centers)-Math.min(...centers),arrows,overflow:pager.scrollWidth-pager.clientWidth});
+      }
+      pager.style.cssText=original;
+      return results;
+    })()`);
+    console.log("Pager measurements",sizes);
+    for(const line of sizes){
+      assert.deepEqual(line.heights,[32,32,32]);
+      assert(line.delta<=1 && line.arrows.length===2 && line.arrows.every(v=>v<=1) && line.overflow<=1,JSON.stringify(line));
+    }
+    if(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR){
+      const {data}=await cdp.request("Page.captureScreenshot",{format:"png",fromSurface:true});
+      fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR,"workspace-pager.png"),Buffer.from(data,"base64"));
+    }
     assert.equal(await cdp.eval('state.workspaceSidebarOptions.page'), 1, 'selected grouped workspace is shown on its page');
     assert.equal(await cdp.eval('document.querySelectorAll(".ws-folder-member").length'), 2);
     await cdp.eval('document.getElementById("workspacePagePrevious").click()');

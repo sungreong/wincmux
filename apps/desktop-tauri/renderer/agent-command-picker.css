@@ -1,27 +1,68 @@
-.agent-command-compact .agent-command-provider { order: -2; align-self: center; }
-.agent-command-compact .agent-picker-trigger { order: -1; }
+.agent-command-compact .agent-command-provider {order:-2;align-self:center}
+.agent-command-compact .agent-picker-trigger {order:-1}
 .agent-command-picker {
-  width: min(38rem, calc(100vw - 32px)); max-height: calc(100vh - 32px);
-  box-sizing: border-box; margin: auto; padding: 16px; border: 1px solid #52647b;
-  border-radius: 8px; color: #e6edf5; background: #19212c;
+  box-sizing:border-box; margin:auto; width:min(38rem,96vw); max-height:min(92vh,720px);
+  padding:14px; border:1px solid var(--border-strong); border-radius:var(--radius-dialog);
+  color:var(--text-primary); background:var(--surface-panel); box-shadow:var(--shadow-menu);
+  overscroll-behavior:contain;
 }
-.agent-command-picker[open] { display: flex; flex-direction: column; gap: 10px; }
-.agent-command-picker::backdrop { background: #0009; }
-.agent-command-picker h2, .pane-composer .agent-command-picker h2 { display: block; font-size: 16px; margin: 0; }
-.agent-command-picker input[type="search"] { width: 100%; box-sizing: border-box; padding: 8px; }
-.agent-picker-status { margin: 0; overflow-wrap: anywhere; }
-.agent-picker-status:empty { position: absolute; }
-.agent-picker-results { overflow-y: auto; min-height: 0; max-height: min(55vh, 480px); }
-.agent-picker-results h3 { font-size: 12px; color: #acbfd6; margin: 12px 0 4px; }
+.agent-command-picker[open] {
+  display:grid; grid-template-columns:minmax(0,1fr) auto;
+  grid-template-rows:auto auto auto minmax(0,1fr); gap:8px; align-items:center;
+}
+.agent-command-picker::backdrop {background:var(--backdrop)}
+.agent-command-picker h2,.pane-composer .agent-command-picker h2 {
+  display:block; font-size:15px; margin:0; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+.agent-command-picker .agent-picker-close {
+  display:grid; place-items:center; width:32px; height:32px; padding:0;
+  border:0; background:transparent; color:var(--text-secondary); border-radius:var(--radius-control);
+}
+.agent-picker-close svg {width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7}
+.agent-command-picker .agent-picker-close:hover {background:var(--surface-hover);color:var(--text-primary)}
+.agent-command-picker input[type=search] {
+  grid-column:1/-1; width:100%; min-width:0; box-sizing:border-box; padding:6px 10px; height:36px;
+  background:var(--surface-input); color:var(--text-primary); border:1px solid var(--border-input); border-radius:var(--radius-control);
+}
+.agent-picker-feedback {grid-column:1/-1;display:flex;align-items:center;gap:6px;min-width:0}
+.agent-picker-feedback button {flex:none;min-height:28px;border:1px solid var(--border-strong)}
+/* The skill count ends the message, so wrap instead of cutting it off. */
+.agent-picker-status {margin:0;min-width:0;overflow-wrap:anywhere;max-height:3lh;overflow:auto;line-height:1.35;color:var(--text-secondary);font-size:12px}
+.agent-picker-status[role=alert] {color:var(--danger);max-height:5lh}
+.agent-picker-results {grid-column:1/-1;overflow:auto;overscroll-behavior:contain;min-height:0;max-height:55vh;align-self:stretch}
+.agent-picker-results h3 {font-size:12px;color:var(--text-secondary);margin:10px 0 4px}
+.agent-picker-results section:first-child h3 {margin-top:0}
 .agent-picker-results button {
-  display: grid; width: 100%; grid-template-columns: 3ch minmax(0,1fr); gap: 3px 8px;
-  padding: 7px; text-align: left; white-space: normal; overflow-wrap: anywhere;
-  background: #202a38; border: 1px solid #394657; color: #ebf1fa;
+  display:grid;box-sizing:border-box;width:100%;grid-template-columns:3ch minmax(0,1fr);
+  gap:2px 8px;padding:7px;text-align:left;white-space:normal;overflow-wrap:anywhere;
+  border:1px solid transparent;border-radius:var(--radius-control);background:transparent;color:var(--text-primary);
 }
-.agent-picker-results button:hover, .agent-picker-results button:focus-visible { background: #304156; }
-.agent-picker-results button small { color: #acbfd6; text-align: right; }
-.agent-picker-results button span { grid-column: 2; font-size: 12px; color: #c1cddd; }
-.agent-command-picker > button { align-self: flex-end; }
+.agent-picker-results button:hover {background:var(--surface-hover)}
+.agent-command-picker :focus-visible {outline:var(--focus-ring);outline-offset:1px}
+.agent-picker-results button:focus-visible {outline-offset:-2px;background:var(--surface-selected)}
+.agent-picker-results button small {color:var(--accent);text-align:right;font-variant-numeric:tabular-nums}
+.agent-picker-results button span {grid-column:2;font-size:12px;color:var(--text-secondary)}
+.agent-picker-results p {padding:12px;text-align:center;color:var(--text-secondary)}
+@media(max-height:360px) {
+  .agent-command-picker[open] {padding:8px;gap:4px;max-height:calc(100vh - 8px)}
+  .agent-command-picker input[type=search] {height:32px}
+  .agent-picker-results {max-height:none}
+  .agent-picker-results button {padding:4px;min-height:32px}
+  .agent-picker-results button:not(:focus-visible) span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .agent-picker-status,.agent-picker-status[role=alert] {max-height:2lh}
+}
+@media(max-height:235px) {
+  .agent-command-picker[open] {grid-template-rows:auto auto minmax(0,1fr);padding:6px}
+  .agent-command-picker input[type=search] {grid-column:1;grid-row:1}
+  .agent-command-picker .agent-picker-close {grid-column:2;grid-row:1}
+  .agent-command-picker h2,.pane-composer .agent-command-picker h2 {position:absolute;clip-path:inset(50%);width:1px;height:1px}
+  /* Commands wrap before they are cut; the focused row shows everything. */
+  .agent-picker-results button {grid-template-columns:3ch fit-content(65%) minmax(0,1fr);gap:5px;padding:2px 4px;min-height:28px;line-height:1.25}
+  .agent-picker-results button span {grid-column:3}
+  .agent-picker-results button:not(:focus-visible) strong {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .agent-picker-results button strong:last-child {grid-column:2/-1}
+  .agent-picker-results h3 {margin:2px 0 0;line-height:1.25}
+}
 
 /* Command manager dialog (local, SSH, Docker). */
 .agent-command-manager header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
@@ -48,16 +89,31 @@
 }
 .agent-command-manager .agent-manager-field textarea:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .agent-command-manager .agent-command-scope, .agent-command-manager .agent-command-source { margin: 0; font-size: 12px; color: var(--text-secondary, #acbfd6); overflow-wrap: anywhere; }
-.agent-command-manager .agent-manager-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; }
-.agent-command-manager .agent-manager-actions button { min-height: 32px; box-sizing: border-box; }
-.agent-command-manager .agent-manager-actions .agent-manager-workspace { margin-left: auto; }
+/* Save leads; removing stands apart and turns red only when pointed at; the tools go to the far end. */
+.agent-command-manager .agent-manager-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.agent-command-manager .agent-manager-actions button {
+  box-sizing: border-box; min-width: 32px; max-width: 100%; min-height: 32px; border: 1px solid var(--border-default);
+  border-radius: var(--form-control-radius); background: transparent; color: var(--text-primary);
+  font: var(--weight-medium) var(--type-label)/1.3 var(--font-ui);
+}
+.agent-command-manager .agent-manager-actions button:not(.agent-manager-icon) { padding: 4px 12px; white-space: normal; overflow-wrap: anywhere; }
+.agent-command-manager .agent-manager-actions button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-hover); }
+.agent-command-manager .agent-manager-actions .agent-command-save:not(:disabled) { border-color: var(--accent); background: var(--accent); color: var(--text-on-accent); font-weight: var(--weight-strong); }
+.agent-command-manager .agent-manager-actions .agent-command-save:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); }
+.agent-command-manager .agent-manager-actions .agent-command-remove { margin-inline: 10px auto; color: var(--text-secondary); }
+.agent-command-manager .agent-manager-actions .agent-command-remove:hover:not(:disabled) { border-color: var(--danger); background: var(--danger-surface); color: var(--danger); }
+.agent-command-manager .agent-manager-actions button:disabled { border-style: dashed; background: transparent; color: var(--text-tertiary); opacity: 1; cursor: default; }
+.agent-command-manager :is(button, summary, a):focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .agent-command-manager .agent-manager-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; min-width: 32px; height: 32px; padding: 0; }
 .agent-command-manager .agent-manager-icon svg { width: 16px; height: 16px; }
-.agent-command-manager .agent-command-feedback { margin: 0; font-size: 12px; }
-.agent-command-manager .agent-manager-help { font-size: 12px; color: var(--text-secondary, #acbfd6); }
-.agent-command-manager .agent-command-tools .agent-manager-help > summary { display: list-item; cursor: pointer; min-height: 24px; }
-.agent-command-manager .agent-manager-help p { margin: 6px 0; }
-.agent-command-manager .agent-manager-help a { color: inherit; }
+.agent-command-manager .agent-command-feedback { margin: 0; padding: 6px 10px; border-radius: var(--radius-control); background: var(--surface-input); color: var(--text-primary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+/* The hidden status line above help cancels the usual section gap, so help sets its own. */
+.agent-command-manager .agent-manager-panel > .agent-manager-help.agent-manager-help { margin-block-start: 14px; padding-top: 6px; border-top: 1px solid var(--border-default); font-size: 12px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+.agent-command-manager .agent-command-tools .agent-manager-help > summary, .agent-command-manager .agent-manager-help > summary { display: list-item; box-sizing: border-box; width: fit-content; min-height: 32px; padding: 7px 8px 7px 2px; border-radius: var(--radius-control); cursor: pointer; }
+.agent-command-manager .agent-manager-help > summary:hover { color: var(--text-primary); }
+.agent-command-manager .agent-manager-help :is(p, .agent-command-hint) { margin: 4px 0 8px; }
+.agent-command-manager .agent-manager-help a { display: inline-block; margin: 0 0 4px; padding-block: 4px; color: var(--accent); }
 @media (max-width: 480px) {
-  .agent-command-manager .agent-manager-actions .agent-manager-workspace { margin-left: 0; flex-basis: 100%; }
+  .agent-command-manager .agent-manager-actions .agent-command-remove { margin-inline-start: 0; }
+  .agent-command-manager .agent-manager-actions .agent-manager-workspace { flex-basis: 100%; }
 }

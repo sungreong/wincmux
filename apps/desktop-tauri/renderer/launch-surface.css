@@ -1,0 +1,228 @@
+.pane-terminal-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 56px 44px 36px;
+  text-align: center;
+  background: color-mix(in srgb, var(--surface-canvas) 82%, transparent);
+  color: var(--text-primary);
+  overflow: auto;
+  pointer-events: none;
+}
+
+.pane-terminal-overlay[hidden] {
+  display: none;
+}
+/* Start screen with launchers: tighter padding so 4-way splits keep their tools visible without scrolling. */
+.pane-terminal-overlay:has(.pane-launch-profiles:not([hidden])) { padding: 24px 16px 16px; gap: var(--space-1); }
+
+.pane-terminal-overlay-title {
+  font-size: var(--type-heading);
+  font-weight: var(--weight-strong);
+}
+
+.pane-terminal-overlay-detail {
+  max-width: min(520px, 80%);
+  color: var(--muted);
+  font-size: var(--type-label);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* Saved launch tools, shared by every workspace. */
+.pane-launch-profiles { width: min(640px, 100%); pointer-events: auto; flex: 0 0 auto; }
+.pane-launch-profiles[hidden] { display: none; }
+.launch-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; margin: 8px 0 4px; font-size: var(--type-label); color: var(--text-secondary); text-align: left; }
+.launch-section-heading:first-child { margin-top: 0; }
+.launch-manage { min-height: 24px; font-size: var(--type-caption); padding: 2px 8px; background: transparent; color: var(--text-secondary); border-color: transparent; }
+.launch-manage:hover { color: var(--text-primary); background: var(--surface-hover); }
+.launch-manage:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.launch-profile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; }
+.launch-tool-strip {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:start;
+  gap:8px;
+  padding:3px 2px 6px;
+  box-sizing:border-box;
+}
+.launch-tool-strip > .launch-empty {flex-basis:100%;}
+.launch-tool-strip button.launch-profile-card {box-sizing:border-box;flex:none;width:76px;height:76px;min-height:0;display:grid;align-content:center;justify-items:center;gap:5px;padding:6px 3px;}
+.launch-tool-strip > .launch-profile-card, .launch-tool-strip > .account-launch-pair {max-width:100%;}
+.launch-tool-strip .account-launch-pair > .launch-profile-card {flex:0 1 76px;}
+.launch-tool-strip .launch-profile-icon {height:28px;width:28px;background:transparent;}
+.launch-tool-strip .launch-profile-name {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.2;}
+.launch-tool-strip .launch-default-badge {position:absolute;top:2px;right:4px;border:0;padding:0;font-size:9px;line-height:1.2;color:var(--accent);}
+.launch-tool-strip .account-trigger {width:32px;}
+/* Built-in tools: 44px icon-only squares; the name stays in the DOM for assistive tech and shows in the heading on hover/focus. */
+.launch-tool-strip button.launch-profile-card[data-compact="true"] {width:44px;height:44px;padding:0;gap:0;}
+.launch-tool-strip .account-launch-pair > .launch-profile-card[data-compact="true"] {flex:0 0 44px;}
+.launch-tool-strip [data-compact="true"] .launch-profile-icon {width:24px;height:24px;flex-basis:24px;}
+.launch-tool-strip [data-compact="true"] .launch-profile-icon svg {width:22px;height:22px;}
+.launch-tool-strip [data-compact="true"] .launch-profile-name {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
+.launch-tool-strip [data-compact="true"] .launch-default-badge {top:0;right:2px;font-size:8px;line-height:1;}
+.launch-section-heading > span:first-child {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* Workspace viewers and conversation history: one compact 32px row of neutral buttons, wrapping when narrow. */
+.launch-quick-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.launch-quick-btn { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; height: 32px; min-height: 32px; padding: 0 10px; border: 1px solid var(--border-default); border-radius: var(--radius-control); background: var(--surface-control); color: var(--text-primary); font-size: var(--type-body); text-align: left; white-space: nowrap; }
+.launch-quick-btn:hover { background: var(--surface-hover); border-color: var(--launcher-color, var(--border-default)); }
+.launch-quick-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.launch-quick-btn .launch-profile-icon { flex: 0 0 20px; width: 20px; height: 20px; background: transparent; }
+.launch-quick-btn .launch-profile-icon svg { width: 16px; height: 16px; }
+.launch-quick-btn .launch-profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: inherit; }
+.launch-quick-btn.launch-conversations { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); }
+.launch-quick-btn.launch-conversations:hover { color: var(--text-primary); }
+@container (max-width: 420px) { .launch-quick-btn { flex-basis: 100%; } }
+@media (forced-colors: active) {
+  .launch-quick-btn, .launch-tool-strip button.launch-profile-card { border-color: ButtonText; }
+  .launch-quick-btn:focus-visible, .launch-tool-strip button.launch-profile-card:focus-visible { outline: 2px solid Highlight; }
+}
+[data-icon="folder"] { --launcher-color: #9cc0e8; }
+[data-icon="git"] { --launcher-color: #e7ad83; }
+[data-icon="claude"] { --launcher-color: #d49b7e; }
+[data-icon="codex"] { --launcher-color: #99c5b5; }
+[data-icon="gemini"] { --launcher-color: #a6b8f5; }
+[data-icon="powershell"] { --launcher-color: #8cbaf0; }
+[data-icon="terminal"], [data-icon="bolt"] { --launcher-color: #d3bf83; }
+.launch-profile-card { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 82px; padding: 16px; border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--surface-panel); text-align: left; color: var(--text-primary); }
+.launch-profile-card:hover { border-color: var(--launcher-color, var(--accent)); background: var(--surface-control); }
+.launch-profile-card:focus-visible, .launch-settings-dialog button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.launch-profile-icon { display: inline-flex; flex: 0 0 36px; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 8px; color: var(--launcher-color, var(--accent)); background: color-mix(in srgb, var(--launcher-color, var(--accent)) 10%, transparent); }
+.launch-profile-icon svg { width: 24px; height: 24px; }
+.launch-profile-text { display: grid; min-width: 0; gap: 5px; }
+.launch-profile-name { font-size: var(--type-body); font-weight: var(--weight-strong); }
+.launch-profile-command { font-family: Consolas, monospace; font-size: var(--type-caption); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.launch-default-badge { flex: 0 0 auto; margin-left: auto; align-self: flex-start; font-size: 10px; line-height: 18px; color: var(--text-secondary); border: 1px solid var(--border-default); border-radius: 4px; padding: 0 5px; }
+.launch-empty { grid-column: 1 / -1; color: var(--text-secondary); padding: 20px 8px; font-size: var(--type-label); }
+.pane-terminal-overlay[data-mode="empty"] { justify-content: flex-start; padding-top: clamp(24px, 9vh, 80px); background: var(--surface-terminal); }
+.pane-terminal-overlay[data-mode="empty"] .pane-terminal-overlay-recent { width: min(640px, 100%); height: auto; max-height: none; flex: 0 0 auto; margin-top: 24px; }
+.pane-terminal-overlay[data-mode="empty"] {
+  container: start-pane / size;
+  pointer-events: auto;
+}
+/* Only an empty, spacious pane shows tool names. Restore and split panes stay compact. */
+@container start-pane (min-width: 580px) and (min-height: 490px) {
+  .pane-terminal-overlay-title {
+    margin-top: clamp(0px, 5vh, 54px);
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -.02em;
+  }
+  .pane-terminal-overlay-detail { font-size: 13px; line-height: 1.6; }
+  .pane-launch-profiles { margin-top: 20px; }
+  .pane-launch-profiles .launch-section-heading {
+    margin-bottom: 8px;
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--text-primary);
+  }
+  .launch-section-heading .launch-manage { color: var(--accent); font-weight: 500; }
+  .pane-launch-profiles .launch-tool-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0,1fr));
+    gap: 10px;
+    padding: 0;
+    margin-bottom: 20px;
+  }
+  .launch-tool-strip > .launch-empty { grid-column: 1/-1; }
+  .pane-launch-profiles .launch-tool-strip .account-launch-pair > button.launch-profile-card {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .pane-launch-profiles .launch-tool-strip button.launch-profile-card {
+    width: 100%;
+    height: 82px;
+    flex: 1 1 auto;
+    grid-template-columns: minmax(0,1fr);
+    gap: 7px;
+    padding: 7px;
+    background: color-mix(in srgb,var(--launcher-color,var(--accent)) 6%,var(--surface-panel));
+    border-color: color-mix(in srgb,var(--launcher-color,var(--accent)) 25%,var(--border-default));
+  }
+  .pane-launch-profiles .launch-tool-strip button.launch-profile-card:hover:not(:disabled) {
+    border-color: var(--launcher-color,var(--accent));
+    background: color-mix(in srgb,var(--launcher-color,var(--accent)) 14%,var(--surface-panel));
+  }
+  .pane-launch-profiles .launch-tool-strip .launch-profile-name {
+    position: static;
+    clip-path: none;
+    width: auto;
+    height: auto;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 600;
+  }
+  .pane-launch-profiles .launch-tool-strip .launch-default-badge { top: 6px; right: 7px; font-size: 12px; }
+  .pane-launch-profiles .launch-quick-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+  .pane-launch-profiles .launch-quick-btn { height: 38px; background: var(--surface-panel); padding-inline: 12px; }
+  .pane-launch-profiles .launch-quick-btn:hover { background: var(--surface-hover); }
+  .pane-launch-profiles .launch-conversations { grid-column: 1/-1; }
+  .pane-terminal-overlay-recent {
+    border-top: 1px solid var(--border-default);
+    padding-top: 16px;
+  }
+  .pane-terminal-overlay-recent .pane-terminal-overlay-recent-title { color: var(--text-primary); font-size: 13px; font-weight: 600; }
+  .pane-terminal-overlay-command { margin-top: 6px; }
+  .pane-terminal-overlay-command input { height: 38px; font-family: var(--font-mono,monospace); padding-inline: 12px; }
+  .pane-terminal-overlay-command button { height: 38px; min-width: 80px; }
+}
+.pane-terminal-overlay-recent {
+  width: min(920px, 92%);
+  height: clamp(260px, 44%, 520px);
+  max-height: calc(100% - 190px);
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: var(--space-1);
+  margin-top: var(--space-4);
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
+.pane-terminal-overlay-recent[hidden] {
+  display: none;
+}
+
+.pane-terminal-overlay-recent-title,
+.pane-terminal-overlay-recent-muted {
+  color: var(--muted);
+  font-size: var(--type-caption);
+  text-align: left;
+}
+
+.pane-terminal-overlay-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.pane-terminal-overlay-command-input {
+  min-width: 0;
+  height: 34px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--surface-canvas) 96%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-label);
+  padding: 0 var(--space-2);
+  outline: none;
+}
+
+.pane-terminal-overlay-command-input:focus {
+  border-color: var(--accent);
+}
+
+.pane-terminal-overlay-command-run {
+  min-width: 64px;
+  height: 34px;
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  background: color-mix(in srgb, var(--accent) 95%, transparent);
+  color: var(--success);
+}

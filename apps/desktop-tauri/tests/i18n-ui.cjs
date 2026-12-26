@@ -62,8 +62,19 @@ async function run() {
       bar.style.width='320px';
       const groups=[...bar.querySelectorAll(':scope > .toolbar-group')];
       const buttons=groups.flatMap(group=>[...group.querySelectorAll(':scope > button')]);
+      const root=document.documentElement;
+      const mode=root.getAttribute("data-input-mode");
+      // The detached input opener is hidden when the composer is docked.
+      const usableIcon=button=>{
+        const icon=button.querySelector('svg')?.getBoundingClientRect();
+        return Boolean(icon && icon.width>=16 && icon.height>=16);
+      };
+      const dockedIcons=buttons.filter(b=>!b.matches(".floating-opener")).every(usableIcon);
+      root.dataset.inputMode="float";
+      const floatingIcons=buttons.every(usableIcon);
+      if(mode===null)root.removeAttribute("data-input-mode");else root.dataset.inputMode=mode;
       const sideIds=['toggleWorkspaceCreateBtn','workspaceSimpleBtn','workspaceCompactBtn','workspaceDetailBtn','pickFolderBtn','createWorkspaceBtn'];
-      const result={rows:new Set(groups.map(group=>Math.round(group.getBoundingClientRect().top))).size,scrolls:bar.scrollWidth>bar.clientWidth,allIcons:buttons.every(button=>{const icon=button.querySelector('svg');return Boolean(icon && icon.getBoundingClientRect().width>=16 && icon.getBoundingClientRect().height>=16);}),allNamed:buttons.every(button=>Boolean(button.title && button.getAttribute('aria-label'))),labelsHidden:buttons.every(button=>{const label=button.querySelector('.toolbar-btn-label');return !label || getComputedStyle(label).clipPath==='inset(50%)';}),sidebarIcons:sideIds.every(id=>{const button=document.getElementById(id);return Boolean(button.querySelector('svg') && button.title && button.getAttribute('aria-label') && !button.textContent.trim());}),fontInSettings:Boolean(document.querySelector('#terminalRendererDialog #fontScaleSelect'))};
+      const result={rows:new Set(groups.map(group=>Math.round(group.getBoundingClientRect().top))).size,scrolls:bar.scrollWidth>bar.clientWidth,allIcons:dockedIcons&&floatingIcons,allNamed:buttons.every(button=>Boolean(button.title && button.getAttribute('aria-label'))),labelsHidden:buttons.every(button=>{const label=button.querySelector('.toolbar-btn-label');return !label || getComputedStyle(label).clipPath==='inset(50%)';}),sidebarIcons:sideIds.every(id=>{const button=document.getElementById(id);return Boolean(button.querySelector('svg') && button.title && button.getAttribute('aria-label') && !button.textContent.trim());}),fontInSettings:Boolean(document.querySelector('#terminalRendererDialog #fontScaleSelect'))};
       bar.style.width='';
       return result;
     })()`);

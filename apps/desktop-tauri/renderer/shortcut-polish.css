@@ -1,0 +1,59 @@
+/* Keyboard help: 800px uses 2 columns; 640px and below use 1. Tokens only. */
+#shortcutOverlay.shortcut-overlay { padding: var(--space-3); }
+#shortcutOverlay .shortcut-panel {
+  display: flex; flex-direction: column; width: min(760px, calc(100vw - 24px));
+  max-height: min(680px, calc(100dvh - 24px)); overflow: hidden;
+  background: var(--surface-panel); border-color: var(--border-strong);
+}
+#shortcutOverlay .shortcut-header {
+  flex: none; align-items: flex-start;
+  gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-2);
+  border-bottom: 1px solid var(--border-default); background: var(--surface-panel);
+}
+#shortcutOverlay .shortcut-header h2 { margin-bottom: 2px; font-size: var(--type-title); font-weight: var(--weight-strong); color: var(--text-primary); }
+#shortcutOverlay .shortcut-header p { color: var(--text-secondary); font-size: var(--type-label); line-height: 1.4; }
+#shortcutOverlay .shortcut-close-btn {
+  flex: none; width: 32px; height: 32px; min-width: 32px; min-height: 32px;
+  color: var(--text-primary); background: var(--surface-control); border-color: var(--border-default);
+}
+#shortcutOverlay .shortcut-close-btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+#shortcutOverlay .shortcut-close-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#shortcutOverlay .shortcut-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4); min-height: 0; overflow: auto; padding: var(--space-3) var(--space-4) var(--space-4);
+}
+#shortcutOverlay .shortcut-column { display: grid; align-content: start; gap: var(--space-4); }
+#shortcutOverlay .shortcut-section { border: 0; border-radius: 0; background: transparent; padding: 0; min-width: 0; }
+#shortcutOverlay .shortcut-section h3 {
+  margin: 0 0 var(--space-1); font-size: var(--type-label); font-weight: var(--weight-strong);
+  color: var(--accent); letter-spacing: 0;
+}
+#shortcutOverlay .shortcut-section dl > div {
+  grid-template-columns: min(140px, 50%) minmax(0, 1fr); gap: var(--space-2);
+  align-items: center; min-height: 28px; border-top: 0; padding-block: 2px;
+}
+#shortcutOverlay .shortcut-section dt {
+  max-width: 100%; padding: 2px 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-control);
+  background: var(--surface-control); color: var(--text-primary); font-size: var(--type-label); line-height: 1.3;
+  white-space: normal; overflow-wrap: anywhere;
+}
+#shortcutOverlay .shortcut-section dd { min-width: 0; color: var(--text-primary); font-size: var(--type-label); line-height: 1.35; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  #shortcutOverlay .shortcut-grid { grid-template-columns: minmax(0, 1fr); }
+  #shortcutOverlay .shortcut-header { padding-inline: var(--space-3); }
+  #shortcutOverlay .shortcut-grid { padding-inline: var(--space-3); }
+}
+@media (max-height: 640px) {
+  #shortcutOverlay.shortcut-overlay { padding: var(--space-2); }
+  #shortcutOverlay .shortcut-panel { max-height: calc(100dvh - 16px); }
+  #shortcutOverlay .shortcut-header { padding-block: var(--space-2); }
+  #shortcutOverlay .shortcut-header p { font-size: var(--type-caption); }
+  #shortcutOverlay .shortcut-grid { gap: var(--space-2) var(--space-3); padding-block: var(--space-2); }
+  #shortcutOverlay .shortcut-section dl > div { min-height: 26px; }
+}
+@media (forced-colors: active) {
+  #shortcutOverlay .shortcut-panel, #shortcutOverlay .shortcut-header { border-color: CanvasText; }
+  #shortcutOverlay .shortcut-section dt { border-color: ButtonText; background: ButtonFace; color: ButtonText; }
+  #shortcutOverlay .shortcut-close-btn:focus-visible { outline-color: Highlight; }
+}
