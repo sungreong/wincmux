@@ -4,6 +4,52 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const vm = require('node:vm');
 
+test('resizing xterm keeps the entire Markdown URL clickable on every visible segment', async () => {
+  const { Terminal } = require('@xterm/xterm');
+  const context = { URL, window: { WebLinksAddon: { WebLinksAddon: class { activate() {} dispose() {} } } } };
+  vm.runInNewContext(readFileSync(resolve(__dirname, '../renderer/terminal-links.js'), 'utf8'), context);
+  const api = context.window.wincmuxTerminalLinks;
+  const url = 'https://example.com/pyannote/speaker-diarization-community-1/tree/' + 'abc123'.repeat(7);
+  for (const value of [url, url.slice(0, 22) + '\r\n  ' + url.slice(22, 64) + '\r\n  ' + url.slice(64)]) {
+    const term = new Terminal({ cols: 56, rows: 30, allowProposedApi: true });
+    try {
+      const providers = [];
+      term.registerLinkProvider = provider => { providers.push(provider); };
+      let opened;
+      api.open = async target => { opened = target; };
+      const file = 'runs/reports/' + 'long-folder/'.repeat(7) + 'summary.html';
+      let selected;
+      api.create(assert.fail, path => { selected = path; }, 'posix', { root: () => '/repo' }).attach(term);
+      await new Promise(resolve => term.write('9:| [한글 Community-1](' + value + ') | 2025-04-15 /\r\n' + file + '\r\n', resolve));
+      for (const cols of [56, 93, 34, 65]) {
+        term.resize(cols, 30);
+        let joined = '', fileRows = 0;
+        for (let y = 0; y < term.buffer.active.cursorY; y++) {
+          providers[1].provideLinks(y + 1, links => {
+            for (const link of links.filter(item => item.text === file)) {
+              selected = null;
+              link.activate({ ctrlKey: true });
+              assert.equal(selected, '/repo/' + file);
+              fileRows++;
+            }
+          });
+          providers[0].provideLinks(y + 1, links => {
+            for (const link of links) {
+              assert.equal(link.text, url);
+              opened = null;
+              link.activate({});
+              assert.equal(opened, url);
+              joined += term.buffer.active.getLine(y).translateToString(true, link.range.start.x - 1, link.range.end.x);
+            }
+          });
+        }
+        assert.equal(joined, url, 'visible segments at width ' + cols);
+        assert.equal(fileRows, Math.ceil(file.length / cols));
+      }
+    } finally { term.dispose(); }
+  }
+});
+
 test('plain URLs and OSC 8 links use the same native opener', async () => {
   const opened = [];
   const errors = [];
@@ -195,7 +241,7 @@ test('terminal output distinguishes file paths from web URLs and requires Ctrl t
 });
 
 // Minimal xterm model: explicit newlines start logical lines, full rows wrap (wide cells never straddle the edge).
-function terminalOf(width, input, platform = 'posix') {
+function terminalOf(width, input, platform = 'posix', workspace) {
   const wide = char => /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60]/u.test(char);
   const rows = [];
   for (const logical of input.split('\r\n')) {
@@ -225,12 +271,22 @@ function terminalOf(width, input, platform = 'posix') {
   vm.runInNewContext(readFileSync(resolve(__dirname, '../renderer/terminal-links.js'), 'utf8'), context);
   const revealed = [];
   let provider;
-  context.window.wincmuxTerminalLinks.create(() => {}, async (path, line) => revealed.push([path, line]), platform)
-    .attach({ buffer: { active: buffer }, loadAddon(addon) { addon.activate?.(this); }, registerLinkProvider(value) { provider = value; } });
+  context.window.wincmuxTerminalLinks.create(() => {}, async (path, line) => revealed.push([path, line]), platform, workspace)
+    .attach({ buffer: { active: buffer }, parser: { registerOscHandler() {} }, loadAddon(addon) { addon.activate?.(this); }, registerLinkProvider(value) { provider = value; } });
   const at = row => { let items; provider.provideLinks(row, found => { items = found; }); return Array.from(items); };
   return { rows: rows.length, revealed, at, names: row => at(row).map(link => link.text), all: () => rows.map((_, index) => at(index + 1).map(link => link.text)) };
 }
 const everyRow = (screen, path) => Array.from({ length: screen.rows }, () => [path]);
+
+test('workspace links recognize labels and standalone names while trying the literal name first', async () => {
+  const workspace = { root: () => '/repo' };
+  const screen = terminalOf(120, '파일:summary.html Path：runs/결과.csv입니다 next.md https://host/skip.html', 'posix', workspace);
+  assert.deepEqual(screen.names(1), ['summary.html', 'runs/결과.csv입니다', 'next.md']);
+  await screen.at(1)[1].activate({ ctrlKey: true });
+  assert.equal(screen.revealed[0][0], '/repo/runs/결과.csv입니다');
+  const win = terminalOf(120, 'File:C:/proj/index.tsx:12:2', 'windows', workspace);
+  assert.deepEqual(win.names(1), ['C:/proj/index.tsx']);
+});
 
 test('a path hard-wrapped by the producer and wrapped again by the terminal is restored from any row', async () => {
   const full = 'frontend/src/components/SafeMarkdown.jsx';

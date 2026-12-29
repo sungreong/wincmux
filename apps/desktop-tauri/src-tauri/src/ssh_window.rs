@@ -789,10 +789,31 @@ pub async fn ssh_workspace(
                 return Ok(adapter.decode_remote(&output));
             }
             if tool == "cursor-agent" {
-                let script = format!("{prefix}export PATH=\"$HOME/.local/bin:$PATH\"; if command -v cursor-agent >/dev/null 2>&1; then NO_COLOR=1 cursor-agent status 2>&1 || true; else echo wincmux-cursor-cli-missing; fi");
+                let locate = wincmux_runtime::providers::cursor::REMOTE_LOCATE;
+                let script = format!(
+                    r#"{prefix}{locate} case "$executable" in
+                    */grok) echo wincmux-grok-cli;;
+                    "") echo wincmux-cursor-cli-missing;;
+                    *) NO_COLOR=1 "$executable" status 2>&1 || true;;
+                    esac"#
+                );
                 let output = host
                     .exec(&project.path, project.container.as_deref(), &script, 4096)
                     .await?;
+                if String::from_utf8_lossy(&output).trim() == "wincmux-grok-cli" {
+                    // Grok has no legacy status command. A valid quota proves access,
+                    // but a quota failure does not establish that the user signed out.
+                    let adapter = wincmux_runtime::providers::usage::Adapter::CursorCli;
+                    let script = adapter.remote_script(&prefix);
+                    let usage = host
+                        .exec(&project.path, project.container.as_deref(), &script, 8192)
+                        .await?;
+                    return Ok(if adapter.decode_remote(&usage)["state"] == "ok" {
+                        json!({"authenticated":true})
+                    } else {
+                        json!({"authenticated":false,"state":"error"})
+                    });
+                }
                 return Ok(wincmux_runtime::providers::cursor::account_status(
                     &String::from_utf8_lossy(&output),
                 ));
@@ -859,7 +880,10 @@ pub async fn ssh_workspace(
                     .docker
                     .as_ref()
                     .ok_or("먼저 로컬 Docker 목록을 여세요.")?;
-                state.last_docker_project(host)
+                Ok(json!({
+                    "workspace_scope": host.endpoint(),
+                    "project": state.last_docker_project(host)?
+                }))
             }
             "browse" | "agent-skills" | "hooks-status" | "hooks-ensure" | "terminal-input"
             | "terminal-resize" | "terminal-close" | "files" | "preview" | "save-text"
@@ -1159,6 +1183,7 @@ fn commit(
             }
         }
         result["name"] = json!(profile.name);
+        result["workspace_scope"] = json!(auth.credential_key);
         result["project"] = json!(profile.project.take());
         conn.active = Some(Active {
             profile,

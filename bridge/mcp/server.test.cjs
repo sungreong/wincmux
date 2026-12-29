@@ -341,6 +341,15 @@ test('MCP stdio exposes workspace, terminal, input, follow-up, and capture tools
     assert.ok(writes.at(-1).includes('cursor-agent.cmd --resume ' + chat.id));
     assert.doesNotMatch(writes.at(-1), /never execute/);
     activeAgent.hook = { active: true, provider: cursor.agent, agent_id: 'chat' };
+    const full = '한🧪\n'.repeat(131072);
+    const beforeFull = writes.length;
+    await call('wincmux_terminal_input', { session_id: 's1', text: full, enter: true });
+    assert.deepEqual(writes.slice(beforeFull), ['\x1b[200~' + full + '\x1b[201~', '\r']);
+    assert.equal((await mode({ mode: 'run', group: 'followups', tool: 'queue_followup',
+      arguments: { session_id: 's1', prompt: full } })).id, 'f1');
+    await assert.rejects(call('wincmux_terminal_input', { session_id: 's1', text: full + 'x' }), /1 MiB/);
+    await assert.rejects(call('wincmux_queue_followup', { session_id: 's1', prompt: full + 'x' }), /1 MiB/);
+    assert.equal(writes.length, beforeFull + 2);
     const text = '한글 채팅 요청 '.repeat(30) + '\n다음 줄';
     await call('wincmux_terminal_input', { session_id: 's1', text, enter: true });
     assert.deepEqual(writes.slice(-2), ['\x1b[200~' + text + '\x1b[201~', '\r']);

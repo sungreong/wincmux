@@ -96,6 +96,9 @@
         const choice = control("button", label, modeBar);
         choice.type = "button";
         choice.value = value;
+        choice.title = label;
+        choice.setAttribute("aria-label", label);
+        choice.innerHTML = value === "message" ? paneIcon.composeMessage : paneIcon.composeCommand;
         choice.addEventListener("click", () => {
           mode.value = value;
           mode.dispatchEvent(new Event("change", { bubbles: true }));
@@ -480,5 +483,14 @@
       }
     };
   }
-  window.wincmuxAgentCommandInput = Object.assign(api, { create, invocation });
+  function checkSize(text) {
+    // Short strings cannot reach the limit, even at three bytes per UTF-16 code unit.
+    const limit = 1024 * 1024;
+    if (text.length * 3 <= limit) return;
+    if (new TextEncoder().encode(text).length > limit) {
+      const message = "The message exceeds 1 MiB (1,048,576 UTF-8 bytes), including image references.";
+      throw Error(window.wincmuxI18n?.t(message) ?? message);
+    }
+  }
+  window.wincmuxAgentCommandInput = Object.assign(api, { create, invocation, checkSize });
 })();

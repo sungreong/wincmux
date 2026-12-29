@@ -42,6 +42,79 @@ async function run() {
       await click('authSubmit');
     }
     await wait("!!document.querySelector('.pane .xterm-helper-textarea')",'SSH terminal');
+    if (env.WINCMUX_QA_FOLDERS === "1") {
+      const idle = "!document.querySelector('#disconnect').disabled";
+      await wait(idle, "connection ready");
+      assert.equal(await ev("!!document.querySelector('#openTarget,#targetForm input:not([type=hidden])')"), false);
+      await click("browse");
+      await wait("document.querySelector('#directoryDialog').open && !document.querySelector('#browsePick').disabled", "browse current path");
+      await click("browseCancel");
+      assert.equal(await ev("document.querySelector('#openFolderCount').textContent"), "1");
+      await click("browse");
+      await wait("document.querySelector('#directoryDialog').open && !document.querySelector('#browsePick').disabled", "browse home");
+      await ev("document.querySelector('#directoryList > button').click()");
+      await wait("!!document.querySelector('.directory-open[title=\"/tmp\"]') && "+idle, "root folders");
+      await ev("document.querySelector('.directory-open[title=\"/tmp\"]').click()");
+      await wait("document.querySelector('#browsePath').title==='/tmp' && !document.querySelector('#browsePick').disabled", "choose tmp");
+      await click("browsePick");
+      await wait(idle+" && document.querySelector('#openFolderCount').textContent==='2'", "one-click open");
+      const folders = require("./remote-folder-list-ui.cjs");
+      await folders.mark(ev, "tmp", "star");
+      await folders.mark(ev, "root", "pin");
+      async function captureSidebar(file) {
+        if (!env.WINCMUX_VIEWER_SCREENSHOT_DIR) return;
+        await ev("if(document.querySelector('#workspaceSidebar').hidden) document.querySelector('#workspaceSidebarToggle').click()");
+        const clip = await ev(`(() => {
+          const {x,y,width} = document.querySelector("#workspaceSidebar").getBoundingClientRect();
+          const bottom = document.querySelector("#paneGroupTabs").getBoundingClientRect().bottom;
+          return {x,y,width,height:bottom-y+10,scale:1};
+        })()`);
+        const shot = await page.request("Page.captureScreenshot", {format:"png",clip});
+        fs.mkdirSync(env.WINCMUX_VIEWER_SCREENSHOT_DIR, {recursive:true});
+        fs.writeFileSync(path.join(env.WINCMUX_VIEWER_SCREENSHOT_DIR, file), Buffer.from(shot.data,"base64"));
+      }
+      await captureSidebar("ssh-folders.png");
+      if (env.WINCMUX_QA_CONTRAST==="1") return await require("./workspace-contrast.cjs")(page,"ssh");
+      await ev("window.confirm=()=>true;document.querySelector('#disconnect').click()");
+      await wait(idle+" && !document.querySelector('#setup').hidden", "disconnected");
+      await ev("document.querySelector('#profiles li button.icon-control').click()");
+      await wait(idle+" && document.querySelector('#openFolderCount').textContent==='2' && document.querySelector('#directory').value==='/tmp'", "restore active folder");
+      assert.equal(await ev("document.querySelectorAll('.pane .xterm-helper-textarea').length"), 1);
+      await ev("document.querySelector('#environmentTabs button').click()");
+      await wait(idle+" && document.querySelectorAll('.pane .xterm-helper-textarea').length===2", "lazy shell");
+      await folders.check(ev, "root");
+      await captureSidebar("ssh-pages.png");
+      // Simulate the SSH host's Docker CLI without sharing the real daemon.
+      const nestedId = "b".repeat(64);
+      docker(["sh","-c","cat >/usr/local/bin/docker && chmod 755 /usr/local/bin/docker"],`#!/bin/sh
+set -eu
+if [ "$1" = ps ]; then echo '{"ID":"${nestedId}","Names":"nested-folders","Image":"test"}'; exit; fi
+[ "$1" = exec ]; shift
+case "$1" in -i|-it) shift;; esac
+[ "$1" = "${nestedId}" ]; shift
+exec "$@"
+`);
+      await click("dockerAttach");
+      await wait(idle+" && !!document.querySelector('.docker-choice')", "nested Docker target");
+      await click("dockerCancel");
+      await ev(`document.querySelector("#container").value="${nestedId}";
+        document.querySelector("#container").dispatchEvent(new Event("change"));
+        document.querySelector("#directory").value="/tmp";document.querySelector("#targetForm").requestSubmit()`);
+      await wait(idle+" && document.querySelector('#openFolderCount').textContent==='7'", "nested Docker folder");
+      const nestedRow = 'document.querySelector("#environmentTabs [aria-pressed=true]").closest(".environment-tab")';
+      assert.equal(await ev(nestedRow+'.querySelector(".folder-marks").dataset.favorite'),"false");
+      await ev(nestedRow+'.querySelector("[data-action=more]").click()');
+      await ev('document.querySelector(".terminal-context-menu:popover-open [data-action=pin]").click()');
+      assert.equal(await ev(nestedRow+'.querySelector(".folder-marks").dataset.pinned'),"true");
+      await click("folderFavorites");
+      assert.equal(await ev("document.querySelector('#openFolderCount').textContent"),"1");
+      assert.equal(await ev(nestedRow+".hidden"),true);
+      await click("folderCurrent");
+      assert.equal(await ev(nestedRow+".hidden"),false);
+      console.log("SSH and nested Docker keep distinct marks for /tmp");
+      console.log("SSH browse, cancel, open, reconnect, active folder and lazy shell passed");
+      return;
+    }
     if (process.argv.includes('--task-changes')) {
       const check = require('./remote-task-changes-ui.cjs');
       const first = await check('ssh',ev,docker,'/root');

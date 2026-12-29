@@ -163,17 +163,56 @@ button[data-dismiss-icon] > svg {display:block;pointer-events:none;}
 .terminal-pane-frame .composer-entry button.composer-submit:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 1px; }
 @container (min-width: 550px) {
   .terminal-pane-frame .composer-entry { gap: 8px; }
-  .terminal-pane-frame .composer-entry button.composer-submit { padding-inline: 14px; gap: 7px; }
 }
-@container (max-width: 340px) {
-  .composer-submit-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+.agent-composer-form button.composer-submit[aria-disabled=true] {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.composer-submit-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.agent-composer-form .composer-entry button.composer-submit {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 9px;
+}
+.agent-composer-form .composer-entry button.composer-submit svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.9;
+}
+.composer-toolbar .agent-input-modes:not([hidden]) {
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-input);
+  border: 1px solid var(--border-default);
+  flex: none;
+}
+.composer-toolbar .agent-input-modes button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+}
+.composer-toolbar .agent-input-modes button[aria-pressed=false]:not(:hover) {
+  background: transparent;
+  color: var(--text-secondary);
+}
+.composer-toolbar .agent-input-modes + .composer-toolbar-actions { margin-inline-start: 8px; }
+.composer-toolbar:not(:has(#terminalPromptTarget:not(:empty))) .composer-toolbar-actions { margin-inline-start: auto; }
+.agent-composer-form .composer-toolbar-actions { flex-wrap: wrap; justify-content: flex-end; }
+@container (max-width: 320px) {
+  .composer-toolbar .agent-input-modes + .composer-toolbar-actions { margin-inline-start: auto; }
 }
 .composer-options:popover-open {
   position: fixed;
@@ -329,6 +368,46 @@ button[data-dismiss-icon] > svg {display:block;pointer-events:none;}
 .team-member-search :focus-visible {position:relative;z-index:1;}
 #teamView > :is(.team-columns,.team-row) {grid-template-columns:minmax(0,1.15fr) minmax(0,1.1fr) minmax(70px,.55fr) minmax(70px,.65fr) minmax(0,1.75fr) 9.5rem;}
 #teamView .team-row > button:last-child {padding-inline:6px;justify-self:end;max-width:100%;font-size:var(--type-label);}
+/* Open conversations in the shared local/SSH/Docker history list (conversation-controls.js). */
+.conversation-open-filter { min-width: 0; max-width: 100%; cursor: pointer; }
+.conversation-open-filter > input { flex: none; }
+.conversation-open-filter > span { min-width: 0; overflow-wrap: anywhere; }
+.conversation-open-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-2); min-width: 0; font-size: var(--type-caption); line-height: 1.5; }
+:is(.conversation-open-state, .conversation-open-working) { box-sizing: border-box; max-width: 100%; padding: 0 6px; border: 1px solid transparent; border-radius: var(--radius-control); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.conversation-open-state { background: var(--surface-hover); color: var(--text-primary); border-color: var(--border-strong); }
+.conversation-current .conversation-open-state { background: var(--accent-surface); color: var(--accent-hover); border-color: var(--accent); font-weight: var(--weight-strong); }
+.conversation-open-working { background: var(--success-surface); color: var(--success); }
+.conversation-open-working::before { content: ""; content: "" / ""; display: inline-block; width: 6px; height: 6px; margin-inline-end: 5px; border-radius: var(--radius-circle); background: currentColor; vertical-align: 1px; }
+.conversation-open-location { flex: 1 1 16ch; min-width: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.conversation-compact .conversation-open-location { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The id scope outranks #remoteConversationDialog .conversation-row:hover in remote-dialogs.css. */
+:is(#conversationDialog, #remoteConversationDialog, .conversation-dialog) .conversation-list .conversation-row.conversation-current {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:is(#conversationDialog, #remoteConversationDialog, .conversation-dialog) .conversation-list .conversation-current :is(.conversation-meta, .conversation-cwd) { color: var(--text-secondary); }
+.conversation-open .conversation-resume { flex: 0 0 auto; box-sizing: border-box; max-width: 100%; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
+.conversation-current .conversation-resume:disabled { opacity: 1; filter: none; cursor: default; border-color: var(--border-strong); background: transparent; color: var(--text-primary); }
+@media (max-width: 650px) {
+  .conversation-filters .conversation-open-filter { min-height: 24px; }
+  .conversation-dialog .conversation-row.conversation-open { flex-wrap: wrap; }
+  .conversation-dialog .conversation-open .conversation-detail { flex: 1 1 calc(100% - 60px); }
+  .conversation-dialog .conversation-open .conversation-actions { margin-left: auto; }
+}
+@media (max-width: 380px) {
+  .conversation-dialog .conversation-open .conversation-resume { flex: 1 1 auto; }
+}
+@media (prefers-contrast: more) {
+  :is(.conversation-open-state, .conversation-open-working) { border-color: currentColor; }
+  .conversation-open-location { color: var(--text-primary); }
+}
+@media (forced-colors: active) {
+  :is(.conversation-open-state, .conversation-open-working) { border-color: CanvasText; }
+  .conversation-open-working::before { background: CanvasText; }
+  :is(#conversationDialog, #remoteConversationDialog, .conversation-dialog) .conversation-list .conversation-row.conversation-current { outline: 2px solid Highlight; outline-offset: -2px; }
+  .conversation-current .conversation-resume:disabled { color: GrayText; border-color: GrayText; }
+}
 .conversation-pagination {flex-wrap:wrap;}
 .conversation-pagination button {height:var(--form-control-height);min-height:var(--form-control-height);padding-block:0;}
 .input-history-pages > .input-history-icon svg {display:block;}

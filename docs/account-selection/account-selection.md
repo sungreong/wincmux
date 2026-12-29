@@ -38,7 +38,11 @@
 3. 공통 검증 함수 `normalize`는 성공 시 `state: "ok"`와 하나 이상의 `windows`를 반환한다. 각 항목은 `name`, 0~100의 `percent`, 선택적인 `reset`을 가진다. 계정 전체에 적용되는 `plan`, `reset_label`, `note`도 선택 사항이다. 날짜에 연도·시각이 없으면 원문을 사용한다.
 4. 권한 부족은 `forbidden`, 사용량 인증 실패는 `expired`, 요청 제한은 `limited`와 선택적인 `retry_after`(초), Python 미설치는 `python`, 기타 오류는 `unavailable`이다. 화면은 제공자별 분기 없이 사용량 표시, 새로고침, 5분 캐시, 중복 요청 방지, 재시도 대기를 처리한다. 인증 토큰이나 터미널 원문을 캐시에 저장하지 않는다.
 
-Cursor는 새 임시 폴더의 전용 PTY에서만 `cursor-agent --trust`를 실행한다. 입력 준비 상태와 명령 제안을 확인하고 `/usage`를 실행한다. SSH·Docker에는 Python 3와 PTY가 필요하다. 실행 중인 대화로 명령을 보내지 않는다. CLI 형식이 바뀌면 대시보드로 확인할 수 있다.
+SSH·Docker에서 Cursor 실행, 로그인과 사용량 조회는 `cursor-agent`를 먼저 찾고, 이 실행 파일이 없을 때만 `grok`을 찾는다. 인증이나 사용량 조회 실패 시 다른 실행 파일로 다시 시도하지 않는다. 선택한 프로필이 있으면 `GROK_HOME`을 해당 프로필의 grok 하위 폴더로 지정한다. 기존 전역 로그인과 별개로 로그인해야 할 수 있다.
+
+원격 사용량 조회에는 Python 3가 필요하다. Grok Build 통합 CLI 2.x는 새 임시 폴더에서 `usage --json`으로 요금제, 사용률과 초기화 시각을 조회한다. 독립 실행 파일 `grok`은 유효한 사용량 응답으로 계정 접근을 확인한다. 조회 실패만으로 로그아웃을 판정하지 않는다.
+
+기존 Cursor, 원격에서 JSON 명령을 지원하지 않는 `cursor-agent`와 로컬 조회는 새 임시 폴더의 전용 PTY에서 `cursor-agent --trust`를 실행한다. 입력 준비 상태와 명령 제안을 확인하고 `/usage`를 실행한 뒤 사용률이 표시될 때까지 기다린다. 실행 중인 대화로 명령을 보내지 않는다.
 
 검증은 `cargo test -p wincmux-runtime --lib providers::`와 `tests/account-profiles-ui.cjs`의 `--overview`, `--account-cache`, `--cursor`, `--docker --cursor-usage` 시나리오로 진행한다. SSH는 `tests/run-team-remote.ps1 -AccountDefaults`를 사용한다. 로그인된 로컬 Cursor 계정의 실제 조회는 `--cursor-live`로 따로 실행한다.
 

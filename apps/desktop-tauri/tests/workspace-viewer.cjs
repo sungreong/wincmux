@@ -124,8 +124,12 @@ async function verifyTerminalPaths(cdp, project) {
   await click(nested.replace(/\\/g, '/'));
   await until(() => cdp.eval('document.activeElement.title === "path-link/nested"'), 'Windows forward-slash folder selected');
   await click(path.join(project, 'nonexistent.md'));
-  await until(() => cdp.eval('document.getElementById("statusBar").textContent.includes("없거나 접근")'), 'missing local file is reported');
-  await until(() => toast('error', '/없거나 접근|cannot be accessed/'), 'missing path shows an error toast');
+  await until(() => cdp.eval('document.querySelector("#viewerSearchInput").value === "nonexistent.md"'), 'missing local file leaves an editable search');
+  await click(path.join(project, 'old', 'a-0.mdSee'));
+  await until(() => cdp.eval('document.querySelector("#viewerSearchInput").value === "a-0.md" && document.querySelector(".workspace-viewer-search-result")?.title === "path-link/nested/a-0.md"'), 'local basename candidate');
+  await cdp.eval('document.querySelector(".workspace-viewer-search-result").click()');
+  await click(nested.replace(/\\/g, '/'));
+  await until(() => cdp.eval('document.activeElement.title === "path-link/nested"'), 'exact folder after search');
   await click(path.join(project, '..', 'outside.md'));
   await until(() => cdp.eval('document.getElementById("statusBar").textContent.includes("작업공간 밖")'), 'outside workspace path is reported');
   assert.equal(await cdp.eval('document.querySelector("#viewerTree .workspace-viewer-row.selected")?.title'), 'path-link/nested');
@@ -767,7 +771,7 @@ async function run() {
     await until(() => cdp.eval(`!!document.querySelector('#viewerTree button[title="note.txt"]')`), 'tree after content search');
     await cdp.eval(`document.querySelector('#viewerTree button[title="src"]').click()`);
     await cdp.eval('document.getElementById("viewerSaveFolder").click()');
-    assert.equal(await cdp.eval('document.getElementById("viewerSaveFolder").textContent.includes("등록됨")'), true);
+    assert.equal(await cdp.eval('document.getElementById("viewerSaveFolder").dataset.paneIcon'), "folderSaved");
     assert.equal(await cdp.eval('document.getElementById("viewerSavedFolderFeedback").textContent.includes("등록 완료")'), true);
     await capture('saved-folder-feedback.png');
     await cdp.eval(`document.querySelector('#viewerTree button[title="target"]').click();document.getElementById('viewerSaveFolder').click()`);

@@ -516,6 +516,35 @@ fn preview(root: &Path, p: &Value) -> Result<Value> {
         .and_then(|v| v.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    if let Some(kind) = crate::data_viewer::format(&file.to_string_lossy(), p) {
+        use crate::data_viewer as data;
+        if data::database(&kind) {
+            return data::sqlite(&file, &kind, p);
+        }
+        if kind == "parquet" {
+            return data::local_parquet(&file, p);
+        }
+        let cap = data::limit(&kind, media_limit as usize);
+        if data::streamed(&kind) {
+            use std::io::{Seek, SeekFrom};
+            let mut f = fs::File::open(&file)?;
+            f.seek(SeekFrom::Start(data::records::position(p)))?;
+            let mut bytes = Vec::new();
+            f.take(cap as u64 + 1).read_to_end(&mut bytes)?;
+            return data::records::window(&bytes, &kind, p, cap);
+        }
+        if size > cap as u64 {
+            return Ok(json!({"kind":"data","format":kind,"limit":cap}));
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(&file)?
+            .take(cap as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > cap {
+            return Err("File changed during preview".into());
+        }
+        return data::decode(bytes, &kind, p);
+    }
     let mime = match ext.as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),

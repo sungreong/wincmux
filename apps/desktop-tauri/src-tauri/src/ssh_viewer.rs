@@ -6,7 +6,6 @@ use base64::Engine;
 use serde_json::{json, Value};
 use std::{fs, io::Write, path::Path};
 use tauri::AppHandle;
-use tauri_plugin_dialog::DialogExt;
 
 const PREVIEW: usize = 256 * 1024;
 const MEDIA_PREVIEW: usize = 8 * 1024 * 1024;
@@ -189,6 +188,42 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
         )
     };
     let safe_path = safe_path_prefix(item);
+    if action == "preview" {
+        use crate::data_viewer as data;
+        if let Some(kind) = data::format(item, params) {
+            let cap = data::limit(&kind, media_limit);
+            if data::streamed(&kind) {
+                let first = data::records::position(params) + 1;
+                let script = format!(
+                    "{safe_path} test -f \"$item\" && tail -c +{first} -- \"$item\" | head -c {}",
+                    cap + 1
+                );
+                let bytes = file_exec(state, &host, root, container, &script, cap + 4096).await?;
+                let p = params.clone();
+                return tokio::task::spawn_blocking(move || {
+                    data::records::window(&bytes, &kind, &p, cap).map_err(|e| e.to_string())
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            let read = if data::database(&kind) {
+                format!("(command -v python3 >/dev/null && python3 -I -S -c {} \"$item\" {cap} || printf NO_SNAPSHOT)",quote(include_str!("viewer_snapshot.py")))
+            } else {
+                format!("head -c {} -- \"$item\"", cap + 1)
+            };
+            let script = format!("{safe_path} test -f \"$item\" && {read}");
+            let bytes = file_exec(state, &host, root, container, &script, cap + 4096).await?;
+            if bytes.len() > cap || (data::database(&kind) && bytes == b"SNAPSHOT_TOO_LARGE") {
+                return Ok(json!({"kind":"data","format":kind,"limit":cap}));
+            }
+            let p = params.clone();
+            return tokio::task::spawn_blocking(move || {
+                data::decode(bytes, &kind, &p).map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+    }
     let mut rule_prune = String::new();
     if matches!(action, "search" | "search-names") {
         let rules = crate::workspace_viewer::folder_rules(params)?;
@@ -1053,18 +1088,15 @@ pub async fn download(state: &SshWindow, params: &Value, app: &AppHandle) -> Res
         .parse()
         .map_err(|_| "파일 크기를 확인할 수 없습니다.")?;
     let app = app.clone();
+    let english = params["language"] == "en";
     let destination = tokio::task::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .set_file_name(&name)
-            .blocking_save_file()
+        crate::download_destination::choose(&app, &name, english)
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())??;
     let Some(destination) = destination else {
         return Ok(json!({"cancelled":true}));
     };
-    let destination = destination.into_path().map_err(|e| e.to_string())?;
     let temporary = destination.with_extension(format!("wincmux-{}.part", uuid::Uuid::new_v4()));
     let result = async {
         let mut output = fs::OpenOptions::new()

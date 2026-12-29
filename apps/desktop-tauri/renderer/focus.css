@@ -1,7 +1,7 @@
 .workspace-child :is(.workspace-toolbar,.workspace-list-tools,#workspaceCreateFields,#workspacePager) { display:none !important; }
 .workspace-child .panel-left { overflow:hidden; }
 body.workspace-child .panel-left .workspace-list-region #workspaceList { flex: none; max-height: 40%; }
-.workspace-child :is(.target-scope,.target-folder > label,#browse,#openTarget,.environment-close,.workspace-start) { display:none !important; }
+.workspace-child :is(.target-scope,#browse,.environment-close,.workspace-start) { display:none !important; }
 #workspaceSiblings { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; margin-top:12px; padding-top:14px; border-top:1px solid var(--border-default); overflow:auto; }
 #workspaceSiblings strong { font-size:var(--type-label); margin-bottom:5px; }
 #workspaceSiblings button { display:flex; align-items:center; gap:6px; justify-content:space-between; padding:6px; text-align:start; min-width:0; background:transparent; border:1px solid transparent; color:inherit; }
@@ -144,6 +144,8 @@ button[data-dismiss-icon] svg { display: block; margin: auto; pointer-events: no
 }
 .focus-shortcut:hover {background:var(--surface-selected)}
 .workspace-confirm {width:min(450px,90vw);padding:20px;border:1px solid var(--border-strong);color:var(--text-primary);background:var(--surface-panel);border-radius:10px;overflow-wrap:anywhere}
+.workspace-confirm {box-sizing:border-box;margin:auto;max-height:calc(100dvh - 32px);overflow:auto}
+.workspace-confirm p {margin:0 0 16px}
 .workspace-confirm button {min-width:74px;margin-right:6px}
 .workspace-confirm::backdrop {background:var(--backdrop)}
 .focus-window #workarea{display:flex;min-width:0;min-height:0;flex:1;position:relative;overflow:hidden}

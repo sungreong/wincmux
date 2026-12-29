@@ -27,7 +27,14 @@ function node(tag = 'div') {
     set className(value) { this.attributes.class = value; },
     setAttribute(name, value) { this.attributes[name] = String(value); },
     getAttribute(name) { return this.attributes[name] ?? null; },
-    append(...items) { this.children.push(...items); },
+    append(...items) {
+      this.children.push(...items);
+      for (const item of items) if (typeof item === 'object') item.parentNode = this;
+    },
+    after(item) {
+      const siblings = this.parentNode.children;
+      siblings.splice(siblings.indexOf(this) + 1, 0, item);
+    },
     replaceChildren(...items) { this.children = items; },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
@@ -117,6 +124,7 @@ test('remote conversation UI exposes Cursor filter, resume picker, and empty gui
     localStorage: { getItem: () => null, setItem() {} }
   };
   vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../renderer/conversation-panes.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../renderer/conversation-controls.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../renderer/remote-conversations.js'), 'utf8'), context);
   const api = context.window.wincmuxRemoteConversations({
@@ -157,7 +165,7 @@ test('remote conversation UI exposes Cursor filter, resume picker, and empty gui
   assert.equal(dialog.open, false);
 });
 
-function createRemoteHarness({ items = [], resumeImpl, contextImpl } = {}) {
+function createRemoteHarness({ items = [], resumeImpl, contextImpl, terminals, jump } = {}) {
   const { dialog, fields } = buildDialog();
   let activeElement = null;
   const track = el => {
@@ -188,10 +196,12 @@ function createRemoteHarness({ items = [], resumeImpl, contextImpl } = {}) {
     }
   };
   vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../renderer/conversation-panes.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../renderer/conversation-controls.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../renderer/remote-conversations.js'), 'utf8'), context);
   const api = context.window.wincmuxRemoteConversations({
     context: contextImpl || (() => ({ identity: 'ssh:demo', title: 'demo' })),
+    terminals, jump,
     list: async () => ({ items, warnings: [] }),
     resume: resumeImpl || (async () => ({ id: 'pty-1' }))
   });
@@ -200,6 +210,133 @@ function createRemoteHarness({ items = [], resumeImpl, contextImpl } = {}) {
   };
   return { dialog, fields, api, flush, getActive: () => activeElement };
 }
+
+test('remote open conversations follow profile and live session changes without relaunching', async () => {
+  const id = '12345678-1234-1234-1234-123456789abc';
+  const item = { provider: 'claude', id, cwd: '/app', title: 'Demo', cwd_exists: true, updated_at: 1 };
+  const row = { session_id: 'active', conversation_id: id, provider: 'claude', profiles: { claude: 'one' },
+    current: false, pane: {}, pane_name: 'CLI 2', group_name: 'Reports',
+    activity: { hook: { active: true, provider: 'claude' }, conversation_id: id, state: 'working' } };
+  const actions = [];
+  const { dialog, fields, api, flush } = createRemoteHarness({
+    items: [item, { ...item, provider: 'codex' }], terminals: () => [row],
+    jump: target => { actions.push(target.session_id); return true; },
+    resumeImpl: () => actions.push('resume')
+  });
+  api.open({ accountProfiles: { claude: 'two' } });
+  await flush();
+  assert.equal(fields.rows.querySelector('.conversation-open'), null);
+  api.open({ accountProfiles: { claude: 'one' } });
+  await flush();
+  assert.equal(fields.rows.querySelectorAll('.conversation-open').length, 1);
+  assert.equal(fields.rows.querySelector('.conversation-open-location').textContent, 'Reports · CLI 2');
+  assert.equal(fields.rows.querySelector('.conversation-open-working').textContent, 'Working');
+  const oldButton = fields.rows.querySelector('.conversation-open').querySelector('.conversation-resume');
+  row.activity.hook.active = false;
+  oldButton.dispatchEvent({ type: 'click' });
+  await flush();
+  assert.deepEqual(actions, []);
+  assert.equal(fields.rows.querySelector('.conversation-open'), null);
+  row.activity.hook.active = true;
+  fields.search.dispatchEvent({ type: 'input' });
+  fields.rows.querySelector('.conversation-open').querySelector('.conversation-resume').dispatchEvent({ type: 'click' });
+  await flush();
+  assert.deepEqual(actions, ['active']);
+  assert.equal(dialog.open, false);
+});
+
+test('remote open matching uses live conversation_id instead of a missing hook agent id', async () => {
+  const id = '12345678-1234-1234-1234-123456789abc';
+  const other = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  const item = { provider: 'claude', id, cwd: '/app', title: 'Demo', cwd_exists: true, updated_at: 1 };
+  const pane = {
+    session_id: 'live', conversation_id: null, provider: 'claude', profiles: { claude: 'one' },
+    current: true, pane: {}, pane_name: 'CLI 1', group_name: 'Main',
+    activity: {
+      conversation_id: id.toUpperCase(), conversation_live: true, work_provider: 'claude', state: 'working',
+      hook: { active: true, provider: 'claude', agent_id: null }
+    }
+  };
+  const otherProvider = {
+    ...pane, session_id: 'codex-live', current: false, provider: 'codex',
+    activity: { ...pane.activity, work_provider: 'codex', hook: { active: true, provider: 'codex', agent_id: id } }
+  };
+  const actions = [];
+  const { fields, api, flush } = createRemoteHarness({
+    items: [item, { ...item, id: other, title: 'Other' }, { ...item, provider: 'codex' }],
+    terminals: () => [pane, otherProvider],
+    jump: target => { actions.push(target.session_id); return true; },
+    resumeImpl: () => actions.push('resume')
+  });
+  api.open({ accountProfiles: { claude: 'one', codex: null } });
+  await flush();
+  const rows = fields.rows.querySelectorAll('.conversation-row');
+  assert.equal(rows[0].className.includes('conversation-current'), true);
+  assert.equal(rows[0].querySelector('.conversation-resume').textContent, 'Current conversation');
+  assert.equal(rows[0].querySelector('.conversation-open-state').textContent, 'Already open in this terminal');
+  assert.equal(rows[0].querySelector('.conversation-open-working').textContent, 'Working');
+  assert.equal(rows[1].querySelector('.conversation-resume').textContent, '이 대화 재개');
+  assert.equal(rows[2].className.includes('conversation-open'), true);
+  assert.equal(rows[2].querySelector('.conversation-resume').textContent, 'Go to terminal');
+});
+
+test('remote launched conversations match before hooks and refuse profile or ended false positives', async () => {
+  const id = '12345678-1234-1234-1234-123456789abc';
+  const item = { provider: 'claude', id, cwd: '/app', title: 'Demo', cwd_exists: true, updated_at: 1 };
+  const pane = {
+    session_id: 'launch', conversation_id: id, provider: 'claude', profiles: { claude: 'one' },
+    current: false, pane: {}, pane_name: 'CLI 2', group_name: 'Reports',
+    activity: { conversation_id: id, conversation_live: true, work_provider: 'claude', state: 'unknown', hook: { active: false } }
+  };
+  const actions = [];
+  const { dialog, fields, api, flush } = createRemoteHarness({
+    items: [item], terminals: () => [pane],
+    jump: target => { actions.push(target.session_id); return true; },
+    resumeImpl: () => actions.push('resume')
+  });
+  api.open({ accountProfiles: { claude: 'two' } });
+  await flush();
+  assert.equal(fields.rows.querySelector('.conversation-open'), null);
+  api.open({ accountProfiles: { claude: 'one' } });
+  await flush();
+  assert.equal(fields.rows.querySelector('.conversation-resume').textContent, 'Go to terminal');
+  pane.activity.conversation_live = false;
+  pane.activity.hook.active = false;
+  fields.search.dispatchEvent({ type: 'input' });
+  assert.equal(fields.rows.querySelector('.conversation-open'), null);
+  pane.activity.conversation_live = true;
+  fields.search.dispatchEvent({ type: 'input' });
+  const button = fields.rows.querySelector('.conversation-resume');
+  pane.activity.conversation_id = id;
+  button.dispatchEvent({ type: 'click' });
+  await flush();
+  assert.deepEqual(actions, ['launch']);
+  assert.equal(dialog.open, false);
+});
+
+test('remote click rechecks a conversation that became live after the list opened', async () => {
+  const id = '12345678-1234-1234-1234-123456789abc';
+  const item = { provider: 'claude', id, cwd: '/app', title: 'Demo', cwd_exists: true, updated_at: 1, resume_command: `claude --resume ${id}` };
+  const panes = [];
+  const actions = [];
+  const { dialog, fields, api, flush } = createRemoteHarness({
+    items: [item], terminals: () => panes,
+    jump: target => { actions.push(['jump', target.session_id]); return true; },
+    resumeImpl: () => { actions.push(['resume']); return { id: 'pty-1' }; }
+  });
+  api.open({ accountProfiles: { claude: 'one' } });
+  await flush();
+  assert.equal(fields.rows.querySelector('.conversation-resume').textContent, '이 대화 재개');
+  panes.push({
+    session_id: 'opened', conversation_id: id, provider: 'claude', profiles: { claude: 'one' },
+    current: false, pane: {}, pane_name: 'CLI 3', group_name: 'Main',
+    activity: { conversation_id: id, conversation_live: true, work_provider: 'claude', hook: { active: false } }
+  });
+  fields.rows.querySelector('.conversation-resume').dispatchEvent({ type: 'click' });
+  await flush();
+  assert.deepEqual(actions, [['jump', 'opened']]);
+  assert.equal(dialog.open, false);
+});
 
 test('remote resume null/undefined keeps browser open, retains filters, and restores focus', async () => {
   const id = '12345678-1234-1234-1234-123456789abc';

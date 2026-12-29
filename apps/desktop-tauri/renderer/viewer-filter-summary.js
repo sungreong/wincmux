@@ -1,4 +1,14 @@
 "use strict";
+window.wincmuxFolderSaveState = (button, path, registered) => {
+  const icon = registered ? "folderSaved" : "folderAdd";
+  if (button.dataset.paneIcon !== icon) {
+    button.dataset.paneIcon = icon;
+    button.innerHTML = paneIcon[icon];
+  }
+  button.title = registered ? window.wincmuxI18n.t("{path} saved").replace("{path}", () => path)
+    : window.wincmuxI18n.t("Save selected folder");
+  button.setAttribute("aria-label", button.title);
+};
 window.wincmuxViewerFilters = function(form, fields, extensions, scopeName) {
   const t = key=>window.wincmuxI18n.t(key);
   let summary = form.querySelector(".viewer-filter-summary");
@@ -40,5 +50,12 @@ window.wincmuxViewerFilters = function(form, fields, extensions, scopeName) {
       ?? buttons[Math.min(index,buttons.length-1)] ?? form.querySelector("#viewerSearchInput,#search");
     target?.focus();
   }
-  return summary.childElementCount;
+  const count = summary.childElementCount;
+  const toggle = form.querySelector('[data-pane-icon="filter"]');
+  toggle.classList.toggle("is-filtered", count > 0);
+  if (count) toggle.dataset.count = String(count);
+  else delete toggle.dataset.count;
+  toggle.title = count ? t("Filters {count}").replace("{count}", String(count)) : t("Filters");
+  toggle.setAttribute("aria-label", toggle.title);
+  return count;
 };

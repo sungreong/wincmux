@@ -1,5 +1,5 @@
 "use strict";
-window.wincmuxRemoteConversations = ({ context, list, resume }) => {
+window.wincmuxRemoteConversations = ({ context, list, resume, profiles, terminals = () => [], jump }) => {
   const dialog = document.getElementById("remoteConversationDialog");
   const get = name => dialog.querySelector(`[data-conversation="${name}"]`);
   const search = get("search"), provider = get("provider"), from = get("from"), to = get("to");
@@ -34,7 +34,7 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
       pickers.append(button);
     }
   }
-  const itemKey = item => `${current?.identity}:${item.provider}:${item.id}`;
+  const itemKey = item => `${current?.identity}:${item.provider}:${String(item.id || "").toLowerCase()}`;
   const mark = (item, field) => marks[itemKey(item)]?.[field] === true;
   const element = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -48,9 +48,11 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
   };
   function render() {
     rows.replaceChildren();
-    const visible = controls.pageItems(items);
+    const openPanes = paneTracker.read();
+    const visible = controls.pageItems(items, openPanes);
     for (let rowIndex = 0; rowIndex < visible.length; rowIndex++) {
       const item = visible[rowIndex];
+      const entry = openPanes.get(itemKey(item));
       const row = element("article", "conversation-row");
       row.dataset.id = item.id;
       row.dataset.provider = item.provider;
@@ -65,7 +67,7 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
       details.append(title, meta, cwd, id);
       let missingId = null;
       const missingText = window.wincmuxI18n?.t("Restore the original folder for this conversation.") ?? "대화를 실행했던 원래 폴더를 복원하세요.";
-      if (!item.cwd_exists) {
+      if (!entry && !item.cwd_exists) {
         const missing = element("span", "conversation-meta conversation-missing-cwd", missingText);
         missingId = `remote-conversation-missing-${rowIndex}`;
         missing.id = missingId;
@@ -90,17 +92,18 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
       const open = element("button", "conversation-resume", item.cwd_exists ? "이 대화 재개" : "폴더 없음");
       const providerDisabled = window.wincmuxProviders.some(p => p.id === item.provider && p.uiEnabled === false);
       open.type = "button"; open.disabled = busy || providerDisabled;
-      if (!item.cwd_exists) {
+      if (!entry && !item.cwd_exists) {
         open.setAttribute("aria-disabled", "true");
         open.setAttribute("aria-describedby", missingId);
         open.title = missingText;
       } else {
         open.title = item.resume_command;
       }
-      open.addEventListener("click", () => {
+      controls.decorateOpen(row, details, open, entry);
+      open.addEventListener("click", () => paneTracker.select(item, entry, () => {
         if (!item.cwd_exists) return;
         void launch(item.provider, item.id, { type: "row", provider: item.provider, id: item.id, action: "resume", index: rowIndex });
-      });
+      }));
       row.append(icon, details, actions, open); rows.append(row);
     }
     if (!visible.length) {
@@ -111,17 +114,21 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
     for (const button of dialog.querySelectorAll("[data-picker]")) button.disabled = busy;
   }
   async function refresh() {
+    paneTracker.stop();
     const sequence = ++generation;
     error.hidden = true;
     rows.replaceChildren(element("p", "conversation-empty", "대화 이력을 조회하고 있습니다…"));
     try {
       sameContext();
-      const result = await list(children.checked, current.accountProfiles);
+      const selected = profiles ? profiles(current.accountProfiles) : current.accountProfiles;
+      const result = await list(children.checked, selected);
       if (sequence !== generation || !dialog.open) return;
       sameContext();
       items = result.items ?? [];
+      current.accountProfiles = selected;
       warning.textContent = (result.warnings ?? []).join(" ");
       render();
+      paneTracker.watch();
     } catch (failure) {
       if (sequence === generation) { items = []; render(); report(failure); }
     }
@@ -132,7 +139,21 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
       focusTarget ?? (id ? { type: "row", provider: providerName, id, action: "resume" } : { type: "picker", picker: providerName })
     );
     try {
-      sameContext(); error.hidden = true; busy = true; render();
+      sameContext(); error.hidden = true;
+      // Recheck just before launch so a conversation opened after the list appeared is not started twice.
+      if (id) {
+        const live = paneTracker.read().get(itemKey({ provider: providerName, id }));
+        if (live) {
+          render();
+          if (live.current) return;
+          const focus = await live.jump();
+          if (!focus) return render();
+          dialog.close();
+          if (typeof focus === "function") focus();
+          return;
+        }
+      }
+      busy = true; render();
       const started = await resume(providerName, id, current.accountProfiles);
       sameContext();
       if (started) {
@@ -162,6 +183,9 @@ window.wincmuxRemoteConversations = ({ context, list, resume }) => {
   const controls = window.wincmuxConversationControls({ dialog, list: rows, info, search, provider, fromDate: from, toDate: to,
     view: visibility, favoritesOnly: favorites, compact, pageSize, sortOrder: sort, pageLabel, previous, next, marked: mark,
     itemKey, render, getPage: () => page, setPage: value => { page = value; } });
+  const paneTracker = window.wincmuxConversationPanes({ dialog, controls, render, itemKey, report, jump,
+    terminals: () => current && context()?.identity === current.identity ? terminals() : [],
+    profiles: () => current?.accountProfiles });
   children.addEventListener("change", () => { void refresh(); });
   get("refresh").addEventListener("click", () => { void refresh(); });
   get("close").addEventListener("click", () => dialog.close());

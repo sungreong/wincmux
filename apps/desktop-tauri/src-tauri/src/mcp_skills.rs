@@ -15,7 +15,8 @@ pub fn serve(app: AppHandle, core_pipe: &str) -> io::Result<()> {
 fn listen(app: AppHandle, name: String, images: bool) -> io::Result<()> {
     let windows = name.ends_with("-windows");
     let codegraph = name.ends_with("-codegraph");
-    let limit = if images { 28 * 1024 * 1024 } else { 16384 };
+    // 20 MiB of base64-encoded images plus JSON-escaped message and metadata.
+    let limit = if images { 34 * 1024 * 1024 } else { 16384 };
     let mut server = open_user_pipe(&name, true)?;
     tauri::async_runtime::spawn(async move {
         while server.connect().await.is_ok() {

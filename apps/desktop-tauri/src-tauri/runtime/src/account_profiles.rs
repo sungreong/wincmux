@@ -98,6 +98,9 @@ pub fn shell_prefix(value: &Value) -> Result<String, String> {
         script.push_str(&format!("unset {}; ", inherited_tokens(key).join(" ")));
         script.push_str(&format!("export {key}=\"$HOME/.wincmux/accounts/{tool}/{id}\"; (umask 077; mkdir -p \"${key}\") || exit 1; "));
         if key == "CURSOR_CONFIG_DIR" {
+            script.push_str(
+                "unset XAI_API_KEY GROK_API_KEY; export GROK_HOME=\"$CURSOR_CONFIG_DIR/grok\"; ",
+            );
             script.push_str("if [ \"$(uname -s)\" = Darwin ]; then printf '%s\\n' 'Independent Cursor profiles require file-based CLI authentication.' >&2; exit 1; fi; export XDG_CONFIG_HOME=\"$CURSOR_CONFIG_DIR/xdg\"; (umask 077; mkdir -p \"$XDG_CONFIG_HOME\") || exit 1; ");
         }
         script.push_str(crate::providers::profile_script(tool));

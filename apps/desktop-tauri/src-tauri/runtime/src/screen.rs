@@ -142,6 +142,21 @@ impl Screen {
         let (rows, cols) = self.parser.screen().size();
         (cols.get(), rows.get())
     }
+    /// Text of the logical line that holds the cursor.
+    pub fn cursor_line(&self) -> String {
+        let screen = self.parser.screen();
+        let (row, _) = screen.cursor_position();
+        let mut first = row;
+        while first > 0 && screen.row_wrapped(first - 1) {
+            first -= 1;
+        }
+        let (_, cols) = screen.size();
+        screen
+            .rows(0, cols.get())
+            .skip(first as usize)
+            .take((row - first + 1) as usize)
+            .collect()
+    }
     pub fn bracketed_paste(&self) -> bool {
         self.parser.screen().bracketed_paste()
     }

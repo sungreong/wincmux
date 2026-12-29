@@ -216,6 +216,10 @@ async function benchmark(executable, screenshots) {
     }, "JSON-RPC bridge startup");
     await until(() => cdp.eval("typeof state !== 'undefined' && Boolean(window.wincmux)"), "renderer scripts");
     if (await cdp.eval("typeof window.wincmux.takeActivation === 'function'")) await until(() => cdp.eval("state.bootstrapReady === true"), "app bootstrap");
+    if (process.env.WINCMUX_RESOURCE_LIFECYCLE === "1") {
+      const check = require("./resource-lifecycle.cjs");
+      return await cdp.eval("(" + check.toString() + ")()", 90000);
+    }
     const workspace = await cdp.eval("rpc('workspace.create'," + JSON.stringify({
       name: screenshots ? "WinCMux Demo" : "Benchmark", path: screenshots ? root : temp, backend: "codex"
     }) + ")");

@@ -11,6 +11,10 @@ const paneSyncSvg = `<svg ${paneSvgAttrs} class="pane-icon-sync" width="18" heig
 const paneDetachSvg = paneSvg(`<path d="M8 6.5H6a3.5 3.5 0 0 0 0 7h2M12 6.5h2a3.5 3.5 0 0 1 0 7h-2"/>`);
 
 const paneIcon = Object.freeze({
+  dataTable: paneSvg('<rect x="2" y="3" width="16" height="14" rx="2"/><path d="M2 8h16M2 12.5h16M8 8v9"/>'),
+  dataSchema: paneSvg('<ellipse cx="10" cy="5" rx="6.5" ry="2.8"/><path d="M3.5 5v10a6.5 2.8 0 0 0 13 0V5M3.5 10a6.5 2.8 0 0 0 13 0"/>'),
+  dataRaw: paneSvg('<path d="M3 4h14M3 8h10M3 12h14M3 16h7"/>'),
+  draftTransfer: paneSvg('<path d="M9 4H4a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 0 4 17h10a1.5 1.5 0 0 0 1.5-1.5V11M8 12 17 3m-6 0h6v6"/>'),
   // 스크롤·레이아웃
   imageImport: paneSvg('<rect x="2" y="3" width="16" height="14" rx="2"/><circle cx="7" cy="8" r="1.5"/><path d="M3 15l4-4 3 3 4-5 4 5"/>'),
   gitBranch: paneSvg('<circle cx="5" cy="4" r="2"/><circle cx="15" cy="5" r="2"/><circle cx="5" cy="16" r="2"/><path d="M5 6v8m10-7c0 6-10 3-10 7"/>'),
@@ -78,8 +82,16 @@ const paneIcon = Object.freeze({
 
   // 입력·복사·검색·편집
   search: paneSvg(`<circle cx="8.5" cy="8.5" r="5.2"/><path d="m12.4 12.4 4.1 4.1"/>`),
+  folderFocus: paneSvg(`<path d="M2 6V3h4m8 0h4v3M2 14v3h4m8 0h4v-3M5.5 13.5V6.4H9l1.5 1.7h4v5.4z"/>`),
+  folderUp: paneSvg(`<path d="M3 15h9a2 2 0 0 0 2-2V4m-4 4 4-4 4 4"/>`),
+  tree: paneSvg(`<rect x="7" y="2" width="6" height="5" rx="1"/><path d="M10 7v3m-6 3v-3h12v3"/><rect x="1.5" y="13" width="5" height="4.5" rx="1"/><rect x="13.5" y="13" width="5" height="4.5" rx="1"/>`),
+  folderSaved: paneSvg(`<path d="M2 5a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/><path d="m7 11 2 2 4-4"/>`),
+  paste: paneSvg(`<rect x="7" y="2" width="6" height="4" rx="1"/><path d="M7 4H4v12h3m6-12h2v2"/><rect x="9" y="8.5" width="8" height="9" rx="1"/>`),
   filter: paneSvg(`<path d="M3.5 4.5h13L11.5 10.5V16L8.5 17.5v-7z"/>`),
   copy: paneSvg(`<rect x="7" y="7" width="9.5" height="10" rx="2"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v7A1.5 1.5 0 0 0 5.5 14H7"/>`),
+  composeMessage: paneSvg('<path d="M5 3.5h10a2.5 2.5 0 0 1 2.5 2.5v6a2.5 2.5 0 0 1-2.5 2.5H9L5 17v-2.5A2.5 2.5 0 0 1 2.5 12V6A2.5 2.5 0 0 1 5 3.5Z"/><path d="M6.5 8h7M6.5 11h4"/>'),
+  composeCommand: paneSvg('<path d="m4 5 5 5-5 5m6 0h6"/>'),
+  composeQueue: paneSvg('<path d="M3 5h13M3 10h7M3 15h5m6-4v6m-3-3h6"/>'),
   send: paneSvg(`<path d="M10 16V4.5M5.5 9 10 4.5 14.5 9"/>`),
   insert: paneSvg(`<path d="M10 3v10m-4-4 4 4 4-4M4.5 16.5h11"/>`),
   install: paneSvg(`<path d="M10 3.5v9m-3-3 3 3 3-3M4 12.5v4h12v-4"/>`),
@@ -93,6 +105,7 @@ const paneIcon = Object.freeze({
   back: paneSvg(`<path d="M15 10H5m4-4-4 4 4 4"/>`),
   pagePrevious: paneSvg(`<path d="m12 5-5 5 5 5"/>`),
   pageNext: paneSvg(`<path d="m8 5 5 5-5 5"/>`),
+  pin: paneSvg(`<path d="M11 2.5 17.5 9l-2 1-3 3 .4 2.6-1.1 1.1-8.5-8.5 1.1-1.1L7 7.5l3-3zM7.5 12.5 3 17"/>`),
   readAll: paneSvg(`<path d="m2.5 10.5 3.5 3.5 7-8"/><path d="m9.5 14.3 1 1.2 6.5-8"/>`),
   modeTerminal: paneSvg(`<rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="m6 8 2.5 2L6 12m4.5.5H14"/>`),
   modeTeam: paneSvg(`<circle cx="7" cy="7" r="2.8"/><path d="M2.5 16.5c0-3 2-4.8 4.5-4.8s4.5 1.8 4.5 4.8M12.6 4.4a2.8 2.8 0 0 1 0 5.2M14 12c1.9.4 3.5 1.9 3.5 4.5"/>`),
@@ -109,6 +122,18 @@ const paneIcon = Object.freeze({
 });
 
 const paneIconMarkup = name => paneIcon[name];
+
+function updateComposerSubmit(button, caption, action) {
+  caption.textContent = action;
+  button.title = action;
+  button.setAttribute("aria-label", action);
+  const icon = action === "대기열에 추가" ? "composeQueue" :
+    action === "예약 전송" ? "clock" : action === "CLI 명령 실행" ? "composeCommand" : "send";
+  if (button.dataset.actionIcon === icon) return;
+  button.dataset.actionIcon = icon;
+  button.innerHTML = paneIcon[icon];
+  button.append(caption);
+}
 
 for (const button of document.querySelectorAll("[data-viewer-icon], [data-composer-icon]")) {
   button.insertAdjacentHTML("afterbegin", paneIconMarkup(button.dataset.viewerIcon ?? button.dataset.composerIcon));

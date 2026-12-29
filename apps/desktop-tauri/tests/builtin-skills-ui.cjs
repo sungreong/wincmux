@@ -19,7 +19,7 @@ async function dockerRegistration(main, port, child) {
     remote = await connect(port,child,target=>target.url.includes("ssh-workspace.html"));
     const ev = s => remote.eval(s);
     await until(()=>ev('[...document.getElementById("container").options].some(o=>o.textContent.includes("'+container+'"))').catch(()=>false),"Docker fixture");
-    await ev('var select=document.getElementById("container"); select.value=[...select.options].find(o=>o.textContent.includes("'+container+'")).value; select.dispatchEvent(new Event("change",{bubbles:true})); document.getElementById("directory").value="/project"; document.getElementById("openTarget").click()');
+    await ev('var select=document.getElementById("container"); select.value=[...select.options].find(o=>o.textContent.includes("'+container+'")).value; select.dispatchEvent(new Event("change",{bubbles:true})); document.getElementById("directory").value="/project"; document.getElementById("targetForm").requestSubmit()');
     await until(()=>ev('!document.getElementById("workArea").hidden'),"Docker workspace");
     await ev('document.getElementById("workspaceSkillsBtn").click()');
     await until(()=>ev('document.querySelectorAll("[data-register-builtin]").length===6 && !document.querySelector("#workspaceSkillsDialog[aria-busy=true]")'),"Docker inventory");

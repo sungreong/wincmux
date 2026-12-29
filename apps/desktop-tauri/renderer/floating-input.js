@@ -18,6 +18,7 @@
   }
   $("compact").onclick=()=>fold(!compact).catch(displayError);
   let state={}, generation=-1, composing=false, delayed, focus=true, pinned=false;
+  let dictation;
   let error="", dirty="", lastQueue="", lastImages="", fileKey;
   const hint=(node,text)=>{node.title=text;node.setAttribute("aria-label",text);};
   const caption=(id,text)=>{ $(id).textContent=text; $(id).title=text; };
@@ -31,6 +32,7 @@
     const disabled=!valid || sending || state.busy || uploading.has(state.key);
     editor.readOnly=!!disabled;
     editor.disabled=!valid && !composing;
+    dictation?.refresh();
     const blocked=disabled || composing || delayed || (!editor.value.trim() && !state.images?.length);
     $("send").disabled=!!blocked;
     $("insert").disabled=!!blocked;
@@ -82,6 +84,7 @@
   const hasPendingWrite=()=>[...pending.values()].some(x=>x.key===state.key && !["edit","skills"].includes(x.action));
   const blocked=()=>!state.key || composing || !!delayed || hasPendingWrite();
   function action(action,params={},receipt) {
+    if(window.wincmuxVoice?.blocked(editor) && ["send","insert","singleLine","submitTerminal"].includes(action))return;
     if(blocked() && action!=="skills")return;
     error="";
     const data={id:crypto.randomUUID(),serial:++serial,key:state.key,generation,action,...params};
@@ -371,6 +374,8 @@
     }else edit();
   });
   editor.oninput=edit;
+  dictation=window.wincmuxVoice?.bind({editor,bar:$("send").parentElement,entry:editor,
+    key:()=>state.key,available:()=>!!state.key&&!state.shell&&!state.command&&!composing&&!delayed&&!state.busy});
   editor.onkeydown=e=>{
     if(e.key!=="Enter" || composing || e.isComposing || e.keyCode===229)return;
     if(e.ctrlKey || state.shell)e.preventDefault();

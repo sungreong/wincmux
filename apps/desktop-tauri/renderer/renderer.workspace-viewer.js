@@ -87,9 +87,7 @@
     updateSearchOptionsLabel();
   };
   function updateSearchOptionsLabel() {
-    const count = window.wincmuxViewerFilters($v("viewerSearchForm"),{content:$v("viewerContentInput"),scope:$v("viewerSearchScope"),exclude:$v("viewerSearchExclude")},extensionFilter,viewer.focusFolder || viewer.searchFolder);
-    $v("viewerSearchOptionsToggle").textContent = count ? `필터 ${count}` : "필터";
-    $v("viewerSearchOptionsToggle").classList.toggle("is-filtered", count > 0);
+    window.wincmuxViewerFilters($v("viewerSearchForm"),{content:$v("viewerContentInput"),scope:$v("viewerSearchScope"),exclude:$v("viewerSearchExclude")},extensionFilter,viewer.focusFolder || viewer.searchFolder);
   }
   const updateFolderBar = () => {
     $v("viewerFolderBar").hidden = viewer.tab !== "files";
@@ -101,8 +99,7 @@
     const path = viewer.selected?.relativePath;
     const registered = Boolean(path && savedFolders().includes(path));
     $v("viewerSaveFolder").disabled = viewer.tab !== "files" || !viewer.selected?.directory || !path || registered || savedFolders().length >= 20;
-    $v("viewerSaveFolder").textContent = registered ? "✓ 등록됨" : "등록";
-    $v("viewerSaveFolder").title = registered ? `${path} 등록됨` : "선택한 폴더 등록";
+    window.wincmuxFolderSaveState($v("viewerSaveFolder"), path, registered);
     folderPicker.refresh();
     hiddenFolders.refresh();
   };
@@ -231,7 +228,7 @@
     if (viewer.tab === "files") await loadFiles();
   }
   async function downloadFile(path) {
-    const result = await call("viewer-download", { relativePath: path });
+    const result = await call("viewer-download", { relativePath: path, language: window.wincmuxI18n.language });
     if (!result.cancelled) message(`다운로드 완료: ${result.path}`);
   }
 
@@ -669,7 +666,7 @@
       try { return viewer.tab === "git"
         ? (item.section === "untracked" ? call("viewer-preview", { relativePath: item.relativePath, maxPreviewBytes: maxPreviewBytes() }) : call("viewer-git-diff", { relativePath: item.relativePath, section: item.section }))
         : agentTab() ? window.wincmux.agentAssetRead(workspace().path, item.relativePath).then((result) => ({ kind: "text", text: result.content ?? "" }))
-        : call("viewer-preview", { relativePath: item.relativePath, maxPreviewBytes: maxPreviewBytes() });
+        : call("viewer-preview", { relativePath: item.relativePath, dataView: !item.line && !options.raw, ...options.data, maxPreviewBytes: maxPreviewBytes() });
       } catch (error) { return Promise.reject(error); }
     };
     const task = options.defer
@@ -681,7 +678,11 @@
       const body = $v("viewerPreview");
       body.removeAttribute("aria-busy");
       body.replaceChildren();
-      if (result.kind === "image") {
+      if (result.kind === "data") {
+        window.wincmuxDataViewer(body, result, options.data || {}, (data, raw) => {
+          if (viewer.generation === generation && viewer.open) select(item, {data, raw});
+        });
+      } else if (result.kind === "image") {
         window.wincmuxViewerMedia.image(body, result.dataUrl, item.relativePath);
       } else if (result.kind === "pdf") {
         window.wincmuxViewerMedia.pdf(body, result.dataUrl);
@@ -1653,7 +1654,7 @@
     taskChanges.focus();
   }
 
-  async function revealPath(absolutePath, workspaceId, line) {
+  async function revealPath(absolutePath, workspaceId, line, searchMissing = true) {
     const ws = workspace();
     if (!ws || workspaceId !== ws.id) return;
     const panel = window.wincmuxViewerPanel;
@@ -1664,6 +1665,10 @@
     if (!panel.within(normalize(absolutePath), normalize(ws.path))) {
       throw Object.assign(Error(t("The terminal path is outside this workspace.")), { code: "outside" });
     }
+    const searchInput = $v("viewerSearchInput");
+    const contentInput = $v("viewerContentInput");
+    const typed = searchInput.value;
+    const content = contentInput.value;
     let result;
     try {
       result = await call("viewer-locate-path", { absolutePath, extensions: extensionFilter.values() });
@@ -1679,6 +1684,21 @@
       hidden: "The terminal path is hidden by the current file filters."
     };
     const { kind, relativePath } = result;
+    const missingName = searchMissing && kind === "unavailable" ? panel.fallbackFileName(absolutePath) : "";
+    if (missingName) {
+      // Text typed while the path was being checked is newer than this click.
+      if (workspace()?.path !== ws.path || searchInput.value !== typed || contentInput.value !== content) return;
+      // Keep folder and extension filters, but don't combine the link with a previous content query.
+      searchInput.value = missingName;
+      contentInput.value = "";
+      updateScope();
+      // setTab drops the old selection and starts the existing search; the user picks a result.
+      $v("viewerTree").removeAttribute("aria-busy");
+      viewer.tab = "files";
+      setOpen(true);
+      searchInput.focus();
+      return;
+    }
     if (kind !== "file" && kind !== "directory") {
       throw Object.assign(Error(t(errors[kind] || "The terminal path could not be checked.")), { code: kind });
     }

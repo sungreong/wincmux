@@ -117,6 +117,37 @@ async function run() {
     assert.notEqual(await cdp.eval('state.selectedPaneId'),pane);
     const resumedShot=await cdp.request('Page.captureScreenshot',{format:'png',fromSurface:true});
     fs.writeFileSync(path.join(artifacts,'resumed-in-empty-group.png'),Buffer.from(resumedShot.data,'base64'));
+    // The fixture CLIs have no hooks. Keep real session IDs, pane routing and groups.
+    await cdp.eval(`(() => {
+      const read = state.agentStates.get.bind(state.agentStates);
+      const accounts = window.wincmuxLocalAccounts.selection(state.selectedWorkspaceId);
+      const binding = (provider, id) => ({ work_provider: provider, conversation_id: id, state: 'working',
+        account_profiles: accounts, hook: { active: true, provider, agent_id: id } });
+      window.liveFixture = new Map([
+        ['${sid}', binding('claude', '${ids.claude}')],
+        ['${second.id}', binding('codex', '${ids.codex}')]
+      ]);
+      state.agentStates.get = key => liveFixture.get(key) || read(key);
+      document.getElementById('conversationBtn').click();
+    })()`);
+    await until(()=>cdp.eval('document.querySelectorAll(".conversation-open").length===2'),'open sessions across groups');
+    assert.equal(await cdp.eval('document.querySelector(".conversation-current .conversation-resume:disabled")?.dataset.openState'),'current');
+    await cdp.eval('document.querySelector(".conversation-open-filter input").click()');
+    assert.equal(await cdp.eval('document.querySelectorAll(".conversation-row").length'),2);
+    await cdp.eval(`liveFixture.get('${second.id}').hook.active = false`);
+    await until(()=>cdp.eval('document.querySelectorAll(".conversation-row").length===1'),'ended hook removed without refresh');
+    await cdp.eval('document.querySelector(".conversation-open .conversation-resume").click()');
+    // Splitting a leaf replaces its pane ID. Follow the original live session instead.
+    await until(()=>cdp.eval(`!document.querySelector('#conversationDialog').open && localTerminalSession(state.selectedPaneId) === '${sid}' && state.selectedGroupId === (groupForPane(state.selectedPaneId)?.id ?? null)`),'jump to original open session')
+      .catch(async error => {
+        const result = await cdp.eval(`({ error: document.querySelector('.conversation-error').textContent,
+          selected: state.selectedPaneId, activeGroup: state.selectedGroupId, group: groupForPane(state.selectedPaneId)?.id, activeSession: localTerminalSession(state.selectedPaneId), open: document.querySelector('#conversationDialog').open,
+          targets: localHistoryTerminals(state.selectedWorkspaceId).map(t => [t.pane.id, t.pane.hidden, t.conversation_id]),
+          views: [...state.paneViews.keys()], action: document.querySelector('.conversation-resume')?.outerHTML })`);
+        throw Error(error.message + ' ' + JSON.stringify({pane, result}));
+      });
+    assert.equal((await running()).length,2,'jump does not launch another CLI');
+    await cdp.eval('delete state.agentStates.get; delete window.liveFixture');
     await cdp.eval('document.getElementById("conversationBtn").click()');
     await until(()=>cdp.eval('document.querySelectorAll(".conversation-row").length===3'),'history controls');
     await cdp.eval(`document.querySelector('.conversation-row[data-id="${ids.codex}"] [data-action="favorite"]').click()`);

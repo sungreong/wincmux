@@ -3,11 +3,14 @@
 mod assets;
 mod codegraph;
 mod custom_usage;
+mod data_viewer;
 mod desktop;
+mod download_destination;
 mod git_clone;
 mod local_docker;
 mod mcp_images;
 mod mcp_skills;
+mod performance;
 mod remote;
 mod remote_agent;
 mod remote_conversations;
@@ -21,6 +24,7 @@ mod ssh_terminal;
 mod ssh_viewer;
 mod ssh_window;
 mod toast;
+mod voice_model;
 mod web_preview;
 mod workspace_images;
 mod workspace_skills;
@@ -179,6 +183,7 @@ fn isolate_preview_ipc(
         }
         if invoke.message.webview_ref().label() == floating_input::LABEL
             && invoke.message.command() != "input_bridge"
+            && invoke.message.command() != "voice_model"
             && !matches!(
                 invoke.message.command(),
                 "plugin:event|listen" | "plugin:event|unlisten"
@@ -581,7 +586,9 @@ fn main() {
             ssh_window::open_ssh_workspace,
             ssh_window::open_docker_workspace,
             ssh_window::ssh_workspace,
-            ssh_terminal::ssh_pty
+            ssh_terminal::ssh_pty,
+            performance::resource_usage,
+            voice_model::voice_model
         ]))
         .build(context)
         .expect("WinCMux startup failed");

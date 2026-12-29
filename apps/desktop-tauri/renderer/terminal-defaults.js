@@ -20,7 +20,7 @@ function terminalDefaults(fontSize = clampPaneFontSize(PANE_FONT_LIMITS.default)
     fontSize,
     letterSpacing: 0,
     lineHeight: 1.28,
-    scrollback: 5000,
+    scrollback: globalThis.wincmuxPerformance?.scrollback() ?? 5000,
     scrollOnUserInput: true,
     scrollSensitivity: 1,
     theme: {

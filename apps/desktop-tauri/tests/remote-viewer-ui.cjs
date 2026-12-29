@@ -50,7 +50,17 @@ async function run() {
     assert.ok(searchControls.choices >= 3);
     assert.equal(searchControls.inlineChoice && searchControls.modalClosed, true);
     assert.ok(searchControls.summary.includes('2'));
+    assert.equal(await cdp.eval('document.getElementById("searchOptionsToggle").dataset.count'), '2');
     await cdp.eval('document.getElementById("searchOptionsToggle").click()');
+    if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
+      const clip=await cdp.eval(`(() => {
+        const top=document.querySelector(".viewer-saved-controls").getBoundingClientRect();
+        const bottom=document.querySelector("#searchForm").getBoundingClientRect().bottom;
+        return {x:top.x,y:top.y,width:top.width,height:bottom-top.y,scale:1};
+      })()`);
+      const shot=await cdp.request("Page.captureScreenshot",{format:"png",fromSurface:true,clip});
+      fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR,"viewer-actions.png"),Buffer.from(shot.data,"base64"));
+    }
     assert.equal(await cdp.eval('document.getElementById("searchForm").getBoundingClientRect().height < 115'), true, 'search toolbar stays compact');
     const copyControls = await cdp.eval(`(() => {
       const copy = document.getElementById('remoteCopyOptions');
@@ -80,22 +90,20 @@ async function run() {
       document.getElementById('workArea').hidden = false;
       document.getElementById('saveProfile').hidden = false;
       document.getElementById('openCode').hidden = false;
-      document.getElementById('directory').value = '/home/user/project/outputs/compare';
-      const input = document.getElementById('directory').getBoundingClientRect();
+      const heading = document.getElementById('remoteFoldersTitle').getBoundingClientRect();
       const browse = document.getElementById('browse').getBoundingClientRect();
-      const open = document.getElementById('openTarget').getBoundingClientRect();
       const save = document.getElementById('saveProfile').getBoundingClientRect();
       const code = document.getElementById('openCode').getBoundingClientRect();
       const sidebar = document.getElementById('workspaceSidebar').getBoundingClientRect();
       const center = rect => rect.y + rect.height / 2;
-      return { inputAligned: input.right <= browse.left && Math.abs(center(input)-center(browse)) < 2 && Math.abs(center(input)-center(open)) < 2, actionsAligned: Math.abs(center(browse)-center(open))<2 && Math.abs(center(open)-center(save))<2 && Math.abs(center(save)-center(code))<2, fits: code.right <= sidebar.right && input.right <= sidebar.right };
+      return { headingAligned: heading.right <= browse.left && Math.abs(center(heading)-center(browse)) < 2, actionsAligned: Math.abs(center(browse)-center(save))<2 && Math.abs(center(save)-center(code))<2, fits: browse.width >= 32 && code.right <= sidebar.right };
     })()`);
     if (process.env.WINCMUX_VIEWER_SCREENSHOT_DIR) {
       const screenshot = await cdp.request('Page.captureScreenshot', { format: 'png', fromSurface: true });
       fs.mkdirSync(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, { recursive: true });
       fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR, 'folder-actions.png'), Buffer.from(screenshot.data, 'base64'));
     }
-    assert.deepEqual(folderLayout, { inputAligned: true, actionsAligned: true, fits: true });
+    assert.deepEqual(folderLayout, { headingAligned: true, actionsAligned: true, fits: true });
     const result = await cdp.eval(`(() => {
       document.getElementById('workspace').hidden = false;
       document.getElementById('setup').hidden = true;

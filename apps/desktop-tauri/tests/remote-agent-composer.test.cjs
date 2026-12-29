@@ -31,7 +31,7 @@ function composer(seed, provider = 'codex', respond = () => undefined) {
   const entries = new Map();
   if (seed) entries.set('wincmux.agent-command-input.v1', JSON.stringify(seed));
   const localStorage = { getItem:key => entries.get(key) ?? null, setItem:(key,value) => entries.set(key,value) };
-  const context = { window, document, localStorage, queueMicrotask, Event: class { constructor(type) { this.type = type; } } };
+  const context = { window, document, localStorage, queueMicrotask, TextEncoder, Event: class { constructor(type) { this.type = type; } } };
   window.wincmuxProviders = require('../src-tauri/runtime/src/providers/catalog.json');
   for (const file of ['pane-icons.js', 'composer-queue.js', 'agent-command-input.js', 'remote-agent-composer.js']) {
     vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../renderer', file), 'utf8'), context);
@@ -59,6 +59,24 @@ function controls(view) {
   const row = panel.children.find(item => item.className === 'agent-command-row');
   return { row, mode:row.children[1], saved:row.children[2], add:row.children[3], remove:row.children[4], description:panel.children.find(item => item.className === 'agent-command-description') };
 }
+
+test('one MiB is a single submission and oversized UTF-8 drafts survive', async () => {
+  const { view, calls, buttons } = composer();
+  const input = childOf(view.panel, 'composer-entry').children[0];
+  const submit = buttons.find(item => item.label === '전송 / 대기열');
+  const full = '한🧪\n'.repeat(131072);
+  input.value = full + 'x';
+  await submit.click();
+  assert.equal(calls.length, 0);
+  assert.equal(input.value, full + 'x');
+  assert.match(childOf(view.panel, 'remote-composer-message').textContent, /1 MiB/);
+  input.value = full;
+  await submit.click();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1].text, full);
+  assert.equal(childOf(view.panel, 'remote-composer-message').hidden, true);
+  assert.equal(input.value, '');
+});
 
 test('switches an invalid CLI draft to a message without opening the command list', async () => {
   const { view, calls, buttons } = composer({ codex:{ mode:'command', items:[] } });

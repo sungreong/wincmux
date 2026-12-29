@@ -231,7 +231,9 @@ impl Core {
         let Some((last_id, last_send)) = listeners.pop() else {
             return;
         };
-        let event = json!({"jsonrpc":"2.0","method":method,"params":params});
+        // json! would deep-copy params, including the whole output chunk.
+        let mut event = json!({"jsonrpc":"2.0","method":method});
+        event["params"] = params;
         // Same delivery order as before; only the final subscriber gets the original.
         for (id, send) in listeners {
             if !send(event.clone()) {
@@ -524,12 +526,16 @@ impl Core {
             }
 
             "agent.list" => {
-                let sessions = self.sessions.lock().unwrap();
                 let check_process = p["include_process_presence"] == true;
-                let items: Vec<_> = sessions
+                let mut probes = Vec::new();
+                let mut items: Vec<_> = self
+                    .sessions
+                    .lock()
+                    .unwrap()
                     .running
                     .iter()
-                    .map(|(sid, live)| {
+                    .enumerate()
+                    .map(|(index, (sid, live))| {
                         let mut state = live.detector.snapshot();
                         state["session_id"] = json!(sid);
                         state["workspace_id"] = json!(live.terminal.workspace);
@@ -542,18 +548,26 @@ impl Core {
                                 .as_str()
                                 .is_none_or(|id| id == sid.as_str())
                         {
-                            let anchor = crate::platform::terminal_agent_anchor(live.terminal.pid);
-                            state["agent_process_attached"] = json!(anchor.is_some());
-                            let provider = anchor
-                                .and_then(|(pid, _)| crate::platform::process_identity(pid))
-                                .map(|identity| identity.prompt_agent())
-                                .filter(|agent| *agent != PromptAgent::Unknown)
-                                .unwrap_or(live.prompt_agent);
-                            state["agent_process_provider"] = json!(provider.id());
+                            probes.push((index, live.terminal.pid, live.prompt_agent));
                         }
                         state
                     })
                     .collect();
+                // The sessions lock is released here, so PTY output keeps flowing while
+                // one process table answers for every requested terminal.
+                if !probes.is_empty() {
+                    let table = crate::platform::ProcessTable::capture();
+                    for (index, root, known) in probes {
+                        let anchor = table.as_ref().and_then(|table| table.agent_anchor(root));
+                        let provider = anchor
+                            .and_then(|(pid, _)| table.as_ref()?.identity(pid))
+                            .map(|identity| identity.prompt_agent())
+                            .filter(|agent| *agent != PromptAgent::Unknown)
+                            .unwrap_or(known);
+                        items[index]["agent_process_attached"] = json!(anchor.is_some());
+                        items[index]["agent_process_provider"] = json!(provider.id());
+                    }
+                }
                 Ok(json!({"items":items}))
             }
             "agent.claude_desktop" => {
@@ -879,6 +893,11 @@ impl Core {
                 }
                 Ok(json!({"ok":true}))
             }
+            "followup.prompt" => followups::original(
+                &self.db.lock().unwrap(),
+                text(&p, "session_id")?,
+                text(&p, "id")?,
+            ),
             "followup.list" => followups::list(
                 &self.db.lock().unwrap(),
                 p["workspace_id"].as_str(),

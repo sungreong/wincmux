@@ -98,6 +98,11 @@
     });
     return button;
   };
+  async function originalPrompt(item) {
+    if (!item.prompt_truncated) return item.prompt;
+    const result = await rpc('followup.prompt', { session_id: item.session_id, id: item.id });
+    return result.prompt;
+  }
   async function refreshQueue(options = {}) {
     const target = queue();
     const sessionId = target?.dataset.sessionId;
@@ -146,8 +151,9 @@
           control.onclick = async () => {
             control.disabled = true;
             try {
+              const original = method === 'followup.cancel' ? await originalPrompt(item) : null;
               await rpc(method, { id: item.id });
-              if (method === 'followup.cancel') cancelled.add(item.prompt);
+              if (method === 'followup.cancel') cancelled.add(original);
               else await refreshQueue();
             }
             catch (error) { setStatus(String(error), true); control.disabled = false; }
@@ -168,13 +174,17 @@
           const restore = document.createElement('button');
           restore.type = 'button'; restore.textContent = '입력창에 복원'; named(restore, '입력창에 복원', item);
           restore.dataset.queueIcon = 'insert';
-          restore.addEventListener('click', () => {
+          restore.addEventListener('click', async () => {
+            let original;
+            try { original = await originalPrompt(item); }
+            catch (error) { setStatus(String(error), true); return; }
+            if (target.dataset.sessionId !== sessionId) return;
             const editor = document.getElementById('terminalPromptText');
             if (!editor || editor.value.trim()) {
               setStatus('입력창에 작성 중인 내용이 있습니다. 내용을 확인한 뒤 복원해 주세요.', true);
               return;
             }
-            editor.value = item.prompt;
+            editor.value = original;
             editor.dispatchEvent(new Event('input', { bubbles: true }));
             editor.focus();
             setStatus('입력창에 내용을 복원했습니다. 터미널 상태를 확인한 뒤 전송해 주세요.');
@@ -223,7 +233,8 @@
   };
   const showError = (panel, message) => {
     const error = errorBox(panel);
-    error.textContent = String(message?.message ?? message);
+    const reason = String(message?.message ?? message);
+    error.textContent = window.wincmuxI18n?.t(reason) ?? reason;
     error.hidden = false;
   };
   const saveDraft = panel => {
@@ -278,7 +289,13 @@
           });
           const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = '취소'; named(cancel, '취소', item);
           cancel.addEventListener('click', async () => {
-            try { await rpc('followup.cancel', { id: item.id }); clearError(panel); cancelledFor(panel.dataset.sessionId).add(item.prompt); await refreshPanel(panel); }
+            try {
+              const original = await originalPrompt(item);
+              await rpc('followup.cancel', { id: item.id });
+              cancelledFor(item.session_id).add(original);
+              clearError(panel);
+              await refreshPanel(panel);
+            }
             catch (err) { showError(panel, err); }
           });
           row.append(toggle, cancel);
@@ -327,7 +344,7 @@
         <label><input type="radio" name="delivery_mode" value="after_completion" checked> 현재 작업 완료 후</label>
         <label><input type="radio" name="delivery_mode" value="at_time"> 지정 시각 이후</label></fieldset>
       <label class="followup-time" hidden>보낼 시각<input name="due" type="datetime-local"></label>
-      <label>에이전트에 보낼 내용<textarea name="prompt" rows="5" maxlength="16000" required></textarea></label>
+      <label>에이전트에 보낼 내용<textarea name="prompt" rows="5" required></textarea></label>
       <p class="followup-hint"></p><p class="followup-error" role="alert" hidden></p>
       <button type="submit" class="followup-save" disabled>이 터미널에 예약</button></form>
       <section class="followup-list" aria-label="이 터미널의 예약 목록"></section>
@@ -383,6 +400,7 @@
       }
       panel.dataset.saving = '1'; updateTarget();
       try {
+        window.wincmuxAgentCommandInput.checkSize(params.prompt);
         await rpc('followup.schedule', params);
         form.elements.prompt.value = ''; saveDraft(panel);
         clearError(panel);

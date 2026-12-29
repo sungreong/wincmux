@@ -17,6 +17,7 @@ module.exports = async (cdp,first,second) => {
     ids.push((await ev("rpc('workspace.create',"+JSON.stringify({name,path:folder,backend:"custom"})+")")).workspace.id);
   }
   await ev("loadWorkspaces().then(()=>switchWorkspace("+JSON.stringify(ids[0])+"))");
+  if (process.env.WINCMUX_QA_CONTRAST==="1") return require("./workspace-contrast.cjs")(cdp,"local");
   const open=async()=>{
     await ev('document.querySelector("#terminalRendererSettingsBtn").click()');
     await until(()=>ev('!!document.querySelector("#settings-tab-appearance")'),"settings tabs");

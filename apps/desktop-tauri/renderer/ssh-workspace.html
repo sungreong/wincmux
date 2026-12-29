@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="./agent-command-picker.css">
   <link rel="stylesheet" href="./workspace-skills.css">
   <link rel="stylesheet" href="./viewer-search-options.css">
-  <link rel="stylesheet" href="./viewer-layout.css"><link rel="stylesheet" href="./viewer-image.css"><link rel="stylesheet" href="./viewer-loading.css">
+  <link rel="stylesheet" href="./viewer-layout.css"><link rel="stylesheet" href="./viewer-data.css"><link rel="stylesheet" href="./viewer-image.css"><link rel="stylesheet" href="./viewer-loading.css">
   <link rel="stylesheet" href="./terminal-search.css">
   <link rel="stylesheet" href="./i18n.css">
   <link rel="stylesheet" href="./workspace-reminders.css">
@@ -107,12 +107,12 @@
         <button type="button" id="dockerAttach" class="icon-control" data-icon="search" title="Docker 컨테이너 접속" aria-label="Docker 컨테이너 접속" aria-haspopup="dialog" aria-keyshortcuts="/"></button>
       </div>
       <div class="target-folder" role="group" aria-label="작업 폴더">
-        <label for="directory">다른 폴더 열기</label>
-        <input id="directory" aria-label="원격 폴더" placeholder="원격 폴더 경로" spellcheck="false">
+        <input type="hidden" id="directory" name="directory">
         <div class="target-folder-actions">
-          <button type="button" id="browse" class="icon-control" data-icon="folder" title="폴더 선택" aria-label="폴더 선택" aria-haspopup="dialog"></button>
-          <button type="submit" id="openTarget">열기</button>
+          <h2 id="remoteFoldersTitle">Open folders <span id="openFolderCount" class="workspace-sidebar-count" aria-hidden="true">0</span></h2>
           <div class="target-tools" role="group" aria-label="폴더 작업">
+            <button type="button" id="folderFavorites" class="icon-control" data-icon="star" title="즐겨찾기만" aria-label="즐겨찾기만" aria-pressed="false" aria-controls="environmentTabs" hidden></button>
+            <button type="button" id="browse" class="icon-control" data-icon="folder" title="폴더 찾아보기" aria-label="폴더 찾아보기" aria-haspopup="dialog" aria-controls="directoryDialog"></button>
             <button type="button" id="saveProfile" class="icon-control" data-icon="save" title="폴더 저장" aria-label="폴더 저장"></button>
             <button type="button" id="openCode" class="icon-control" data-icon="code" title="VS Code에서 열기" aria-label="VS Code에서 열기" hidden></button>
           </div>
@@ -120,10 +120,16 @@
         <small id="sshCodeHint" role="status" hidden></small>
       </div>
     </form>
-    <section class="workspace-sidebar-section">
-      <h2 id="remoteFoldersTitle">Open folders <span id="openFolderCount" class="workspace-sidebar-count" aria-hidden="true"></span></h2>
-      <nav id="environmentTabs" class="environment-tabs" aria-labelledby="remoteFoldersTitle" hidden></nav>
-    </section>
+    <nav id="environmentTabs" class="environment-tabs" aria-labelledby="remoteFoldersTitle" hidden></nav>
+    <div id="folderPager" hidden>
+      <span id="folderPageStatus" role="status"></span>
+      <button type="button" id="folderPrevious" class="icon-control" data-icon="pagePrevious" title="이전 페이지" aria-label="이전 페이지" aria-controls="environmentTabs"></button>
+      <button type="button" id="folderNext" class="icon-control" data-icon="pageNext" title="다음 페이지" aria-label="다음 페이지" aria-controls="environmentTabs"></button>
+      <select id="folderPageSize" aria-label="페이지당 폴더" title="페이지당 폴더">
+        <option value="5">5개</option><option value="15">15개</option><option value="30">30개</option><option value="50">50개</option>
+      </select>
+    </div>
+    <button type="button" id="folderCurrent" hidden aria-controls="environmentTabs" aria-label="현재 폴더 보기"></button>
     <section class="workspace-sidebar-section">
       <h2 id="remoteGroupsTitle">Terminal groups <span id="remoteGroupsContext" class="workspace-sidebar-count" data-i18n-ignore hidden></span></h2>
       <nav id="paneGroupTabs" class="pane-group-tabs" aria-labelledby="remoteGroupsTitle" hidden></nav>
@@ -161,10 +167,22 @@
         <div class="viewer-columns">
           <aside class="viewer-sidebar" aria-label="파일 목록">
             <header class="viewer-list-header"><strong id="remoteListTitle">파일 목록</strong></header>
-            <div class="viewer-saved-controls"><div id="location"></div><button id="savedFolderMode" class="viewer-folder-trigger" type="button" aria-haspopup="dialog">전체 폴더 ▾</button><details class="viewer-folder-commands"><summary aria-label="폴더 작업" title="폴더 작업">⋯</summary><div><button id="focusTreeFolder" type="button">이 폴더만 보기</button><button id="restoreTreeRoot" type="button">전체 트리 보기</button><button id="saveCurrentFolder" type="button" title="선택한 폴더 등록" disabled>등록</button><button id="manageHiddenFolders" type="button" aria-haspopup="dialog" title="숨긴 항목 관리">숨긴 항목</button></div></details></div><div id="savedFolderFeedback" class="viewer-saved-feedback" role="status" hidden></div>
+            <div class="viewer-saved-controls"><div id="location"></div><button id="savedFolderMode" class="viewer-folder-trigger" type="button" aria-haspopup="dialog">전체 폴더 ▾</button>
+              <div class="viewer-folder-commands" role="group" aria-label="폴더 작업">
+                <button type="button" id="focusTreeFolder" data-pane-icon="folderFocus" title="이 폴더만 보기" aria-label="이 폴더만 보기" disabled></button>
+                <button type="button" id="restoreTreeRoot" data-pane-icon="tree" title="전체 트리 보기" aria-label="전체 트리 보기" disabled></button>
+                <button type="button" id="saveCurrentFolder" data-pane-icon="folderAdd" title="선택한 폴더 등록" aria-label="선택한 폴더 등록" disabled></button>
+                <button type="button" id="manageHiddenFolders" data-pane-icon="hidePane" title="숨긴 항목 관리" aria-label="숨긴 항목 관리" aria-haspopup="dialog"></button>
+              </div>
+            </div><div id="savedFolderFeedback" class="viewer-saved-feedback" role="status" hidden></div>
 
             <form id="searchForm">
-          <div class="search-primary"><input id="search" aria-label="파일 이름 또는 경로 패턴" placeholder="이름 · *.py"><button type="submit">검색</button><button id="searchClear" type="button" title="검색 지우기" aria-label="검색 지우기" data-pane-icon="close"></button><button id="searchOptionsToggle" type="button" aria-expanded="false" aria-controls="searchOptionsPanel">필터</button></div>
+          <div class="search-primary">
+            <input id="search" aria-label="파일 이름 또는 경로 패턴" placeholder="이름 · *.py">
+            <button type="submit" data-pane-icon="search" title="검색" aria-label="검색"></button>
+            <button id="searchClear" type="button" title="검색 지우기" aria-label="검색 지우기" data-pane-icon="close"></button>
+            <button id="searchOptionsToggle" type="button" aria-expanded="false" aria-controls="searchOptionsPanel" data-pane-icon="filter" title="필터" aria-label="필터"></button>
+          </div>
 
           <div id="searchOptionsPanel" class="viewer-search-options" hidden><input id="searchContent" aria-label="파일 내용 검색" placeholder="내용 검색 · 선택 사항">
             <label class="search-scope"><input id="searchScope" type="checkbox" disabled> 선택 폴더에서 검색</label>
@@ -317,7 +335,7 @@
   <div id="directoryList"></div>
   <footer>
     <button type="button" id="browseCancel">닫기</button>
-    <button type="button" id="browsePick">이 폴더 선택</button>
+    <button type="button" id="browsePick">이 폴더 열기</button>
   </footer>
 </dialog>
 <dialog id="dockerDialog" aria-labelledby="dockerTitle">
@@ -357,7 +375,9 @@
 <script src="./i18n.catalog.js"></script>
 <script src="./i18n.js"></script>
 <script src="./composer-queue.js"></script>
+    <script src="./conversation-panes.js"></script>
     <script src="./conversation-controls.js"></script>
+    <script src="./performance.js"></script>
     <script src="./terminal-defaults.js"></script>
     <script src="./hidden-terminal-picker.js"></script>
     <script src="./notification-panel.js"></script>
@@ -374,6 +394,7 @@
 <script src="./vendor/addon-unicode11.js"></script>
 <script src="./terminal-links.js"></script>
 <script src="./pane-icons.js"></script>
+<script src="./workspace-marks.js"></script>
 
 <script src="./agent-command-input.js"></script>
 <script src="./agent-command-manager.js"></script>
@@ -388,6 +409,12 @@
     <script src="./quick-requests.js"></script>
     <script src="./input-placement.js"></script>
     <script src="./settings-navigation.js"></script>
+    <link rel="stylesheet" href="./voice-input.css">
+    <link rel="stylesheet" href="./voice-settings.css">
+    <script src="./voice-input.js"></script>
+    <script src="./voice-settings.js"></script>
+    <link rel="stylesheet" href="./performance-settings.css">
+    <script src="./performance-settings.js"></script>
     <script src="./workspace-appearance.js"></script>
     <link rel="stylesheet" href="./codegraph.css">
     <script src="./codegraph.js"></script>
@@ -399,7 +426,7 @@
 <script src="./quick-presets.js"></script>
 <script src="./remote-quick.js"></script>
 <script src="./renderer.quickcmd.js"></script>
-<script src="./viewer-popovers.js"></script><script src="./viewer-media.js"></script>
+<script src="./viewer-popovers.js"></script><script src="./viewer-media.js"></script><script src="./viewer-data.js"></script>
 <script src="./viewer-filter-summary.js"></script>
 <script src="./viewer-extension-filter.js"></script>
 <script src="./viewer-folder-rules.js"></script>
@@ -466,6 +493,8 @@
     <script src="./remote-workspace-alerts.js"></script>
 <link rel="stylesheet" href="./account-profiles.css"><link rel="stylesheet" href="./form-controls.css"><link rel="stylesheet" href="./viewer-chrome.css"><link rel="stylesheet" href="./remote-connection.css"><link rel="stylesheet" href="./remote-dialogs.css"><script src="./custom-agents.js"></script><script src="./account-profiles.js"></script>
 <script src="./remote-directory.js"></script>
+<script src="./remote-folders.js"></script>
+<script src="./remote-folder-list.js"></script>
 <script src="./vendor/addon-serialize.js"></script>
 <script src="./focus-actions.js"></script>
 <script src="./window-caption.js"></script>

@@ -4,6 +4,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::{path::Path, sync::Arc};
 use tauri::{AppHandle, Manager};
+use wincmux_runtime::input_history::{MAX_PROMPT_BYTES, PROMPT_TOO_LONG};
 
 fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
     v[key]
@@ -78,8 +79,10 @@ pub async fn dispatch(app: &AppHandle, request: Value) -> Result<Value, String> 
     let pane = field(p, "pane_id")?;
     let mode = field(p, "delivery")?;
     let question = p["question"].as_str().unwrap_or_default();
+    if question.len() > MAX_PROMPT_BYTES {
+        return Err(PROMPT_TOO_LONG.into());
+    }
     if !matches!(mode, "save" | "insert" | "submit")
-        || question.len() > 12000
         || question
             .chars()
             .any(|c| c.is_control() && !(mode == "submit" && c == '\n'))
@@ -147,8 +150,11 @@ pub async fn dispatch(app: &AppHandle, request: Value) -> Result<Value, String> 
         paths.join(" "),
         question
     );
-    if text.len() > 16000 || target(app, p).await? != root {
-        return Err("Saved images but pane changed or prompt too long. No input sent.".into());
+    if text.len() > MAX_PROMPT_BYTES {
+        return Err(format!("Images saved. No input sent. {PROMPT_TOO_LONG}"));
+    }
+    if target(app, p).await? != root {
+        return Err("Images saved but the pane changed. No input sent.".into());
     }
     let core = app.state::<Arc<Remote>>();
     let receipt = if remote {

@@ -32,7 +32,7 @@ module.exports = async function checkDockerProfiles(main, port, app, artifacts) 
     const addProfile = () => ev('document.querySelector(".account-dialog[open] .profile-add").click()');
     await until(()=>ev('Array.from(document.querySelector("#container")?.options??[]).some(o=>o.value==='+JSON.stringify(id)+')'),"test container");
     await until(()=>ev('!document.querySelector("#connect").disabled'),"container discovery complete");
-    await ev('(()=>{const c=document.querySelector("#container");c.value='+JSON.stringify(id)+';c.dispatchEvent(new Event("change"));document.querySelector("#directory").value="/tmp";document.querySelector("#openTarget").click()})()');
+    await ev('(()=>{const c=document.querySelector("#container");c.value='+JSON.stringify(id)+';c.dispatchEvent(new Event("change"));document.querySelector("#directory").value="/tmp";document.querySelector("#targetForm").requestSubmit()})()');
     await until(async()=>{const state=await ev('({ready:!!document.querySelector(".pane") && !document.querySelector("#newTerminal").disabled,error:document.querySelector("#notice").textContent})');if (state.error)throw Error(state.error);return state.ready;},"Docker shell",30000);
     if (process.env.WINCMUX_QA_QUICK === "1") {
       const exec=(args,input)=>execFileSync("docker",["exec","-i",id,...args],{input,encoding:"utf8",windowsHide:true});
@@ -52,7 +52,7 @@ module.exports = async function checkDockerProfiles(main, port, app, artifacts) 
         await wait('Array.from(document.getElementById("container").options).some(o=>o.value==='+JSON.stringify(id)+')',"replacement container");
         await wait('!document.getElementById("connect").disabled',"container discovery complete");
         await click("dockerCancel");
-        await ev('(()=>{const c=document.querySelector("#container");c.value='+JSON.stringify(id)+';c.dispatchEvent(new Event("change"));document.querySelector("#directory").value="/tmp";document.querySelector("#openTarget").click()})()');
+        await ev('(()=>{const c=document.querySelector("#container");c.value='+JSON.stringify(id)+';c.dispatchEvent(new Event("change"));document.querySelector("#directory").value="/tmp";document.querySelector("#targetForm").requestSubmit()})()');
         // Opening a second workspace inherits the previously focused CLI.
         return id;
       };
@@ -82,9 +82,32 @@ module.exports = async function checkDockerProfiles(main, port, app, artifacts) 
       return;
     }
     if (process.argv.includes("--cursor-usage")) {
+      await ev('document.querySelector("#directory").value="/var";document.querySelector("#targetForm").requestSubmit()');
+      const restored = 'document.querySelector("#openFolderCount")?.textContent==="2" && document.querySelector("#directory").value==="/var" && !document.querySelector("#connect").disabled';
+      await until(()=>ev(restored),"two Docker folders");
+      const folders = require("./remote-folder-list-ui.cjs");
+      await folders.mark(ev,"tmp","star");
+      await folders.mark(ev,"var","pin");
+      await ev("window.beforeFolderReload=true;setTimeout(()=>location.reload(),0)");
+      await until(()=>ev("!window.beforeFolderReload && "+restored).catch(()=>false),"restore Docker folders",30000);
+      assert.equal(await ev("document.querySelector('#container').value"), id);
+      assert.equal(await ev("document.querySelectorAll('.pane .xterm-helper-textarea').length"), 1);
+      console.log("Docker reload restored both folders and selected only the active shell");
+      if (process.env.WINCMUX_QA_CONTRAST==="1") return await require("./workspace-contrast.cjs")(remote,"docker");
+      await folders.check(ev,"var");
+      let selected;
+      const probe = (action,params) => {
+        selected = params;
+        return ev("window.__TAURI__.core.invoke('ssh_workspace',"+JSON.stringify({action,params})+")");
+      };
       await require("./cursor-usage-fixture.cjs")(source => execFileSync("docker",["exec","-i",id,"sh","-c",
         "cat > /usr/local/bin/cursor-agent && chmod +x /usr/local/bin/cursor-agent"],{input:source,windowsHide:true}),
-        (action,params)=>ev("window.__TAURI__.core.invoke('ssh_workspace',"+JSON.stringify({action,params})+")"));
+        probe);
+      docker("exec",id,"mv","/usr/local/bin/cursor-agent","/usr/local/bin/grok");
+      const standalone = await probe("account-status", selected);
+      assert.equal(standalone.windows[0]?.percent, 42.5);
+      assert.equal((await probe("account-status", {...selected, usage:false})).authenticated, true);
+      console.log("Standalone Grok quota and account probe passed");
       return;
     }
     if (process.argv.includes("--custom")) {

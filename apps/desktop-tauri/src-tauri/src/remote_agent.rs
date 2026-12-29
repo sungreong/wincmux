@@ -1,4 +1,8 @@
-use crate::{remote::Remote, remote_hooks::HookStream, ssh_terminal::quote};
+use crate::{
+    remote::Remote,
+    remote_hooks::{launch_marker, HookStream, LAUNCH},
+    ssh_terminal::quote,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -218,6 +222,12 @@ impl Launch {
             (Some(flag), None, true) => format!("\"$executable\" {flag}"),
             _ => "\"$executable\"".into(),
         };
+        let fresh = matches!(self, Self::Claude) && id.is_none() && !picker;
+        let command = if fresh {
+            format!("{command} ${{wincmux_session_arg:-}}")
+        } else {
+            command
+        };
         let command = match session_args {
             Some(args) => format!("{command} {args}"),
             None => command,
@@ -228,6 +238,10 @@ impl Launch {
                 "\"$executable\" ${wincmux_daemon_arg:-}",
                 1,
             );
+            let command = match id {
+                Some(id) => format!("{}; {command}", launch_marker(agent, id)),
+                None => command,
+            };
             let daemon = if session_args.is_some() {
                 "wincmux_daemon_arg=--no-daemon;"
             } else {
@@ -235,7 +249,29 @@ impl Launch {
             };
             format!("{daemon} if [ -n \"${{OPENAI_API_KEY:-}}${{CODEX_ACCESS_TOKEN:-}}${{OPENAI_IDENTITY_TOKEN_FILE:-}}\" ] || \"$executable\" login status >/dev/null 2>&1 || \"$executable\" login --device-auth; then {command}; else printf '%s\\n' 'Codex 기기 코드 로그인이 완료되지 않았습니다. 계정에서 기기 코드 로그인을 허용한 뒤 다시 실행하세요.' >&2; fi")
         } else {
-            command
+            let supports = |flag: &str| {
+                format!("\"$executable\" --help 2>/dev/null </dev/null | grep -q -- '{flag}'")
+            };
+            match (self, id) {
+                (Self::Claude, None) if fresh => {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    format!(
+                        "wincmux_session_arg=; if {}; then wincmux_session_arg='--session-id {id}'; {}; fi; {command}",
+                        supports("--session-id"),
+                        launch_marker(agent, &id)
+                    )
+                }
+                // Versions without --fork-session assign a new ID on every resume.
+                (Self::Claude, Some(id)) => format!(
+                    "if {}; then {}; fi; {command}",
+                    supports("--fork-session"),
+                    launch_marker(agent, id)
+                ),
+                (_, Some(id)) if flag.is_some() => {
+                    format!("{}; {command}", launch_marker(agent, id))
+                }
+                _ => command,
+            }
         };
         format!(
             "{USER_BIN_PATH} {} if [ -f \"$executable\" ] && [ -x \"$executable\" ]; then if {run}; then :; fi; printf '\\033]777;wincmux-shell-ready\\007'; {fallback}; fi; printf '%s\\n' {} >&2; exit 127",
@@ -328,6 +364,9 @@ impl Launch {
     }
 
     fn locate(agent: &str) -> String {
+        if agent == "cursor-agent" {
+            return wincmux_runtime::providers::cursor::REMOTE_LOCATE.into();
+        }
         format!(
             "executable=$(command -v {agent} 2>/dev/null); if [ ! -f \"$executable\" ] || [ ! -x \"$executable\" ]; then executable=\"$HOME/.local/bin/{agent}\"; fi;"
         )
@@ -408,14 +447,7 @@ impl Composer {
             .unwrap_or_default()
             .replace("\r\n", "\n")
             .replace('\r', "\n");
-        if text.trim().is_empty()
-            || text.len() > 16_000
-            || text
-                .chars()
-                .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
-        {
-            return Err("입력할 메시지를 확인하세요. 최대 16,000바이트까지 지원합니다.".into());
-        }
+        wincmux_runtime::input_history::validate_prompt(&text).map_err(|e| e.to_string())?;
         if action == "agent-insert" {
             return Ok(Self::Insert(text));
         }
@@ -456,10 +488,101 @@ enum DraftSubmit {
     ManualEnter(Instant),
 }
 
+/// Commands that keep the current conversation. Any other slash command may
+/// switch it, and without hooks nothing would report the new ID.
+const SAME_CONVERSATION: &[&str] = &[
+    "/compact",
+    "/config",
+    "/context",
+    "/cost",
+    "/diff",
+    "/effort",
+    "/fast",
+    "/help",
+    "/hooks",
+    "/init",
+    "/mcp",
+    "/memory",
+    "/model",
+    "/permissions",
+    "/review",
+    "/status",
+    "/theme",
+    "/usage",
+];
+
+fn may_switch(line: &str, navigated: bool) -> bool {
+    let line = line.trim_start_matches(|c: char| c.is_whitespace() || "❯›→>│".contains(c));
+    line.starts_with('/')
+        && (navigated
+            || !line
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| SAME_CONVERSATION.contains(&word)))
+}
+
+/// Rebuilds the line being typed so that a submitted command can be recognized.
+#[derive(Default)]
+struct TypedLine {
+    text: String,
+    escape: String,
+    pasting: bool,
+    // Arrow keys and Tab can pick a different command from the menu.
+    navigated: bool,
+}
+
+impl TypedLine {
+    /// Returns true when a submitted line may have switched the conversation.
+    fn push(&mut self, input: &str, on_screen: &str) -> bool {
+        let mut switched = false;
+        for ch in input.chars() {
+            if !self.escape.is_empty() {
+                self.escape.push(ch);
+                let sequence = self.escape.as_str();
+                let complete = match sequence.as_bytes()[1] {
+                    b'[' => sequence.len() > 2 && matches!(ch, '@'..='~'),
+                    b'O' => sequence.len() > 2,
+                    _ => true,
+                };
+                if complete {
+                    match sequence {
+                        "\x1b[200~" => self.pasting = true,
+                        "\x1b[201~" => self.pasting = false,
+                        "\x1b[A" | "\x1b[B" | "\x1bOA" | "\x1bOB" => self.navigated = true,
+                        _ => {}
+                    }
+                    self.escape.clear();
+                }
+                continue;
+            }
+            match ch {
+                '\x1b' => self.escape.push(ch),
+                '\r' | '\n' if !self.pasting => {
+                    let command = [self.text.as_str(), on_screen]
+                        .iter()
+                        .any(|line| may_switch(line, self.navigated));
+                    switched |= command;
+                    self.text.clear();
+                    self.navigated = false;
+                }
+                '\t' if !self.pasting => self.navigated = true,
+                '\x7f' | '\x08' => {
+                    self.text.pop();
+                }
+                '\x03' | '\x15' => self.text.clear(),
+                _ if self.text.len() < 256 => self.text.push(ch),
+                _ => {}
+            }
+        }
+        switched
+    }
+}
+
 type HistorySink = Box<dyn Fn(Value) -> bool + Send + Sync>;
 
 pub struct AgentSession {
     detector: Conversation,
+    typed: TypedLine,
     hooks: Option<HookStream>,
     quota: LimitDetector,
     alerts: Option<mpsc::Sender<AgentAlert>>,
@@ -506,6 +629,7 @@ impl AgentSession {
         }
         Some(Self {
             detector: Conversation::new(launch.program()?, &[]),
+            typed: TypedLine::default(),
             hooks: None,
             quota: LimitDetector::new(launch.program()?, &[]),
             alerts: None,
@@ -622,6 +746,19 @@ impl AgentSession {
         if let Some(hooks) = &mut self.hooks {
             let provider = hooks.provider().to_owned();
             for (event, excerpt, id, prompt_truncated) in hooks.feed(data) {
+                if event == LAUNCH {
+                    if let Some(id) = &id {
+                        self.detector.bind_launch(&provider, id);
+                    }
+                    continue;
+                }
+                // Compaction restarts the same session in the middle of a turn.
+                if event == "SessionStart"
+                    && id.is_some()
+                    && self.detector.hook_binding().map(|(_, id)| id) == id.as_deref()
+                {
+                    continue;
+                }
                 // A replacement SessionStart can be rejected by the activity detector
                 // while the previous hook is active. Invalidate its queue first.
                 let changed = self
@@ -764,7 +901,19 @@ impl AgentSession {
         }
         let text = String::from_utf8_lossy(text);
         self.quota.input(&text);
+        if self.detector.has_launch() {
+            let on_screen = self.screen.cursor_line();
+            if self.typed.push(&text, &on_screen) {
+                self.detector.forget_launch();
+            }
+        }
         self.detector.input(&text);
+    }
+
+    fn forget_switched(&mut self, submitted: &str) {
+        if may_switch(submitted, false) {
+            self.detector.forget_launch();
+        }
     }
 
     fn confirm_manual_submit(&mut self) {
@@ -923,6 +1072,7 @@ impl AgentSession {
         let ready = self.detector.remote_ready();
         self.written_next = self.queue.remove(index).map(|item| (item, ready));
         self.quota.input(&format!("{text}\n"));
+        self.forget_switched(&text);
         self.detector.scheduled_remote_input();
         Ok(data)
     }
@@ -1062,6 +1212,7 @@ impl AgentSession {
             {
                 self.draft_submit = None;
                 if let Some(item) = self.queue.pop_front() {
+                    self.forget_switched(&item.text);
                     self.quota.input(&format!("{}\n", item.text));
                     self.written_next = Some((item, true));
                 }
@@ -1134,6 +1285,22 @@ mod tests {
     use super::*;
 
     const READY: &str = "\x1b[2J\x1b[1;1HOpenAI Codex\x1b[10;1H› Ask Codex to do anything\x1b[14;1H? for shortcuts\x1b[10;3H\x1b[?2004h";
+
+    #[test]
+    fn one_mib_composer_keeps_one_paste_and_rejects_distinct_invalid_inputs() {
+        let text = "한🧪\n".repeat(131072);
+        let parse = |value: &str| Composer::parse("agent-submit", &json!({"text":value}));
+        let mut agent = AgentSession::new(Launch::Codex, 100, 24).unwrap();
+        agent.output(READY.as_bytes());
+        agent.apply(parse(&text).unwrap());
+        assert_eq!(agent.queue.len(), 1);
+        let data = agent.apply(Composer::SendNow(agent.queue[0].id)).unwrap();
+        assert_eq!(data, format!("\x1b[200~{text}\x1b[201~\r").as_bytes());
+        assert!(agent.queue.is_empty());
+        assert!(parse(&format!("{text}x")).err().unwrap().contains("1 MiB"));
+        assert!(parse("  ").err().unwrap().contains("Enter a message"));
+        assert!(parse("bad\x1b").err().unwrap().contains("control"));
+    }
 
     #[test]
     fn quick_receipt_is_idempotent_after_dequeue_and_lookup_never_writes() {
@@ -1229,12 +1396,33 @@ mod tests {
         assert_eq!(agent.cancel(1).unwrap().unwrap(), "hello");
     }
 
+    const UNIFIED: &str = "\x1b[?2004h\x1b[10;1H╭───────────────────────────╮\x1b[11;1H│ ❯                         │\x1b[12;1H╰───── Auto · auto-review ──╯\x1b[14;1H Shift+Tab:mode   Ctrl+x:shortcuts      [unified]";
+
+    #[test]
+    fn cursor_unified_send_now_keeps_a_draft_and_sends_once_when_cleared() {
+        let mut agent = AgentSession::new(Launch::Cursor, 100, 24).unwrap();
+        agent.apply(Composer::Add {
+            text: "hello".into(),
+            due_at: None,
+        });
+        agent.output(UNIFIED.as_bytes());
+        agent.output(b"\x1b[11;5Hmy draft");
+        assert!(agent.prepare_send_now(1).is_err());
+        agent.output(UNIFIED.as_bytes());
+        assert_eq!(
+            agent.prepare_send_now(1).unwrap(),
+            b"\x1b[200~hello\x1b[201~\r"
+        );
+        assert!(agent.prepare_send_now(1).is_err());
+    }
+
     #[test]
     fn remote_hook_queue_waits_for_completion_and_submits_once() {
         let mut sessions = vec![];
         for (launch, screen) in [
             (Launch::Codex, READY),
             (Launch::Cursor, "\x1b[?2004h\x1b[10;1H  → Plan, search, build anything\x1b[14;1H  Ask (shift+tab to cycle)"),
+            (Launch::Cursor, UNIFIED),
             (Launch::Claude, "\x1b[?2004h\x1b[8;1HClaude Code\x1b[10;1H────────────────────\x1b[11;1H❯ \x1b[12;1H────────────────────\x1b[13;1H  ⏵⏵ auto mode on (shift+tab to cycle)\x1b[11;3H"),
             (Launch::Gemini, "\x1b[?2004h\x1b[10;1H> Type your message or @path/to/file\x1b[10;3H\x1b]0;◇  Ready (fixture)\x07"),
         ] {
@@ -1336,6 +1524,86 @@ mod tests {
         assert!(Launch::Claude
             .container_resume_command(None, true)
             .contains("\"$executable\" --resume"));
+    }
+
+    #[test]
+    fn launch_reports_the_id_given_to_the_cli() {
+        let id = "01a1ec05-2e34-7501-a052-3ee0951e1f54";
+        let new = Launch::Claude.container_command();
+        let assigned = new.split("--session-id ").nth(1).unwrap();
+        let assigned = uuid::Uuid::parse_str(&assigned[..36]).unwrap().to_string();
+        assert!(new.contains(&launch_marker("claude", &assigned)));
+        assert!(new.contains("\"$executable\" ${wincmux_session_arg:-}; then"));
+        assert_ne!(new, Launch::Claude.container_command());
+        let mcp = Launch::Claude.container_mcp("--fixture");
+        assert!(mcp.contains("${wincmux_session_arg:-} --fixture"));
+        for launch in [Launch::Claude, Launch::Codex, Launch::Cursor] {
+            let marker = launch_marker(launch.program().unwrap(), id);
+            assert!(launch
+                .container_resume_command(Some(id), false)
+                .contains(&marker));
+            let picker = launch.container_resume_command(None, true);
+            assert!(!picker.contains(";Launch;") && !picker.contains("--session-id"));
+        }
+        assert!(!Launch::Codex.container_command().contains(";Launch;"));
+    }
+
+    #[test]
+    fn launched_conversation_follows_switches_without_hooks() {
+        let id = "5aa68522-d211-4803-b291-357338a846ad";
+        let start = || {
+            let mut agent = AgentSession::new(Launch::Claude, 100, 24).unwrap();
+            agent.bind_hook("token".into(), "claude".into());
+            agent.output(format!("\x1b]7502;token;claude;Launch;;{id}\x07").as_bytes());
+            agent
+        };
+        let known = |agent: &AgentSession| {
+            let state = agent.detector.snapshot();
+            assert_eq!(
+                state["work_provider"].is_string(),
+                state["conversation_id"] == id
+            );
+            state["conversation_id"] == id
+        };
+        for input in [
+            "hello\r",
+            "/model\r",
+            "/compact now\r",
+            "\x1b[200~see\n/clear\x1b[201~\r",
+            "\x1b[A\r",
+            "/clear",
+        ] {
+            let mut agent = start();
+            agent.manual(input.as_bytes());
+            assert!(known(&agent), "{input:?}");
+        }
+        for input in ["/clear\r", "/res\r", "x\x7f/new\r", "/m\x1b[B\r", "/cl\t\r"] {
+            let mut agent = start();
+            for byte in input.bytes() {
+                agent.manual(&[byte]);
+            }
+            assert!(!known(&agent), "{input:?}");
+        }
+        // A command recalled from history is only visible on screen.
+        let mut agent = start();
+        agent.output("❯ /clear".as_bytes());
+        agent.manual(b"\r");
+        assert!(!known(&agent));
+    }
+
+    #[test]
+    fn compaction_keeps_the_running_turn() {
+        let id = "5aa68522-d211-4803-b291-357338a846ad";
+        let mut agent = AgentSession::new(Launch::Claude, 100, 24).unwrap();
+        agent.bind_hook("token".into(), "claude".into());
+        let start = format!("\x1b]7502;token;claude;SessionStart;;{id}\x07");
+        agent.output(start.as_bytes());
+        assert_eq!(agent.detector.snapshot()["conversation_id"], id);
+        agent.output(b"\x1b]7502;token;claude;UserPromptSubmit\x07");
+        let epoch = agent.epoch;
+        agent.output(start.as_bytes());
+        assert_eq!(agent.detector.snapshot()["state"], "working");
+        assert_eq!(agent.epoch, epoch);
     }
 
     #[test]

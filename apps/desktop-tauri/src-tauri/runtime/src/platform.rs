@@ -93,7 +93,6 @@ fn cursor_runtime_path(path: &str) -> bool {
 }
 
 pub fn process_identity(pid: u32) -> Option<ProcessIdentity> {
-    use windows::Win32::Foundation::FILETIME;
     if pid == 0 {
         return None;
     }
@@ -125,6 +124,14 @@ pub fn process_identity(pid: u32) -> Option<ProcessIdentity> {
         }
         let _ = CloseHandle(snapshot);
         let (parent, image) = found?;
+        open_identity(pid, parent, image)
+    }
+}
+
+/// Completes a process-list entry with the details only the live process can give.
+fn open_identity(pid: u32, parent: u32, image: String) -> Option<ProcessIdentity> {
+    use windows::Win32::Foundation::FILETIME;
+    unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let (mut created, mut exited, mut kernel, mut user) = (
             FILETIME::default(),
@@ -159,10 +166,18 @@ pub fn process_identity(pid: u32) -> Option<ProcessIdentity> {
     }
 }
 
-pub fn process_descends_from(mut pid: u32, ancestor: u32) -> bool {
+pub fn process_descends_from(pid: u32, ancestor: u32) -> bool {
+    descends_from(pid, ancestor, process_identity)
+}
+
+fn descends_from(
+    mut pid: u32,
+    ancestor: u32,
+    identify: impl Fn(u32) -> Option<ProcessIdentity>,
+) -> bool {
     let mut child_started = u64::MAX;
     for _ in 0..24 {
-        let Some(identity) = process_identity(pid) else {
+        let Some(identity) = identify(pid) else {
             return false;
         };
         if identity.started > child_started {
@@ -206,71 +221,118 @@ fn nearest_unique_descendant(
 }
 
 pub fn terminal_agent_anchor(root: u32) -> Option<(u32, u64)> {
-    let root_identity = process_identity(root)?;
-    let root_image = root_identity.image.to_ascii_lowercase();
-    if crate::providers::native(&root_image) {
-        return Some((root, root_identity.started));
-    }
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
-        let mut entry = PROCESSENTRY32W {
-            dwSize: size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
+    ProcessTable::capture()?.agent_anchor(root)
+}
+
+/// One system process list, shared by every lookup of a single request.
+/// Start times and image paths are still read from the live processes.
+pub struct ProcessTable {
+    parents: HashMap<u32, u32>,
+    images: HashMap<u32, String>,
+    native: Vec<u32>,
+    script_runners: Vec<u32>,
+}
+
+impl ProcessTable {
+    pub fn capture() -> Option<Self> {
+        let mut table = Self {
+            parents: HashMap::new(),
+            images: HashMap::new(),
+            native: Vec::new(),
+            script_runners: Vec::new(),
         };
-        let mut native = Vec::new();
-        let mut script_runners = Vec::new();
-        let mut parents = HashMap::new();
-        if Process32FirstW(snapshot, &mut entry).is_ok() {
-            loop {
-                let len = entry
-                    .szExeFile
-                    .iter()
-                    .position(|ch| *ch == 0)
-                    .unwrap_or(entry.szExeFile.len());
-                let image = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
-                parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
-                if entry.th32ProcessID != root {
-                    if crate::providers::native(&image) {
-                        native.push(entry.th32ProcessID);
-                    } else if matches!(image.as_str(), "node.exe" | "bun.exe") {
-                        script_runners.push(entry.th32ProcessID);
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+            let mut entry = PROCESSENTRY32W {
+                dwSize: size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            if Process32FirstW(snapshot, &mut entry).is_ok() {
+                loop {
+                    let len = entry
+                        .szExeFile
+                        .iter()
+                        .position(|ch| *ch == 0)
+                        .unwrap_or(entry.szExeFile.len());
+                    table.insert(
+                        entry.th32ProcessID,
+                        entry.th32ParentProcessID,
+                        String::from_utf16_lossy(&entry.szExeFile[..len]),
+                    );
+                    if Process32NextW(snapshot, &mut entry).is_err() {
+                        break;
                     }
                 }
-                if Process32NextW(snapshot, &mut entry).is_err() {
-                    break;
-                }
             }
+            let _ = CloseHandle(snapshot);
         }
-        let _ = CloseHandle(snapshot);
-        let descends_in_snapshot = |mut pid: u32| -> bool {
-            for _ in 0..24 {
-                if pid == root {
-                    return true;
-                }
-                let Some(parent) = parents.get(&pid).copied() else {
-                    return false;
-                };
-                if parent == 0 || parent == pid {
-                    return false;
-                }
-                pid = parent;
-            }
-            false
-        };
-        let anchors = |pids: Vec<u32>| -> Vec<(u32, u64)> {
-            pids.into_iter()
-                .filter(|pid| descends_in_snapshot(*pid))
-                .filter(|pid| process_descends_from(*pid, root))
-                .filter_map(|pid| process_identity(pid).map(|identity| (pid, identity.started)))
+        Some(table)
+    }
+
+    fn insert(&mut self, pid: u32, parent: u32, image: String) {
+        let lower = image.to_ascii_lowercase();
+        if crate::providers::native(&lower) {
+            self.native.push(pid);
+        } else if matches!(lower.as_str(), "node.exe" | "bun.exe") {
+            self.script_runners.push(pid);
+        }
+        self.parents.insert(pid, parent);
+        self.images.insert(pid, image);
+    }
+
+    pub fn identity(&self, pid: u32) -> Option<ProcessIdentity> {
+        if pid == 0 {
+            return None;
+        }
+        open_identity(
+            pid,
+            *self.parents.get(&pid)?,
+            self.images.get(&pid)?.clone(),
+        )
+    }
+
+    pub fn agent_anchor(&self, root: u32) -> Option<(u32, u64)> {
+        self.agent_anchor_with(root, |pid| self.identity(pid))
+    }
+
+    fn agent_anchor_with(
+        &self,
+        root: u32,
+        identify: impl Fn(u32) -> Option<ProcessIdentity>,
+    ) -> Option<(u32, u64)> {
+        let root_identity = identify(root)?;
+        if self.native.contains(&root) {
+            return Some((root, root_identity.started));
+        }
+        let anchors = |pids: &[u32]| -> Vec<(u32, u64)> {
+            pids.iter()
+                .copied()
+                .filter(|pid| *pid != root && self.listed_below(*pid, root))
+                .filter(|pid| descends_from(*pid, root, &identify))
+                .filter_map(|pid| identify(pid).map(|identity| (pid, identity.started)))
                 .collect()
         };
-        let native = anchors(native);
+        let native = anchors(&self.native);
         if !native.is_empty() {
-            return nearest_unique_descendant(root, &parents, native);
+            return nearest_unique_descendant(root, &self.parents, native);
         }
         // npm-installed agents run under Node. Their MCP servers may start other
         // Node processes below them, so bind to the unique nearest runner.
-        nearest_unique_descendant(root, &parents, anchors(script_runners))
+        nearest_unique_descendant(root, &self.parents, anchors(&self.script_runners))
+    }
+
+    /// Cheap ancestry check that skips opening unrelated processes.
+    fn listed_below(&self, mut pid: u32, root: u32) -> bool {
+        for _ in 0..24 {
+            if pid == root {
+                return true;
+            }
+            match self.parents.get(&pid) {
+                Some(&parent) if parent != 0 && parent != pid => pid = parent,
+                _ => return false,
+            }
+        }
+        false
     }
 }
 
@@ -301,6 +363,63 @@ mod agent_process_tests {
             nearest_unique_descendant(12492, &parents, vec![(32676, 1), (10208, 2), (15096, 3)]),
             Some((32676, 1))
         );
+    }
+
+    fn anchor(rows: &[(u32, u32, &str, u64)], root: u32) -> Option<(u32, u64)> {
+        let mut table = ProcessTable {
+            parents: HashMap::new(),
+            images: HashMap::new(),
+            native: Vec::new(),
+            script_runners: Vec::new(),
+        };
+        for (pid, parent, image, _) in rows {
+            table.insert(*pid, *parent, (*image).into());
+        }
+        table.agent_anchor_with(root, |pid| {
+            rows.iter()
+                .find(|row| row.0 == pid)
+                .map(|row| ProcessIdentity {
+                    parent: row.1,
+                    started: row.3,
+                    image: row.2.into(),
+                    cursor_runtime: false,
+                })
+        })
+    }
+
+    #[test]
+    fn one_table_finds_each_terminals_own_agent() {
+        let rows = [
+            (10, 1, "powershell.exe", 100),
+            (11, 10, "node.exe", 110),
+            (12, 11, "Codex.exe", 120),
+            (20, 1, "powershell.exe", 100),
+            (21, 20, "node.exe", 130),
+            (22, 21, "node.exe", 140),
+            (30, 1, "powershell.exe", 100),
+            (40, 1, "codex.exe", 150),
+            // The listed parent started later, so its PID was reused.
+            (50, 1, "powershell.exe", 900),
+            (51, 50, "codex.exe", 200),
+        ];
+        assert_eq!(anchor(&rows, 10), Some((12, 120)));
+        assert_eq!(anchor(&rows, 20), Some((21, 130)));
+        assert_eq!(anchor(&rows, 30), None);
+        assert_eq!(anchor(&rows, 40), Some((40, 150)));
+        assert_eq!(anchor(&rows, 50), None);
+        assert_eq!(anchor(&rows, 99), None);
+    }
+
+    #[test]
+    fn table_identity_matches_a_fresh_lookup() {
+        let pid = std::process::id();
+        let table = ProcessTable::capture().unwrap();
+        let (shared, fresh) = (table.identity(pid).unwrap(), process_identity(pid).unwrap());
+        assert_eq!(
+            (shared.parent, shared.started, shared.image),
+            (fresh.parent, fresh.started, fresh.image)
+        );
+        assert!(table.identity(0).is_none());
     }
 
     #[test]

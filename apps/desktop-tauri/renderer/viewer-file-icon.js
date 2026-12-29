@@ -6,7 +6,7 @@
     document: "md mdx txt rst pdf doc docx odt",
     config: "json jsonc yaml yml toml ini conf cfg properties xml env lock",
     image: "png jpg jpeg gif bmp webp ico svg avif tif tiff",
-    data: "csv tsv xls xlsx parquet sqlite db",
+    data: "csv tsv xls xlsx xlsm jsonl ndjson parquet sqlite sqlite3 db",
     archive: "zip gz tgz tar bz2 xz rar 7z"
   })) for (const extension of list.split(" ")) extensions.set(extension,type);
   window.wincmuxFileIcon = (node,path) => {

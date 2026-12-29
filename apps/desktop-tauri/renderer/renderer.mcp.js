@@ -127,11 +127,15 @@
     try { render(await rpc('mcp.settings.get'), true); }
     catch (cause) { showError(cause); }
   }
+  let lastActivity;
   async function refreshActivity() {
     if (activityBusy) return;
     activityBusy = true;
     try {
       const { items = [] } = await rpc('mcp.activity.list');
+      const snapshot = JSON.stringify(items);
+      if (snapshot === lastActivity) return;
+      lastActivity = snapshot;
       activityList.replaceChildren();
       if (!items.length) {
         const empty = document.createElement('li'); empty.textContent = '아직 MCP 도구 요청이 없습니다.';
@@ -159,7 +163,7 @@
     dialog.showModal();
     void refresh();
     void refreshActivity();
-    activityTimer = setInterval(() => { if (dialog.open) void refreshActivity(); }, 3000);
+    activityTimer = setInterval(() => { if (dialog.open && !document.hidden) void refreshActivity(); }, 3000);
   });
   dialog.addEventListener('close', () => { clearInterval(activityTimer); activityTimer = null; });
   document.getElementById('mcpSettingsClose').addEventListener('click', () => dialog.close());

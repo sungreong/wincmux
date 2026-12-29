@@ -1,8 +1,4 @@
-.viewer-folder-commands {position:relative;flex:none;}
-.viewer-folder-commands summary {cursor:pointer;list-style:none;padding:4px 7px;border:1px solid var(--border-default,#405064);border-radius:4px;}
-.viewer-folder-commands[open] {flex-basis:100%;}
-.viewer-folder-commands[open] summary {width:fit-content;}
-.viewer-folder-commands > div {display:flex;gap:4px;flex-wrap:wrap;margin:4px 0;}
+.viewer-folder-commands {display:flex;align-items:center;gap:2px;flex-wrap:wrap;min-width:0;}
 #viewerProviders:not([hidden]) {display:inline-flex;gap:2px;padding-inline-start:5px;border-inline-start:1px solid #48566a;}
 #viewerFolderBar #viewerFolderPath {flex:1 1 70px;min-width:0;overflow:hidden;text-overflow:ellipsis;}
 #viewerMain:has(.wide-image) {grid-template-columns:minmax(0,1fr);}

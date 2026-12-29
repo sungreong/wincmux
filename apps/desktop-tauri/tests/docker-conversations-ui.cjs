@@ -66,7 +66,7 @@ async function run() {
       select.value=[...select.options].find(o=>o.value.startsWith(${JSON.stringify(container)})).value;
       select.dispatchEvent(new Event('change',{bubbles:true}));
       document.getElementById('directory').value='/app';
-      document.getElementById('openTarget').click();
+      document.getElementById('targetForm').requestSubmit();
     })()`);
     await until(() => remote.eval('!document.getElementById("workArea").hidden'), 'Docker project');
     await remote.eval('document.getElementById("remoteConversationBtn").click()');

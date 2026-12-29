@@ -68,6 +68,9 @@
 .panel-left #workspaceList .ws-favorite-btn[aria-pressed="true"] { color: var(--warning); opacity: 1; }
 .panel-left #workspaceList .ws-actions-toggle[aria-expanded="true"] { color: var(--accent); background: var(--accent-surface); }
 .panel-left #workspaceList .ws-actions { grid-template-columns: repeat(6, minmax(0, 32px)); }
+.panel-left #workspaceList .ws-actions .ws-pin-btn { grid-column: 1 / -1; display: flex; justify-content: center; align-items: center; gap: 6px; font-size: var(--type-label); }
+.panel-left #workspaceList .ws-index svg { display: block; width: 16px; height: 16px; color: var(--accent); }
+.panel-left #workspaceList .ws-pin-btn[aria-pressed=true] { color: var(--accent); }
 .panel-left #workspaceList .ws-actions button { min-width: 24px; min-height: 30px; color: var(--text-secondary); }
 .panel-left #workspaceList .ws-actions button:hover { color: var(--text-primary); background: var(--surface-hover); }
 .panel-left #workspaceList .ws-unread-badge { min-width: 22px; min-height: 18px; color: var(--text-primary); }

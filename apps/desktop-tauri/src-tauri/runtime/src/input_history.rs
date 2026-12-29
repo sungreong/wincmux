@@ -3,7 +3,25 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 
-pub const MAX_PROMPT_BYTES: usize = 128 * 1024;
+pub const MAX_PROMPT_BYTES: usize = 1024 * 1024;
+pub const PROMPT_TOO_LONG: &str =
+    "The message exceeds 1 MiB (1,048,576 UTF-8 bytes), including image references.";
+
+pub fn validate_prompt(text: &str) -> Result<()> {
+    if text.len() > MAX_PROMPT_BYTES {
+        return Err(PROMPT_TOO_LONG.into());
+    }
+    if text.trim().is_empty() {
+        return Err("Enter a message.".into());
+    }
+    if text
+        .chars()
+        .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
+    {
+        return Err("Input contains terminal control characters.".into());
+    }
+    Ok(())
+}
 
 /// Managed sends are saved on a successful PTY write. A subsequent provider
 /// hook for the same submission should consume that receipt exactly once. The
@@ -467,6 +485,22 @@ fn nest_task(item: &mut Value) {
 }
 
 fn page(mut items: Vec<Value>, limit: usize, snapshot: i64) -> Value {
+    // Keep full prompts and move the cursor earlier on large pages. The RPC reader
+    // accepts 12 MiB including JSON escapes, metadata and the response envelope.
+    let mut budget = 4 * MAX_PROMPT_BYTES;
+    let limit = items
+        .iter()
+        .take(limit)
+        .take_while(|item| {
+            let size = item["prompt"].as_str().map_or(0, str::len);
+            if size > budget {
+                return false;
+            }
+            budget -= size;
+            true
+        })
+        .count()
+        .max(1);
     let next = (items.len() > limit).then(|| {
         let last = &items[limit - 1];
         let mut cursor = json!({"sent_at":last["sent_at"],"id":last["id"]});

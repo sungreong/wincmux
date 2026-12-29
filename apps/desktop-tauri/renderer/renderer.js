@@ -383,18 +383,39 @@ function scheduleNotificationUiRefresh() {
   });
 }
 
-async function loadAgentStates(probeAll = false) {
-  const before = JSON.stringify([...state.agentStates]);
-  const result = await rpc("agent.list", { include_process_presence: true,
-    process_workspace_id: state.selectedWorkspaceId,
-    process_session_id: probeAll || window.wincmuxGroupStatus.needsTools() ? undefined : state.paneSessions[state.selectedPaneId] });
-  const live = new Set((result.items ?? []).map((row) => row.session_id));
-  for (const sid of state.agentStates.keys()) if (!live.has(sid)) state.agentStates.delete(sid);
-  for (const row of result.items ?? []) applyAgentState(row);
-  if (before !== JSON.stringify([...state.agentStates])) {
+let pendingAgents, agentFrame;
+function scheduleAgentRender() {
+  if (agentFrame) return;
+  agentFrame = requestAnimationFrame(() => {
+    agentFrame = null;
     renderAgentPaneStates();
     renderWorkspaces();
+  });
+}
+async function loadAgentStates(probeAll = false) {
+  const params = { include_process_presence: true,
+    process_workspace_id: state.selectedWorkspaceId,
+    process_session_id: probeAll || window.wincmuxGroupStatus.needsTools() ? undefined : state.paneSessions[state.selectedPaneId] };
+  const key = JSON.stringify(params);
+  if (pendingAgents?.key === key) return pendingAgents.promise;
+  const request = {key};
+  pendingAgents = request;
+  request.promise = refreshAgents(request,params).finally(() => {
+    if (pendingAgents === request) pendingAgents = null;
+  });
+  return request.promise;
+}
+async function refreshAgents(request,params) {
+  const result = await rpc("agent.list",params);
+  if (pendingAgents !== request) return;
+  let changed = false;
+  const live = new Set((result.items ?? []).map((row) => row.session_id));
+  for (const sid of state.agentStates.keys()) if (!live.has(sid)) {
+    state.agentStates.delete(sid);
+    changed = true;
   }
+  for (const row of result.items ?? []) if (applyAgentState(row)) changed = true;
+  if (changed) scheduleAgentRender();
 }
 
 async function acknowledgePaneAgent(paneId) {
@@ -455,8 +476,7 @@ function handleStreamEvent(event) {
     if (previousConversation !== localHistoryIdentity(params.session_id).conversation_id) {
       window.dispatchEvent(new Event("wincmux:input-history-context"));
     }
-    renderAgentPaneStates();
-    renderWorkspaces();
+    scheduleAgentRender();
     window.wincmuxFollowups?.updateTarget();
     window.wincmuxFollowups?.refresh();
     return;
@@ -2251,6 +2271,59 @@ function localHistoryTerminals(workspace) {
     pane_name: row.name, group_name: row.group
   }));
 }
+async function jumpLocalHistory(workspace, row) {
+  const source = document.activeElement;
+  const target = () => window.wincmuxInputHistoryTarget(row, localHistoryTerminals(workspace));
+  let match = target();
+  if (!match) return;
+  const sid = match.session_id;
+  let pane = match.pane;
+  if (pane.hidden) {
+    await onRestoreHiddenPane(pane.id, "horizontal");
+    match = target();
+    pane = match?.pane;
+  }
+  if (!pane || pane.hidden || match.session_id !== sid || localTerminalSession(pane.id) !== sid) return;
+  const group = groupForPane(pane.id)?.id;
+  if (!state.paneViews.has(pane.id) || (state.selectedGroupId && state.selectedGroupId !== group)) {
+    setWorkspaceSelectedGroup(group);
+    renderGroupBar();
+    paneApi.renderPaneSurface(true);
+  }
+  if (compactPanelLayout.matches && compactPanel === "right") toggleCompactPanel("right");
+  await paneApi.selectPane(pane.id, { historySession: sid, historySource: source });
+  const view = state.paneViews.get(pane.id);
+  const current = () => state.selectedWorkspaceId === workspace && state.selectedPaneId === pane.id
+    && state.paneViews.get(pane.id) === view && localTerminalSession(pane.id) === sid;
+  if (view && current()) return {
+    term: view.term, sessionId: sid, paneName: pane.name, current, ready: wincmuxTauriHistoryReady(view),
+    profileId: state.agentStates.get(sid)?.account_profiles?.[row.provider]
+  };
+}
+
+window.wincmuxLocalConversationTargets = {
+  terminals(workspace) {
+    if (state.coreDisconnected) return [];
+    return localHistoryTerminals(workspace).map(row => {
+      const activity = state.agentStates.get(row.session_id);
+      const detached = window.wincmuxFocus?.findSession(row.session_id);
+      return { ...row, detached, activity, profiles: activity?.account_profiles,
+        conversation_id: activity?.conversation_id || row.conversation_id,
+        provider: activity?.work_provider || row.provider,
+        current: !detached && !row.pane.hidden && row.pane.id === state.selectedPaneId };
+    });
+  },
+  async jump(workspace, row) {
+    if (workspace !== state.selectedWorkspaceId) return false;
+    if (row.detached) {
+      await window.wincmuxFocus.reveal(row.detached);
+      return true;
+    }
+    const target = await jumpLocalHistory(workspace, row);
+    if (!target?.current()) return false;
+    return () => { if (target.current()) target.term.focus(); };
+  }
+};
 window.refreshLocalActivity = window.wincmuxActivity.mount({
   inputHistory: {
     request: rpc,
@@ -2268,35 +2341,7 @@ window.refreshLocalActivity = window.wincmuxActivity.mount({
       return window.wincmuxConversations.resume({ id: row.conversation_id, provider: row.provider },
         { workspaceId: workspace, paneId: state.selectedPaneId, accountProfiles: profiles, includeChildren: true });
     },
-    async jump(workspace, row) {
-      const source = document.activeElement;
-      const target = () => window.wincmuxInputHistoryTarget(row, localHistoryTerminals(workspace));
-      let match = target();
-      if (!match) return;
-      const sid = match.session_id;
-      let pane = match.pane;
-      if (pane.hidden) {
-        await onRestoreHiddenPane(pane.id, "horizontal");
-        match = target();
-        pane = match?.pane;
-      }
-      if (!pane || pane.hidden || match.session_id !== sid || localTerminalSession(pane.id) !== sid) return;
-      const group = groupForPane(pane.id)?.id;
-      if (!state.paneViews.has(pane.id) || (state.selectedGroupId && state.selectedGroupId !== group)) {
-        setWorkspaceSelectedGroup(group);
-        renderGroupBar();
-        paneApi.renderPaneSurface(true);
-      }
-      if (compactPanelLayout.matches && compactPanel === "right") toggleCompactPanel("right");
-      await paneApi.selectPane(pane.id, { historySession: sid, historySource: source });
-      const view = state.paneViews.get(pane.id);
-      const current = () => state.selectedWorkspaceId === workspace && state.selectedPaneId === pane.id
-        && state.paneViews.get(pane.id) === view && localTerminalSession(pane.id) === sid;
-      if (view && current()) return {
-        term: view.term, sessionId: sid, paneName: pane.name, current, ready: wincmuxTauriHistoryReady(view),
-        profileId: state.agentStates.get(sid)?.account_profiles?.[row.provider]
-      };
-    }
+    jump: jumpLocalHistory
   },
   teamScope: () => state.selectedWorkspaceId,
   sendTeamMessage: (row, prompt) => rpc("followup.schedule", {
@@ -3723,9 +3768,17 @@ async function bootstrap() {
     });
     await syncActiveContext();
     await loadAgentStates();
-    state.agentRefreshTimer = setInterval(() => {
-      void loadAgentStates().catch(console.error);
-    }, 3000);
+    const pollAgents = () => void loadAgentStates().catch(console.error);
+    const resetPolling = () => {
+      clearInterval(state.agentRefreshTimer);
+      state.agentRefreshTimer = setInterval(pollAgents, window.wincmuxPerformance.pollMs(document.hidden));
+    };
+    resetPolling();
+    window.addEventListener("wincmux:performancechange", resetPolling);
+    document.addEventListener("visibilitychange", () => {
+      resetPolling();
+      if (!document.hidden) pollAgents();
+    });
     const activation = await window.wincmux.takeActivation();
     if (activation?.notification_id) await openNotificationById(activation.notification_id, activation.notification);
     if(window.workspaceWindowId){

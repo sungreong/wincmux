@@ -128,17 +128,27 @@ async function run() {
         }
         const folders=await cdp.eval(`(()=>{
           const commands=document.querySelector('.viewer-folder-commands');
-          const summary=commands.querySelector('summary');
           const hidden=commands.closest('[hidden]');
           if(hidden)hidden.hidden=false;
-          summary.click();
           const rect=commands.getBoundingClientRect();
-          const opened=commands.open && rect.width>0 && commands.scrollWidth<=commands.clientWidth+1;
-          summary.click();
+          const search=document.querySelector('#searchForm .search-primary,#viewerSearchForm > .workspace-viewer-search-line');
+          const buttons=[...commands.querySelectorAll('button:not([hidden])'),...search.querySelectorAll('button')];
+          const icons=buttons.every(b=>b.title && b.getAttribute("aria-label") && b.querySelector('svg') &&
+            b.offsetWidth>=32 && b.offsetHeight>=32 && !b.textContent.trim());
+          const input=search.querySelector("input");
+          const fits=rect.width>0 && commands.scrollWidth<=commands.clientWidth+1 && search.scrollWidth<=search.clientWidth+1 &&
+            input.offsetWidth >= Math.min(96,search.clientWidth-1);
+          const toggle=search.querySelector('[data-pane-icon=filter]');
+          const content=document.querySelector('#viewerContentInput,#searchContent');
+          content.value="sample";
+          content.dispatchEvent(new Event("input",{bubbles:true}));
+          const badge=toggle.dataset.count==="1" && toggle.title.includes("1") && !!toggle.querySelector("svg");
+          content.value="";
+          content.dispatchEvent(new Event("input",{bubbles:true}));
           if(hidden)hidden.hidden=true;
-          return {opened,closed:!commands.open,width:rect.width};
+          return {icons,fits,badge,clear:!toggle.dataset.count,width:rect.width,input:input.offsetWidth,buttons:buttons.map(b=>[b.id,b.title,b.offsetWidth,b.offsetHeight])};
         })()`);
-        assert(folders.opened && folders.closed,mode+" "+width+" folder commands "+JSON.stringify(folders));
+        assert(folders.icons && folders.fits && folders.badge && folders.clear,mode+" "+width+" folder commands "+JSON.stringify(folders));
         for(const selector of ['.preview-settings',remote?'#searchOptionsToggle':'#viewerSearchOptionsToggle',remote?'#remoteCopyOptions':'#viewerCopyOptions']){
           await cdp.eval('document.querySelector('+JSON.stringify(selector)+').click()');
           await new Promise(resolve=>setTimeout(resolve,100));

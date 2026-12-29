@@ -61,6 +61,12 @@
 
   const within = (path, base) => !base || path === base || path.startsWith(base + "/");
 
+  // Link parsing already removed line numbers and decoded file URIs.
+  function fallbackFileName(path) {
+    const name = path.replaceAll("\\", "/").replace(/\/+$/, "").split("/").at(-1).trim();
+    return /^(?:\.{1,2}|[a-z]:)$/i.test(name) ? "" : window.wincmuxTerminalLinks.searchName(name);
+  }
+
   // Folders to open and [parent, child] steps from the visible root down to `relative`.
   function planReveal(relative, directory, savedPaths, focus) {
     const savedRoot = savedPaths.filter(base => within(relative, base)).sort((a, b) => b.length - a.length)[0];
@@ -90,5 +96,5 @@
     throw Error(failure);
   }
 
-  window.wincmuxViewerPanel = { setOpen, bindDivider, bindViewerWidth, revealGate, planReveal, renderReveal, within };
+  window.wincmuxViewerPanel = { setOpen, bindDivider, bindViewerWidth, revealGate, planReveal, renderReveal, within, fallbackFileName };
 })();

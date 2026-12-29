@@ -1,6 +1,6 @@
 "use strict";
 window.wincmuxViewerExtensions = (trigger, onChange) => {
-  const names = ["md", "mdx", "txt", "py", "ipynb", "html", "htm", "css", "js", "jsx", "ts", "tsx", "json", "yaml", "yml", "toml", "xml", "csv", "sql", "rs", "go", "java", "rb", "c", "cpp", "h", "sh", "ps1", "log", "ini", "pdf", "doc", "docx", "xlsx", "pptx", "png", "jpg", "jpeg", "gif", "bmp", "svg", "webp"];
+  const names = ["md", "mdx", "txt", "py", "ipynb", "html", "htm", "css", "js", "jsx", "ts", "tsx", "json", "yaml", "yml", "toml", "xml", "csv", "sql", "rs", "go", "java", "rb", "c", "cpp", "h", "sh", "ps1", "log", "ini", "pdf", "doc", "docx", "xlsx", "xls", "xlsm", "tsv", "jsonl", "ndjson", "parquet", "sqlite", "sqlite3", "db", "pptx", "png", "jpg", "jpeg", "gif", "bmp", "svg", "webp"];
   const key = "wincmux.viewer.extensions";
   const selected = new Set((localStorage.getItem(key) || "").split(",").filter(name => names.includes(name)));
   const dialog = document.createElement("dialog");

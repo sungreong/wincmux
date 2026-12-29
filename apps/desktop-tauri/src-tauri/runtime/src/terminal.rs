@@ -11,10 +11,14 @@ use std::{
 };
 
 const HISTORY_BYTES: usize = 600_000;
+// Small PTY reads share one block instead of owning an allocation each.
+const BLOCK_BYTES: usize = 16 * 1024;
 
 #[derive(Default)]
 pub struct History {
     chunks: VecDeque<String>,
+    // Expired bytes still stored at the front of the first block.
+    skip: usize,
     start: usize,
     end: usize,
     read_at: usize,
@@ -38,21 +42,25 @@ impl History {
     pub fn append(&mut self, chunk: &str) -> usize {
         self.replies.push_str(&self.screen.process(chunk));
         self.end += chunk.len();
-        self.chunks.push_back(chunk.into());
+        match self.chunks.back_mut() {
+            Some(last) if last.len() + chunk.len() <= BLOCK_BYTES => {
+                if last.capacity() < last.len() + chunk.len() {
+                    last.reserve_exact(BLOCK_BYTES - last.len());
+                }
+                last.push_str(chunk);
+            }
+            _ => self.chunks.push_back(chunk.into()),
+        }
         let keep_from = self.end.saturating_sub(HISTORY_BYTES);
         while self.start < keep_from {
-            let first = self
-                .chunks
-                .front_mut()
-                .expect("history contains pending bytes");
-            let trim = keep_from - self.start;
-            if trim >= first.len() {
-                self.start += first.len();
+            let first = self.chunks.front().expect("history contains pending bytes");
+            // Advance past expired bytes; moving the block on every read is wasteful.
+            let skip = boundary_after(first, (self.skip + keep_from - self.start).min(first.len()));
+            self.start += skip - self.skip;
+            self.skip = skip;
+            if skip == first.len() {
                 self.chunks.pop_front();
-            } else {
-                let trim = boundary_after(first, trim);
-                self.start += trim;
-                first.drain(..trim);
+                self.skip = 0;
             }
         }
         self.end
@@ -62,7 +70,7 @@ impl History {
         let start = start.clamp(self.start, self.end);
         let end = end.clamp(start, self.end);
         let mut result = String::with_capacity(end - start);
-        let mut offset = self.start;
+        let mut offset = self.start - self.skip;
         let mut consumed = start;
         for chunk in &self.chunks {
             let next = offset + chunk.len();
@@ -126,6 +134,11 @@ pub struct Utf8Decoder(Vec<u8>);
 
 impl Utf8Decoder {
     pub fn push(&mut self, chunk: &[u8]) -> String {
+        if self.0.is_empty() {
+            if let Ok(text) = std::str::from_utf8(chunk) {
+                return text.into();
+            }
+        }
         self.0.extend_from_slice(chunk);
         let mut rest = self.0.as_slice();
         let mut output = String::with_capacity(rest.len());
@@ -357,14 +370,24 @@ impl Spawned {
     }
 }
 
+// Hold one writer lock across the whole paste, including both bracket markers.
+fn write_input(mut writer: impl Write, mut text: &str) -> std::io::Result<()> {
+    const CHUNK: usize = 16 * 1024;
+    while text.len() > CHUNK {
+        let mut end = CHUNK;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        writer.write_all(&text.as_bytes()[..end])?;
+        text = &text[end..];
+    }
+    writer.write_all(text.as_bytes())
+}
+
 impl Terminal {
     pub fn write(&self, text: &str) -> Result<(), String> {
         let mut writer = self.writer.lock().unwrap();
-        writer
-            .as_mut()
-            .ok_or("PTY session not attached")?
-            .write_all(text.as_bytes())
-            .map_err(string_error)
+        write_input(writer.as_mut().ok_or("PTY session not attached")?, text).map_err(string_error)
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<usize, String> {
@@ -435,6 +458,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn long_prompt_writes_one_paste_with_complete_utf8_chunks() {
+        #[derive(Default)]
+        struct Sink(Vec<u8>, usize);
+        impl Write for Sink {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                assert!(bytes.len() <= 16 * 1024 && std::str::from_utf8(bytes).is_ok());
+                self.0.extend_from_slice(bytes);
+                self.1 += 1;
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let text = format!("\x1b[200~{}\x1b[201~\r", "한🧪\n".repeat(131072));
+        let mut sink = Sink::default();
+        write_input(&mut sink, &text).unwrap();
+        assert!(sink.1 > 1);
+        assert_eq!(sink.0, text.as_bytes());
+    }
+
+    #[test]
     fn utf8_decoder_preserves_korean_spaces_and_vt_across_byte_boundaries() {
         let text = "한글  A   가가가 🧪\x1b[31m\r\n";
         let mut decoder = Utf8Decoder::default();
@@ -444,6 +489,58 @@ mod tests {
             .map(|byte| decoder.push(&[*byte]))
             .collect();
         assert_eq!(decoded, text);
+    }
+
+    #[test]
+    fn utf8_decoder_replaces_invalid_bytes_and_resumes_after_a_split() {
+        let mut decoder = Utf8Decoder::default();
+        assert_eq!(decoder.push(b"ok"), "ok");
+        assert_eq!(decoder.push(b"a\xffb\xea"), "a\u{fffd}b");
+        assert_eq!(decoder.push(b"\xb0\x80c"), "가c");
+        assert_eq!(decoder.push(b"done"), "done");
+    }
+
+    #[test]
+    fn small_reads_share_blocks_and_match_the_original_stream() {
+        let mut history = History::default();
+        let mut all = String::new();
+        let pieces = ["a", "가나", "🧪 ", "\r\n", "0123456789"];
+        let check = |history: &History, all: &str| {
+            let start = boundary_after(all, all.len().saturating_sub(HISTORY_BYTES));
+            assert_eq!((history.start, history.end), (start, all.len()));
+            assert!(history.tail(HISTORY_BYTES, Some(0)).0 == all[start..]);
+            for from in [start, start + 1, start + BLOCK_BYTES, all.len() - 7] {
+                let lo = boundary_after(all, from);
+                let hi = boundary_after(all, (from + 5000).min(all.len()));
+                assert!(history.tail(5000, Some(from)) == (all[lo..hi].to_owned(), hi));
+            }
+        };
+        // Fill to the limit, then trim with many tiny reads.
+        let filler = "한글 output\r\n".repeat(700);
+        while all.len() < HISTORY_BYTES {
+            history.append(&filler);
+            all.push_str(&filler);
+        }
+        for index in 0..6000 {
+            let piece = pieces[index % pieces.len()];
+            history.append(piece);
+            all.push_str(piece);
+            if index % 500 == 0 {
+                check(&history, &all);
+            }
+        }
+        check(&history, &all);
+        assert!(history.chunks.len() <= 2 * HISTORY_BYTES / BLOCK_BYTES + 2);
+        assert!(history.skip < history.chunks[0].len());
+        let mut read = String::new();
+        loop {
+            let (part, _) = history.read(4096);
+            if part.is_empty() {
+                break;
+            }
+            read.push_str(&part);
+        }
+        assert!(read == all[history.start..]);
     }
 
     #[test]

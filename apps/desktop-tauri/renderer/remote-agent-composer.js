@@ -67,6 +67,7 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
   const queueBusy = new Set();
   const cancelled = window.wincmuxCancelledInputs({ getEditor: () => input, report, onChange: () => renderQueue() });
   async function send(action) {
+    if (window.wincmuxVoice?.blocked(input)) return;
     if (handedOff || pending || (!input.value.trim() && !attachments?.hasImages())) return;
     const commandMode = commands.mode() === "command";
     if (commandMode && action !== "agent-submit") return;
@@ -77,6 +78,8 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
     const draft = input.value;
     try {
       const text = commands.prepare(attachments ? attachments.prepare(draft) : draft);
+      window.wincmuxAgentCommandInput.checkSize(text);
+      if (message.textContent !== terminalMessage) report("");
       pending = true;
       if (attachments) {
         input.readOnly = true;
@@ -91,7 +94,8 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
       due.value = "";
       due.hidden = true;
     } catch (error) {
-      report(String(error));
+      const reason = String(error?.message ?? error);
+      report(window.wincmuxI18n?.t(reason) ?? reason);
     } finally {
       pending = false;
       if (attachments && !handedOff) {
@@ -217,12 +221,14 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
   expand.title = "Expand input";
   expand.setAttribute("aria-label", expand.title);
   expand.setAttribute("aria-pressed", "false");
+  let dictation;
   const syncMode = () => {
+    dictation?.refresh();
     const commandMode = commands.mode() === "command";
     let label = "전송 / 대기열";
     if (ready !== undefined) label = ready && !items.length ? "전송" : "대기열에 추가";
     if (!due.hidden && due.value) label = "예약 전송";
-    submit.title = submitLabel.textContent = commandMode ? "CLI 명령 실행" : label;
+    updateComposerSubmit(submit, submitLabel, commandMode ? "CLI 명령 실행" : label);
     insert.disabled = toggle.disabled = commandMode;
     if (commandMode) due.hidden = true;
     toggleLabel.textContent = due.hidden ? "후속 입력 예약" : "Hide scheduled time";
@@ -238,6 +244,10 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
   actions.append(submit);
   entry.append(input, actions);
   panel.append(queueDetails, toolbar, commands.panel, due, entry, options, message);
+  dictation = window.wincmuxVoice?.bind({
+    editor: input, bar: toolbarActions, entry, options, key: () => panel,
+    available: () => !handedOff && !pending && commands.mode() === "message"
+  });
   if (imageAdapter) {
     const nodes = document.getElementById("remoteImageControls").content.cloneNode(true);
     toolbarActions.prepend(nodes.querySelector(".terminalImageFiles"), nodes.querySelector(".terminalImageAdd"));
@@ -260,7 +270,7 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
   });
   return {
     panel, state, options,
-    floating: () => ({editor:input,commands,attachments,queue,error:message,label:submitLabel,busy:pending||handedOff,standalone,
+    floating: () => ({editor:input,commands,attachments,queue,error:message,label:submitLabel,busy:pending||handedOff||!!window.wincmuxVoice?.blocked(input),standalone,
       schedule: async time=>{
         const previous=due.value, hidden=due.hidden;
         const date=new Date(time);
@@ -271,6 +281,7 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
       },
       submit: action => send(action==="insert"?"agent-insert":"agent-submit")}),
     handoff() {
+      dictation?.dispose();
       handedOff = true;
       state.remove();
       queueDetails.remove();
@@ -308,6 +319,7 @@ window.wincmuxRemoteComposer = (request, button, provider = "codex", imageAdapte
       terminalMessage = nextMessage;
     },
     close() {
+      dictation?.dispose();
       for (const node of panel.querySelectorAll("input, textarea, button, select")) node.disabled = true;
       state.textContent = "종료됨";
     }

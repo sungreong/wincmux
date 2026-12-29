@@ -12,13 +12,24 @@
 
   const posixRoot = String.raw`\/(?!\/)`;
   const windowsRoot = String.raw`(?:[a-z]:[\\/]|\\\\(?=[^\s\\/?."']))`;
-  function pathPattern(absolute, separator) {
+  // Longest variants first. Only infer a shorter extension after the original path failed.
+  const extensions = "html?|xhtml|mdx?|markdown|txt|log|csv|tsv|json[lc]?|ya?ml|toml|xml|sql|jsx?|tsx?|[mc]js|css|scss|vue|svelte|py[ic]?|rs|java|kt|go|cpp|hpp|cs|sh|ps1|pdf|docx?|xls[xm]?|ndjson|parquet|sqlite3?|db|pptx?|png|jpe?g|webp|svg|gif|zip|gz|mp[34]|wav";
+  const attached = new RegExp(String.raw`\.(${extensions})([a-z가-힣,:;!?，。…“”‘’][^\s./\\]*)?$`, "iu");
+  function searchName(name) {
+    const clean = name.replace(/^(?:(?:file|path|파일|경로)[:：=]|[“‘「『【])+|[”’」』】。，、…]+$/giu, "");
+    return clean.replace(attached, ".$1");
+  }
+
+  function pathPattern(absolute, separator, names = false) {
+    const filename = names ? String.raw`|(?<filename>[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.(?:${extensions})[a-z가-힣]*(?![\p{L}\p{N}_./\\-]))` : "";
     const head = String.raw`(?:${absolute}|(?:\.{1,2}|[\p{L}\p{N}_~-]+)${separator})`;
     const part = String.raw`(?:[^\s<>"'()[\]{}│┃║|\x60]|\[[^\s<>"'\\/\[\]│┃║|\x60]*\])`;
-    return new RegExp(String.raw`(?<fileUri>file:\/\/[^\s<>"'()[\]{}\x60│┃║|]+)|[a-z][a-z\d+.-]*:\/\/[^\s<>"'\x60]+|(?<![^\s([{<>=])(?:"(?<double>${head}[^"]*)"|'(?<single>${head}[^']*)'|\x60(?<code>${head}[^\x60]*)\x60|(?<plain>${head}${part}*)|(?<diagnostic>[\p{L}\p{N}_.-]+\.[a-z][a-z\d]{0,11}:\d{1,8}(?::\d{1,8})?)(?![\p{L}\p{N}:]))`, "giu");
+    return new RegExp(String.raw`(?<fileUri>file:\/\/[^\s<>"'()[\]{}\x60│┃║|]+)|[a-z][a-z\d+.-]*:\/\/[^\s<>"'\x60]+|(?<![^\s([{<>=:：│┃║|“‘「『【])(?:"(?<double>${head}[^"]*)"|'(?<single>${head}[^']*)'|\x60(?<code>${head}[^\x60]*)\x60|(?<plain>${head}${part}*)|(?<diagnostic>[\p{L}\p{N}_.-]+\.[a-z][a-z\d]{0,11}:\d{1,8}(?::\d{1,8})?)(?![\p{L}\p{N}:])${filename})`, "giu");
   }
   const pathText = pathPattern(posixRoot, "/");
   const windowsPathText = pathPattern(windowsRoot, String.raw`[\\/]`);
+  const workspaceText = pathPattern(posixRoot, "/", true);
+  const windowsWorkspaceText = pathPattern(windowsRoot, "[\\\\/]", true);
   const pathLimit = 4096;
   const extensionAtEnd = /\.[a-z][a-z\d_-]{0,15}$/iu;
   const tableBorder = /^[│┃║|]$/u;
@@ -29,12 +40,12 @@
     for (const match of text.matchAll(pattern)) {
       if (match.index < consumed) continue;
       const { double, single, code, plain, diagnostic, fileUri } = match.groups;
-      let path = double ?? single ?? code ?? plain ?? diagnostic ?? fileUri;
+      let path = double ?? single ?? code ?? plain ?? diagnostic ?? fileUri ?? match.groups.filename;
       if (!path) continue;
       const start = match.index + match[0].indexOf(path);
       const rawEnd = match.index + match[0].length;
       let end = start + path.length;
-      if (plain && !extensionAtEnd.test(path) && !/(?:[.,;!?]|:\d+)$/u.test(path)) {
+      if (plain && searchName(path) === path && !extensionAtEnd.test(path) && !/(?:[.,;!?]|:\d+)$/u.test(path)) {
         // A single space can be part of a path. Use a filename suffix as the
         // boundary and leave padding, prose and subsequent paths to the lexer.
         const extra = text.slice(end, start + pathLimit).match(/^(?: [^\s<>"':()[\]{}│┃║|@=!\x60]+)+/u)?.[0];
@@ -243,6 +254,50 @@
     return result;
   }
 
+  // Recompute against the current buffer after reflow. Soft wraps have no separator.
+  // Only a complete Markdown destination can span explicit newlines from a CLI.
+  function wrappedWebLinks(buffer, row, activate, hover, leave) {
+    const current = displayRow(buffer, row);
+    if (!current) return [];
+    const lines = [current];
+    for (const direction of [-1, 1]) {
+      let length = 0, breaks = 0;
+      for (let y = row + direction; y >= 0 && length < 8192; y += direction) {
+        const next = displayRow(buffer, y);
+        if (!next?.text) break;
+        const soft = direction < 0 ? lines[0].wrapped : next.wrapped;
+        if (!soft && ++breaks > 6) break;
+        length += next.text.length;
+        if (direction < 0) lines.unshift(next);
+        else lines.push(next);
+      }
+    }
+    let text = "", offset = 0;
+    for (const line of lines) {
+      if (text && !line.wrapped) text += "\n";
+      if (line === current) offset = text.length;
+      text += line.text;
+    }
+    const results = [];
+    const urls = /\]\((https?:\/\/[^\s<>"'()`|│]+(?:\n[ \t]*[^\s<>"'()`|│]+)+)\)|https?:\/\/[^\s<>"'()`|│]+/giu;
+    for (const match of text.matchAll(urls)) {
+      const raw = match[1] || match[0].replace(/[.,!?:;]+$/u, "");
+      const start = match.index + (match[1] ? 2 : 0) - offset;
+      const end = start + raw.length;
+      if (end <= 0 || start >= current.text.length || (start >= 0 && end <= current.text.length)) continue;
+      const url = raw.replace(/\n[ \t]*/gu, "");
+      try { normalizeUrl(url); } catch { continue; }
+      const segment = current.cells.filter(cell => cell.end > start && cell.start < end && cell.start >= current.indent);
+      if (!segment.length) continue;
+      const last = segment.at(-1);
+      results.push({
+        text: url, activate: event => activate(event, url), hover, leave,
+        range: { start: { x: segment[0].x, y: row + 1 }, end: { x: last.x + last.width - 1, y: row + 1 } }
+      });
+    }
+    return results;
+  }
+
   function absoluteFrom(base, path, windows) {
     const normalized = windows ? base.replaceAll("\\", "/") : base;
     const root = windows ? normalized.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+\/?)/i)?.[0] : "/";
@@ -280,7 +335,7 @@
 
   async function chooseRelative(path, search, t, windows) {
     const suffix = path.replace(/^(?:\.{1,2}\/)+/, "");
-    const name = suffix.split("/").at(-1);
+    const name = searchName(suffix.split("/").at(-1));
     if (!name) throw Error(t("The base folder for this terminal path is unknown."));
     const dialog = document.createElement("dialog");
     dialog.className = "viewer-folder-dialog terminal-path-dialog";
@@ -290,31 +345,52 @@
     const note = document.createElement("p");
     note.textContent = path;
     note.title = path;
+    const form = document.createElement("form");
+    form.className = "viewer-folder-actions";
+    const input = document.createElement("input");
+    input.type = "search";
+    input.required = true;
+    input.value = name;
+    input.setAttribute("aria-label", t("File name search"));
+    const submit = document.createElement("button");
+    submit.textContent = t("Search");
+    form.append(input, submit);
     const choices = document.createElement("div");
     choices.className = "viewer-hidden-list";
     choices.setAttribute("role", "status");
-    choices.textContent = t("Searching for matching paths…");
     const actions = document.createElement("div");
     actions.className = "viewer-folder-actions";
     const cancel = document.createElement("button");
     cancel.textContent = t("Cancel");
     cancel.addEventListener("click", () => dialog.close());
     actions.append(cancel);
-    dialog.append(heading, note, choices, actions);
+    dialog.append(heading, note, form, choices, actions);
     document.body.append(dialog);
     const result = new Promise(resolve => dialog.addEventListener("close", () => {
       dialog.remove();
       resolve(dialog.returnValue);
     }, { once: true }));
-    dialog.showModal();
-    try {
-      const matches = await search(name);
-      if (!dialog.open) return result;
+    let revision = 0;
+    async function lookup(initial) {
+      const query = input.value.trim();
+      const current = ++revision;
+      if (!query) return;
+      choices.textContent = t("Searching for matching paths…");
+      let matches;
+      try {
+        matches = await search(query);
+      } catch (error) {
+        if (dialog.open && current === revision) choices.textContent = error?.message || String(error);
+        return;
+      }
+      if (!dialog.open || current !== revision) return;
       const wanted = windows ? suffix.toLowerCase() : suffix;
-      const paths = [...new Set(matches.paths)].filter(item => {
+      const candidates = [...new Set(matches.paths)];
+      const exact = initial ? candidates.filter(item => {
         const actual = windows ? item.toLowerCase() : item;
         return actual === wanted || actual.endsWith("/" + wanted);
-      });
+      }) : [];
+      const paths = exact.length ? exact : candidates;
       choices.replaceChildren();
       for (const item of paths) {
         const button = document.createElement("button");
@@ -328,16 +404,25 @@
         message.textContent = t(matches.truncated ? "Only part of the workspace could be searched." : "No matching files were found.");
         choices.append(message);
       }
-      choices.querySelector("button")?.focus();
-    } catch (error) {
-      if (dialog.open) dialog.close();
-      throw error;
+      if (paths.length) choices.querySelector("button").focus();
+      else input.select();
     }
+    input.addEventListener("input", () => {
+      revision++;
+      choices.replaceChildren();
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      void lookup(false);
+    });
+    dialog.showModal();
+    void lookup(true);
     return result;
   }
 
   const links = {
     normalizeUrl,
+    searchName,
     open(url) {
       return window.__TAURI__.core.invoke("open_terminal_url", { url });
     },
@@ -393,7 +478,8 @@
           }
           if (base) {
             try {
-              await revealFile(absoluteFrom(base, relative, windows), line);
+              // A failed recorded working directory gets the relative-path chooser below.
+              await revealFile(absoluteFrom(base, relative, windows), line, false);
               return;
             } catch (error) {
               if (error.code !== "outside" && error.code !== "unavailable") throw error;
@@ -413,6 +499,19 @@
         handler: { activate, hover, leave, allowNonHttpProtocols: Boolean(revealFile) },
         attach(term) {
           terminal = term;
+          if (workspace) {
+            let wrapped;
+            term.loadAddon({
+              activate(term) {
+                wrapped = term.registerLinkProvider({
+                  provideLinks(line, callback) {
+                    callback(wrappedWebLinks(term.buffer.active, line - 1, activate, hover, leave));
+                  }
+                });
+              },
+              dispose() { wrapped?.dispose(); }
+            });
+          }
           term.loadAddon(new window.WebLinksAddon.WebLinksAddon(activate, { hover, leave }));
           if (revealFile) {
             let provider;
@@ -434,7 +533,8 @@
                 }
                 provider = terminal.registerLinkProvider({
                   provideLinks(line, callback) {
-                    const pattern = platform === "windows" ? windowsPathText : pathText;
+                    const pattern = windows ? (workspace ? windowsWorkspaceText : windowsPathText)
+                      : (workspace ? workspaceText : pathText);
                     callback(fileLinks(terminal.buffer.active, line - 1, pattern, activateFile, hoverFile, leave));
                   }
                 });

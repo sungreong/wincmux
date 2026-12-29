@@ -35,6 +35,17 @@ import tty
 if '--version' in sys.argv:
     print('2.1.0 (Claude Code fixture)')
     sys.exit()
+if '--help' in sys.argv:
+    print('--resume --fork-session --session-id')
+    sys.exit()
+if '--session-id' in sys.argv and os.path.exists('.test-conversation-id'):
+    import json
+    session = sys.argv[sys.argv.index('--session-id')+1]
+    folder = os.path.expanduser('~/.claude/projects/') + os.getcwd().replace('/', '-')
+    with open(os.path.join(folder,session+'.jsonl'),'w') as output:
+        print(json.dumps(dict(sessionId=session,type='user',cwd=os.getcwd(),message=dict(content='Fresh fixture'))),file=output)
+    with open('.test-conversation-id','w') as output:
+        output.write(session)
 
 tty.setraw(0)
 rule = '─' * 24
@@ -63,7 +74,11 @@ while True:
                 break
             draft = buffer[len(begin):tail].decode()
             buffer = buffer[tail + len(end):]
-            screen(draft.split('\n'))
+            if len(draft.encode()) > 16000:
+                assert draft == '한🧪\n' * 131072, ('missing or repeated input',len(draft.encode()),repr(draft[:12]),repr(draft[-12:]))
+                screen(['[Pasted text: 1 MiB]'])
+            else:
+                screen(draft.split('\n'))
         elif begin.startswith(buffer):
             break
         else:
@@ -81,7 +96,8 @@ while True:
                             header = open(item,'rb').read(12)
                             assert header[:8]==b'\x89PNG\r\n\x1a\n' if item.endswith('.png') else header[8:]==b'WEBP'
                         open('.image-receipt','w').write(draft)
-                    screen([''], 'Accepted ' + str(count) + ': ' + draft.replace('\n', ' | '))
+                    receipt = '1 MiB' if len(draft.encode()) == 1048576 else draft.replace('\n', ' | ')
+                    screen([''], 'Accepted ' + str(count) + ': ' + receipt)
                     draft = None
             buffer = buffer[1:]
 `;
@@ -174,8 +190,13 @@ async function verifyPaths(page, mode) {
   assert.equal(result.focused && result.inView, true);
   assert.deepEqual(result.folders, ['z-folder-with-a-long-name', 'z-folder-with-a-long-name/nested', directory]);
 
+  await clickOutput(page, project + '/missing.md');
+  await until(() => page.eval('document.querySelector("#search").value === "missing.md" && /일치하는 파일이 없습니다|No matching files/.test(document.querySelector("#preview").textContent)'), 'empty filename search');
+  await clickOutput(page, project + '/old/z-report.html입니다');
+  await until(() => page.eval('document.querySelector("#search").value === "z-report.html" && document.querySelector(".viewer-search-hit")?.title === ' + JSON.stringify(file)), 'remote basename candidate');
+  await page.eval('document.querySelector(".viewer-search-hit").click()');
+  await until(() => page.eval(selected(file)), 'open the chosen remote candidate');
   for (const [suffix, message] of [
-    ['/missing.md', '/없거나 접근|does not exist/'],
     ['-wrong/report.html', '/작업공간 밖|outside/'],
     ['/outside/passwd', '/작업공간 밖|outside/'],
     ['/inside-link.html', '/지원하지 않는|does not support/'],
@@ -183,10 +204,7 @@ async function verifyPaths(page, mode) {
   ]) {
     await clickOutput(page, project + suffix);
     await until(() => page.eval(notice(message)), 'notice for ' + suffix);
-    if (suffix === '/missing.md') {
-      await until(() => page.eval('!document.querySelector(".ui-toast:popover-open")'), 'missing path alert expires', 18000);
-      assert.equal(await page.eval('document.querySelector("#notice").hidden'), true, 'expired path error leaves no fixed banner');
-    } else await dismiss();
+    await dismiss();
     assert.equal(await page.eval(selected(file)), true, 'invalid link keeps selected file');
   }
   const toggleFilter = () => page.eval(`
@@ -206,7 +224,7 @@ async function verifyPaths(page, mode) {
   await until(() => page.eval(selected(file)), 'relative remote path selected from the workspace root');
   await clickOutput(page, project + '/' + directory);
   await until(() => page.eval('document.activeElement?.dataset.scope === ' + JSON.stringify(directory)), 'folder selected before choosing a relative file');
-  await clickOutput(page, '../reports/z-report.html');
+  await clickOutput(page, '../old-reports/z-report.html');
   await until(() => page.eval('document.querySelectorAll(".terminal-path-dialog .viewer-hidden-list button").length === 1'), 'remote search shows a candidate for an unknown parent directory')
     .catch(async error => {
       const result = await page.eval(`(() => {
@@ -260,13 +278,11 @@ async function verifyPaths(page, mode) {
         .map(b => b.textContent);
       return { height: rect.height, width: rect.width, overflow: controls.scrollWidth - controls.clientWidth, outside };
     };
-    const closed = measure();
-    controls.querySelector('summary').click();
-    return { closed, open: measure(), title: location.title, folder: location.querySelector('.viewer-path-current')?.textContent };
+    return { toolbar: measure(), title: location.title, folder: location.querySelector('.viewer-path-current')?.textContent };
   })()`);
   assert.equal(bounds.title, project + '/' + directory);
   assert.equal(bounds.folder, 'reports');
-  for (const state of [bounds.closed, bounds.open]) {
+  for (const state of [bounds.toolbar]) {
     assert(state.width >= 130 && state.outside.length === 0, JSON.stringify(state));
     assert.equal(state.overflow, 0);
     assert(state.height < 35, 'long path occupies a single row');
@@ -295,6 +311,47 @@ async function verifyMultilineComposer(page, mode) {
   await until(() => page.eval('Boolean(' + prompt + ')'), 'Claude message composer');
   await until(() => page.eval('[...document.querySelectorAll(".remote-composer-actions button")].some(button => button.textContent === "전송")'),
     'Claude terminal ready to receive a message');
+  if (process.argv.includes('--long-input')) {
+    const send = extra => page.eval(`(() => {
+      const input = ${prompt};
+      input.value = '한🧪\\n'.repeat(131072) + ${JSON.stringify(extra)};
+      input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));
+    })()`);
+    await send('x');
+    await until(() => page.eval(`new TextEncoder().encode(${prompt}.value).length === 1048577 &&
+      ${prompt}.closest('form').querySelector('.remote-composer-message').textContent.includes('1,048,576')`),
+      mode + ' rejected oversize and kept the editor draft');
+    await send('');
+    await until(() => page.eval(`(() => {
+      const term = pathTestTerminal, buffer = term.buffer.active;
+      const lines = Array.from({length:term.rows}, (_,i)=>buffer.getLine(buffer.baseY+i)?.translateToString(true));
+      return lines.some(line=>line?.includes('Accepted 1: 1 MiB')) && !lines.some(line=>line?.includes('Unexpected extra Enter'))
+        && ${prompt}.value === '' && !document.querySelector('.remote-composer-queue').children.length;
+    })()`), mode + ' exact 1 MiB delivery', 30000).catch(async error => {
+      const state = await page.eval(`(() => {
+        const term = pathTestTerminal, buffer = term.buffer.active;
+        return { screen: Array.from({length:term.rows}, (_,i)=>buffer.getLine(buffer.baseY+i)?.translateToString(true)).filter(Boolean),
+          draft: ${prompt}.value.length, message: ${prompt}.closest('form').querySelector('.remote-composer-message').textContent,
+          queue: document.querySelector('.remote-composer-queue').textContent.slice(0,100) };
+      })()`);
+      throw new Error(error.message + ' ' + JSON.stringify(state));
+    });
+    console.log(mode + ' kept the oversized draft and submitted the full UTF-8 payload once.');
+    await page.eval(`(() => {
+      const files = new DataTransfer();
+      const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), c => c.charCodeAt(0));
+      for (const name of ['a.png','b.png']) files.items.add(new File([png],name,{type:'image/png'}));
+      ${prompt}.dispatchEvent(new ClipboardEvent('paste',{clipboardData:files,cancelable:true,bubbles:true}));
+    })()`);
+    const form = prompt + '.closest("form")';
+    const pair = form + '.querySelectorAll(".terminalImages .attachment-preview").length === 2';
+    await until(() => page.eval(pair), mode + ' attached both images');
+    await send('');
+    assert.ok(await page.eval(`${pair} && new TextEncoder().encode(${prompt}.value).length === 1048576 &&
+      ${form}.querySelector('.remote-composer-message').textContent.includes('1,048,576')`),
+      mode + ' kept the draft and both attachments when image references exceeded the limit');
+    return;
+  }
   await page.eval(String.raw`(() => {
     const input = document.querySelector('.pane .remote-composer .composer-entry textarea');
     input.value = '첫 줄\n둘째 줄\n셋째 줄';
@@ -416,6 +473,11 @@ async function run() {
   try {
     docker(['exec', '-i', container, 'sh', '-s', '--', project, directory, file, quoted], setup);
     docker(['exec', '-i', container, 'sh', '-c', 'cat > /usr/local/bin/claude && chmod 755 /usr/local/bin/claude'], claudeFixture);
+    if(process.argv.includes('--data-viewer')){
+      const folder=path.join(temp,'samples');
+      require('./data-viewer-ui.cjs').create(folder);
+      docker(['cp',folder,container+':'+project+'/samples']);
+    }
     const identity = path.join(temp, 'id_ed25519');
     docker(['cp', container + ':/tmp/path-fixture-key', identity]);
     const sshPort = docker(['port', container, '22/tcp']).split(':').at(-1);
@@ -533,7 +595,78 @@ async function run() {
       }
       await openProject(page, mode, container, { host: '127.0.0.1', user: 'root', port: sshPort, identity }, fingerprints);
       assert.equal(await page.eval('document.querySelector(".workspace-start").getClientRects().length'),0);
-      if (process.argv.includes('--images')) {
+      if (process.argv.includes('--data-viewer')) {
+        await require('./data-viewer-ui.cjs').verify(page,mode,name=>clickOutput(page,project+'/samples/'+name));
+      } else if (process.argv.includes('--long-input')) {
+        await verifyMultilineComposer(page, mode);
+      } else if (process.argv.includes('--open-conversations')) {
+        const sessionId = randomUUID();
+        const folder = '/root/.claude/projects/' + project.replaceAll('/', '-');
+        docker(['exec', container, 'mkdir', '-p', folder]);
+        docker(['exec', '-i', container, 'sh', '-c', 'cat > "$1"', 'sh', folder + '/' + sessionId + '.jsonl'],
+          JSON.stringify({ sessionId, type: 'user', cwd: project, message: { content: 'Conversation fixture' } }) + '\n');
+        await page.eval('document.getElementById("remoteConversationBtn").click()');
+        const row = `document.querySelector('#remoteConversationDialog [data-id="${sessionId}"]')`;
+        await until(() => page.eval(`Boolean(${row})`), mode + ' saved conversation listed');
+        const filter = 'document.querySelector("#remoteConversationDialog .conversation-open-filter input")';
+        await page.eval(filter + '.click()');
+        assert.equal(await page.eval(row + ' === null'), true, 'ordinary shell has no active conversation');
+        await page.eval(filter + '.click()');
+        assert.equal(await page.eval(row + '.querySelector(".conversation-resume").disabled'), false);
+        const resumeButton = row + '.querySelector(".conversation-resume")';
+        const dialog = 'document.getElementById("remoteConversationDialog")';
+        const openList = 'document.getElementById("remoteConversationBtn").click()';
+        await page.eval(resumeButton + '.click()');
+        await until(() => page.eval('document.getElementById("remoteHookDialog").open'),mode+' resume prompt');
+        await page.eval('document.getElementById("remoteHookWithout").click()');
+        await until(() => page.eval(`(() => {
+          const term=pathTestTerminal, buffer=term.buffer.active;
+          return !${dialog}.open && Array.from({length:term.rows},(_, i)=>buffer.getLine(buffer.baseY+i)?.translateToString(true))
+            .some(line=>line?.includes("RESUMED " + ${JSON.stringify(sessionId)}));
+        })()`),mode+' exact resumed conversation without hooks',30000);
+        const count = 'document.querySelectorAll(".pane").length';
+        const before = await page.eval(count);
+        const state = expected => until(() => page.eval(
+          `Boolean(${row}?.querySelector(".conversation-open-status") && ${resumeButton}.dataset.openState === "${expected}")`),
+          mode+' conversation state '+expected,15000).catch(async error=>{
+            const state=await page.eval(`({row:${row}?.innerText, panes:[...document.querySelectorAll(".pane")].map(p=>[p.dataset.agent,p.className]), filter:${filter}?.checked})`);
+            throw Error(error.message+" "+JSON.stringify(state));
+          });
+        await page.eval(openList);
+        await state("current");
+        assert.equal(await page.eval(resumeButton+'.disabled'),true);
+        await page.eval(filter+'.click()');
+        await state("current");
+        await page.eval(dialog+'.close()');
+        docker(['exec',container,'touch',project+'/.test-conversation-id']);
+        await page.eval('document.getElementById("newClaude").click()');
+        await until(()=>page.eval('document.getElementById("remoteHookDialog").open'),mode+' fresh agent hook dialog');
+        await page.eval('document.getElementById("remoteHookWithout").click()');
+        let fresh;
+        await until(async()=>{
+          await new Promise(resolve=>setTimeout(resolve,200));
+          fresh=docker(['exec',container,'cat',project+'/.test-conversation-id']);
+          return /^[0-9a-f-]{36}$/.test(fresh);
+        },mode+' fresh conversation assigned ID',15000);
+        assert.notEqual(fresh,sessionId);
+        await page.eval(openList);
+        await until(()=>page.eval(`!!document.querySelector('#remoteConversationDialog [data-id="${fresh}"] [data-open-state="current"]')`),mode+' fresh conversation matched');
+        await page.eval('document.querySelector("#remoteConversationDialog [data-conversation=compact]:not(:checked)")?.click()');
+        await state("other");
+        assert.equal(await page.eval(row+'.querySelector(".conversation-open-state").getClientRects().length>0'),true);
+        if(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR){
+          const clip=await page.eval(`(()=>{const {x,y,width,height}=${row}.getBoundingClientRect();return {x,y,width,height,scale:1}})()`);
+          const shot=await page.request("Page.captureScreenshot",{format:"png",clip});
+          fs.writeFileSync(path.join(process.env.WINCMUX_VIEWER_SCREENSHOT_DIR,mode+"-open-conversation.png"),Buffer.from(shot.data,"base64"));
+        }
+        await page.eval(resumeButton+'.click()');
+        await until(()=>page.eval('!'+dialog+'.open'),mode+' jump to open conversation');
+        await page.eval(openList);
+        await state("current");
+        assert.equal(await page.eval(count),before+1,mode+' jump must not spawn another pane');
+        await page.eval(dialog+'.close()');
+        console.log(mode + ' fresh and resumed IDs, current/other badges, open-only filter and jump without duplication passed');
+      } else if (process.argv.includes('--images')) {
         await require('./remote-images-ui.cjs')(page, mode, project, args => docker(['exec',container,...args]),container,pipe,port,child);
       } else if (process.argv.includes('--task-review')) {
         const current = await page.eval('window.__TAURI__.core.invoke("ssh_workspace",'+JSON.stringify({
@@ -599,13 +732,12 @@ async function run() {
         await until(() => page.eval(`(tab => tab?.title.includes(${JSON.stringify(root)}) && tab.querySelector(".environment-label")?.textContent === ${JSON.stringify(root.split('/').filter(Boolean).at(-1) || root)})(document.querySelector("#environmentTabs [aria-pressed=true]"))`),'separate skill fixture workspace');
         const sidebar = await page.eval(`(() => {
           const panel = document.querySelector("#workspaceSidebar");
-          const input = document.querySelector("#directory").getBoundingClientRect();
+          const heading = document.querySelector("#remoteFoldersTitle").getBoundingClientRect();
           const browse = document.querySelector("#browse").getBoundingClientRect();
-          const submit = document.querySelector("#openTarget").getBoundingClientRect();
           const rows = [...panel.querySelectorAll(".environment-tab > button:first-child")];
           return {
             visible:!panel.hidden,
-            compact:input.width > 80 && [browse, submit].every(button => Math.abs(button.top - input.top) <= 2),
+            compact:heading.right <= browse.left && browse.width >= 32 && Math.abs(browse.top + browse.height/2 - heading.top - heading.height/2) <= 2,
             overflow:panel.scrollWidth - panel.clientWidth,
             folders:rows.map(row => row.querySelector(".environment-label").textContent),
             icons:rows.every(row => Boolean(row.querySelector("svg"))),
@@ -623,7 +755,7 @@ async function run() {
           await page.eval('document.querySelector("#workspaceSidebarToggle").click()');
           assert.equal(await page.eval(`(() => {
             const panel = document.querySelector("#workspaceSidebar");
-            const launch = document.querySelector("#openTarget").getBoundingClientRect();
+            const launch = document.querySelector(".target-tools").getBoundingClientRect();
             return !panel.hidden && panel.scrollWidth === panel.clientWidth &&
               launch.right <= panel.getBoundingClientRect().right;
           })()`), true, 'narrow sidebar keeps the folder controls inside its bounds');

@@ -14,6 +14,17 @@ fn prompt_event(event: &str) -> bool {
     )
 }
 
+/// Sent by the launcher, not by a hook, right before the CLI starts.
+pub const LAUNCH: &str = "Launch";
+
+/// Shell command that reports the conversation ID passed to the CLI.
+pub fn launch_marker(provider: &str, id: &str) -> String {
+    format!(
+        "if [ -n \"${{WINCMUX_HOOK_TOKEN:-}}\" ]; then printf '\\033]7502;%s;{provider};{LAUNCH};;%s\\007' \"$WINCMUX_HOOK_TOKEN\" {}; fi",
+        quote(id)
+    )
+}
+
 pub type HookEvent = (String, Option<String>, Option<String>, Option<bool>);
 
 pub fn with_terminal(token: &str, command: &str) -> String {
@@ -49,10 +60,12 @@ print(kind.encode().hex())"#;
     } else {
         wincmux_runtime::providers::excerpt_field(event)
     };
+    // A resumed or new session must be identifiable before its first prompt.
+    let field = field.or((provider == "claude" && event == "SessionStart").then_some(""));
     let excerpt = field.map(|field| {
         let script = if prompt_event(event) {
             format!(r#"import json,re,sys
-p=json.loads(sys.stdin.buffer.read(1048577))
+p=json.loads(sys.stdin.buffer.read(7*{PROMPT_BYTES}+1))
 v=p.get('{field}')
 i=p.get('session_id') or p.get('conversation_id') or p.get('thread_id') or p.get('thread-id')
 data=v.encode() if isinstance(v,str) and v.strip() else b''
@@ -245,6 +258,15 @@ impl HookStream {
                 };
                 if token == self.token
                     && provider == self.provider
+                    && event == LAUNCH
+                    && hex.is_empty()
+                    && flag.is_none()
+                {
+                    if let Some(id) = id {
+                        events.push((event.into(), None, Some(id.to_string()), None));
+                    }
+                } else if token == self.token
+                    && provider == self.provider
                     && events_for_stream(provider).contains(&event)
                     && (flag.is_none() || prompt.is_some())
                     && parts.next().is_none()
@@ -309,6 +331,34 @@ mod tests {
             .as_str()
             .unwrap()
             .contains(r#""${WINCMUX_HOOK_TTY:-/dev/tty}""#));
+    }
+    #[test]
+    fn launch_marker_and_session_start_carry_the_conversation() {
+        let id = "5aa68522-d211-4803-b291-357338a846ad";
+        assert!(launch_marker("claude", id).contains(&format!("7502;%s;claude;Launch;;%s")));
+        let mut stream = HookStream::new("t".into(), "claude".into());
+        for event in ["Launch", "SessionStart"] {
+            assert_eq!(
+                stream.feed(format!("\x1b]7502;t;claude;{event};;{id}\x07").as_bytes()),
+                vec![(event.into(), None, Some(id.into()), None)]
+            );
+        }
+        for frame in [
+            "wrong;claude;Launch;;",
+            "t;codex;Launch;;",
+            "t;claude;Launch;6869;",
+        ] {
+            assert!(stream
+                .feed(format!("\x1b]7502;{frame}{id}\x07").as_bytes())
+                .is_empty());
+        }
+        assert!(stream
+            .feed(b"\x1b]7502;t;claude;Launch;;bad\x07")
+            .is_empty());
+        let start = |provider| hook_command(provider, "SessionStart")["command"].to_string();
+        assert!(start("claude").contains("session_id"));
+        // Codex asks the user to trust changed hooks again, so its command stays the same.
+        assert!(!start("codex").contains("session_id"));
     }
     #[test]
     fn merge_preserves_other_hooks_and_is_idempotent() {

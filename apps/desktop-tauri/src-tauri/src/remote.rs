@@ -179,6 +179,10 @@ impl Remote {
         let attached = c
             .request("client.attach", json!({"client_id":client_id}))
             .await?;
+        crate::performance::CORE_PID.store(
+            info["pid"].as_u64().unwrap_or_default() as u32,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         *self.client_id.lock().unwrap() = client_id;
         if attached["activation"].is_object() {
             *self.activation.lock().unwrap() = Some(attached["activation"].clone());

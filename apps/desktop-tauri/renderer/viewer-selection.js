@@ -1,6 +1,7 @@
 "use strict";
 
 window.wincmuxViewerSelection = (area, context, bar = document.getElementById("viewerFindBar")) => {
+  area.dataContext = context;
   const events = new AbortController();
   const t = key => window.wincmuxI18n.t(key);
   const controls = document.createElement("div");

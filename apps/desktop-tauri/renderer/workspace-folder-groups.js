@@ -18,8 +18,8 @@ function workspaceFolderNameKey(path) {
   return workspacePathKey(path).split("\\").at(-1) ?? "";
 }
 
-function workspaceFolderEntries(workspaces) {
-  const folders = workspaces.map((workspace) => workspaceFolderNameKey(workspace.path));
+function workspaceFolderEntries(workspaces, pins = new Set()) {
+  const folders = workspaces.map(workspace => pins.has(workspace.id) ? "" : workspaceFolderNameKey(workspace.path));
   const members = new Map();
   for (let index = 0; index < workspaces.length; index += 1) {
     const folder = folders[index];

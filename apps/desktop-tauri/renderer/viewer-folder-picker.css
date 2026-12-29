@@ -15,6 +15,8 @@
 .viewer-folder-actions button { min-width: 58px; padding: 6px 9px; color: #e9f0fa; background: #202c3b; border: 1px solid #526b91; border-radius: 5px; }
 .viewer-folder-actions button:last-child { background: #294f7a; }
 .terminal-path-dialog p { overflow-wrap: anywhere; }
+.terminal-path-dialog form { margin-bottom: 10px; }
+.terminal-path-dialog input[type="search"] { flex: 1; min-width: 0; }
 .terminal-path-dialog .viewer-hidden-list button { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .viewer-hide-menu { position: fixed; inset: auto; margin: 0; padding: 4px; background: #18212e; border: 1px solid #526b91; border-radius: 5px; }
 .viewer-hide-menu button, .viewer-hidden-list button { padding: 5px 9px; color: #e9f0fa; background: #202c3b; border: 1px solid #526b91; border-radius: 4px; white-space: nowrap; }

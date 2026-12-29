@@ -5,6 +5,27 @@
 (() => {
   const margin = 8;
   const gap = 4;
+  const hint = document.createElement("div");
+  hint.className = "viewer-keyboard-hint";
+  hint.hidden = true;
+  hint.setAttribute("aria-hidden", "true");
+  document.body.append(hint);
+  const dismissHint = () => { hint.hidden = true; };
+  document.addEventListener("focusin", event => {
+    dismissHint();
+    const button = event.target.closest(".viewer-folder-commands button, #searchForm .search-primary button, #viewerSearchForm .workspace-viewer-search-line button");
+    if (!button?.matches(":focus-visible") || !button.title) return;
+    const rect = button.getBoundingClientRect();
+    hint.textContent = button.title;
+    hint.hidden = false;
+    hint.style.left = Math.max(margin, Math.min(rect.left, innerWidth - hint.offsetWidth - margin)) + "px";
+    hint.style.top = (rect.top > hint.offsetHeight + margin ? rect.top - hint.offsetHeight - gap : rect.bottom + gap) + "px";
+  });
+  document.addEventListener("focusout", dismissHint);
+  document.addEventListener("pointerdown", dismissHint, true);
+  document.addEventListener("keydown", dismissHint);
+  document.addEventListener("scroll", dismissHint, true);
+  window.addEventListener("resize", dismissHint);
   function track(button, menu, column) {
     let frame;
     function place() {

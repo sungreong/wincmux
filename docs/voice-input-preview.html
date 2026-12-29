@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WinCMux · 음성 입력 시안</title>
+<link rel="stylesheet" href="../apps/desktop-tauri/renderer/design-tokens.css">
+<link rel="stylesheet" href="../apps/desktop-tauri/renderer/settings-navigation.css">
+<style>
+*{box-sizing:border-box}body{background:#0c0f13;color:#e5e9ef;font:14px/1.6 'Segoe UI',sans-serif;margin:0;word-break:keep-all;overflow-wrap:anywhere}
+header,footer,.row,.bar{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+body>header{padding:9px 16px;background:#171a1f;border-bottom:1px solid #303640}
+main{max-width:840px;margin:8vh auto;padding:12px}article,dialog{background:#171a1f;border:1px solid #515d6d;border-radius:12px;color:inherit;padding:18px}
+dialog{margin:auto;width:min(440px,94vw)}dialog::backdrop{background:#050709bb}
+button,select,input,textarea{font:inherit;color:inherit;background:#1d2127;border:1px solid #414b58;padding:5px 11px;border-radius:6px;max-width:100%;min-height:34px}
+button{cursor:pointer}button:hover{background:#282d35;border-color:#9ab9df}button:disabled{cursor:default;opacity:.5}
+:focus-visible{outline:2px solid #9ab9df;outline-offset:2px}
+.primary,.primary:hover{background:#9ab9df;color:#101923;font-weight:600}
+small,p,.muted{display:block;color:#a9b1bd;font-size:13px;margin:4px 0}h3,h4{margin:0}h4{font-size:13px;color:#9ab9df;margin-top:19px}
+.row{padding:13px 0;border-bottom:1px solid #303640}.row>div:first-child{flex:1 1 195px}
+.bar{justify-content:flex-start;gap:6px}.danger{color:#ecabab}#led{color:#a1c5ac}
+footer{margin-top:20px}textarea{display:block;background:#111418;resize:vertical;width:100%;min-height:120px;padding:12px;margin:14px 0 8px;font-size:16px}
+#live{padding:10px;color:#bad0eb;border-left:2px solid #9ab9df;margin-bottom:12px;background:#111922}
+[hidden]{display:none!important}.switch{border-radius:30px;padding:3px;width:46px;min-height:24px;background:#454f5d}
+.switch:before{content:'';display:block;background:white;border-radius:50%;width:16px;height:16px}
+.switch[aria-checked=true]{background:#9ab9df}.switch[aria-checked=true]:before{margin-left:auto;background:#101923}
+#mic svg{vertical-align:middle;width:18px;height:18px;margin-right:6px}#notice{font-size:12px;color:#ddc08b}
+#terminalRendererDialog.settings-hub .settings-tab{width:100%}
+#terminalRendererDialog.settings-hub .settings-tab:disabled{opacity:.65}
+#terminalRendererDialog.settings-hub .settings-tab[aria-selected=true]{background:#233145;color:#9ab9df}
+#terminalRendererDialog.settings-hub{margin:auto}#terminalRendererDialog.settings-hub .settings-header{flex-wrap:nowrap}
+progress{width:100%;accent-color:#9ab9df}#skill{white-space:pre-line;color:#bad0eb}
+@media(max-width:680px){.settings-sidebar .settings-tabs{width:100%}.settings-tab:disabled{display:none!important}main{margin:12px auto}}
+@media(max-width:480px){#mic{padding:6px;width:34px}#mic svg{margin:0}#verb{display:none}article{padding:10px}footer,.bar{gap:4px}}
+</style>
+<header><strong>WinCMux</strong><span id="notice">시안 · 마이크, 다운로드, 전송은 예시로 동작합니다</span><button id="settings">화면 설정</button></header>
+<main>
+<article>
+<header><div class="bar"><select id="env" aria-label="입력 대상"><option>로컬 · Claude</option><option>SSH · Codex</option><option>Docker · Cursor</option></select>일반 메시지</div>
+<button id="options">입력 옵션 › 음성 입력</button></header>
+<textarea id="draft" aria-label="메시지 초안" placeholder="질문을 입력하세요"></textarea>
+<div id="live" hidden></div>
+<footer><div class="bar"><button id="mic" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/></svg><span id="verb"></span></button><button id="cancel" hidden>취소 · Esc</button></div><button class="primary" id="send">전송</button></footer>
+<p role="status" id="feedback"></p></article>
+<p>시안에서 마이크를 누르면 예시 질문이 한 구절씩 나타납니다. 대상마다 초안을 따로 유지합니다.</p>
+</main>
+<dialog class="settings-hub" id="terminalRendererDialog" aria-labelledby="heading">
+<header class="settings-header"><h2 id="heading">화면 설정</h2><button aria-label="닫기" title="닫기" id="terminalRendererClose">✕</button></header>
+<div class="settings-sidebar"><div class="settings-tabs"><button disabled class="settings-tab">일반</button><button disabled class="settings-tab">터미널</button><button disabled class="settings-tab">워크스페이스 모양</button><button class="settings-tab" aria-selected="true" id="voice">음성 입력</button></div></div>
+<div class="settings-pages"><section class="settings-page">
+<h3 class="settings-heading">음성 입력</h3>
+<p id="notice2">동작 미리보기 · 실제 모델이나 마이크를 사용하지 않습니다.</p>
+<div class="row"><div><strong>음성 입력 사용</strong><small id="hint"></small></div><button class="switch" id="toggle" role="switch" aria-label="음성 입력 사용" aria-checked="false"></button></div>
+<h4>이 PC의 모델</h4>
+<div class="row"><div><strong>TinyASR · 한국어</strong><small>36 MiB · CPU · GPL-3.0</small><small id="led" role="status"></small></div>
+<div class="bar"><button id="install">다운로드하고 켜기</button><button id="unload">메모리에서 내리기</button><button id="remove" class="danger">모델 파일 삭제</button></div>
+<progress id="progress" max="100" hidden aria-label="다운로드 진행률"></progress></div>
+<div class="row"><div><strong>메모리 자동 해제</strong><small>마지막 받아쓰기가 끝난 뒤 모델을 내립니다.</small></div><select id="delay" aria-label="메모리 자동 해제"><option value="0">즉시</option><option value="5" selected>5분 후</option><option value="15">15분 후</option></select></div>
+<h4>받아쓰기</h4>
+<div class="row"><div><strong>마이크</strong><small>시작을 누를 때만 마이크를 사용합니다.</small></div><select aria-label="마이크"><option>Windows 기본 장치</option><option>헤드셋 마이크 (예시)</option></select></div>
+<div class="row"><div><strong>관리 스킬</strong><small>상태와 오류만 조회합니다. 음성과 초안은 공개하지 않습니다.</small></div><button id="inspect">상태 조회 예시</button></div>
+<p id="skill" role="status"></p>
+<footer><small>로컬 · SSH · Docker 공통 설정</small><button class="primary" id="back">입력창으로 돌아가기</button></footer>
+</section></div></dialog>
+<dialog id="confirmDelete" aria-labelledby="question"><h3 id="question">한국어 모델 파일을 삭제할까요?</h3><p>음성 입력이 꺼집니다. 다시 사용하려면 36 MiB를 내려받아야 합니다. 작성한 초안은 유지됩니다.</p><footer><button autofocus id="keep">취소</button><button class="danger" id="erase">모델 파일 삭제</button></footer></dialog>
+<script>
+const $=id=>document.getElementById(id)
+const panel=$('terminalRendererDialog'),draft=$('draft'),del=$('confirmDelete')
+let installed=false,on=false,loaded=false,recording=false,download,ticker,idle,partial='',target=0,start=0
+const drafts=['','','']
+function draw(){
+ $('toggle').setAttribute('aria-checked',String(on))
+ $('toggle').disabled=!!download
+ $('hint').textContent=recording?'끄면 이번 받아쓰기를 취소합니다. 기존 초안은 남습니다.':on?'일반 메시지 입력창에서 마이크를 누르세요.':installed?'꺼져 있습니다. 모델 파일은 이 PC에 남아 있습니다.':'켜려면 한국어 모델을 먼저 내려받으세요.'
+ $('led').textContent=download?'다운로드 중':!installed?'설치 안 됨':recording?'듣는 중':loaded?'메모리에 로드됨':'설치됨 · 메모리 사용 안 함'
+ $('install').hidden=installed
+ $('install').textContent=download?'다운로드 취소':'다운로드하고 켜기'
+ $('progress').hidden=!download
+ $('remove').hidden=!installed
+ $('remove').disabled=recording
+ $('unload').hidden=!loaded
+ $('unload').disabled=recording
+ $('mic').hidden=!on
+ $('cancel').hidden=$('live').hidden=!recording
+ $('verb').textContent=recording?'중지하고 초안에 추가':'받아쓰기 시작'
+ $('mic').title=$('verb').textContent
+ $('mic').setAttribute('aria-label',$('verb').textContent)
+ $('mic').setAttribute('aria-pressed',String(recording))
+ $('send').disabled=recording||!draft.value.trim()
+ draft.readOnly=recording
+ $('skill').textContent=''
+}
+function schedule(){
+ clearTimeout(idle)
+ if(!loaded||recording)return
+ const ms=Number($('delay').value)*60000
+ if(ms)idle=setTimeout(()=>{loaded=false;draw()},ms)
+ else{loaded=false;draw()}
+}
+function stop(commit){
+ if(!recording)return
+ clearInterval(ticker)
+ recording=false
+ if(commit)draft.setRangeText(partial,start,start,'end')
+ $('feedback').textContent=commit?'초안에 추가했습니다. 내용을 확인하고 직접 전송하세요.':'이번 받아쓰기를 취소했습니다.'
+ schedule()
+ draw()
+ if(!panel.open)draft.focus()
+}
+$('mic').onclick=()=>{
+ if(recording)return stop(true)
+ clearTimeout(idle)
+ loaded=recording=true
+ start=draft.selectionEnd
+ const words='그룹 삭제 확인창이 중앙에 뜨는지 작은 창에서도 확인해 줘.'.split(' ')
+ partial=words.shift()
+ $('feedback').textContent='듣는 중 · 전송하려면 먼저 받아쓰기를 중지하세요.'
+ $('live').textContent=partial
+ ticker=setInterval(()=>{
+   partial+=' '+words.shift()
+   $('live').textContent=partial
+   if(!words.length)clearInterval(ticker)
+ },420)
+ draw()
+}
+$('cancel').onclick=()=>stop(false)
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!e.isComposing&&!panel.open&&!del.open&&recording){e.preventDefault();stop(false)}
+})
+$('env').onchange=()=>{
+ stop(false)
+ drafts[target]=draft.value
+ target=$('env').selectedIndex
+ draft.value=drafts[target]
+ $('feedback').textContent='입력 대상을 변경했습니다.'
+ draw()
+}
+draft.oninput=draw
+$('send').onclick=()=>{$('feedback').textContent='시안에서는 메시지를 보내지 않습니다.'}
+$('install').onclick=()=>{
+ if(download){clearInterval(download);download=null;draw();return}
+ $('progress').value=0
+ download=setInterval(()=>{
+   $('progress').value+=5
+   if($('progress').value>=100){
+     clearInterval(download);download=null
+     installed=on=true
+     draw()
+     if(panel.open)$('back').focus()
+   }
+ },90)
+ draw()
+}
+$('toggle').onclick=()=>{
+ if(!installed){$('install').focus();return}
+ if(on){stop(false);loaded=false;clearTimeout(idle)}
+ on=!on
+ draw()
+}
+$('unload').onclick=()=>{clearTimeout(idle);loaded=false;draw();$('toggle').focus()}
+$('delay').onchange=schedule
+$('remove').onclick=()=>del.showModal()
+$('keep').onclick=()=>del.close()
+$('erase').onclick=()=>{
+ clearTimeout(idle)
+ installed=loaded=on=false
+ del.close()
+ draw()
+ $('install').focus()
+}
+$('inspect').onclick=()=>{$('skill').textContent='음성 입력 '+(on?'켜짐':'꺼짐')+' · 한국어 · '+$('led').textContent}
+$('back').onclick=$('terminalRendererClose').onclick=()=>panel.close()
+panel.onclose=()=>{if(recording)$('mic').focus();else draft.focus()}
+$('settings').onclick=$('options').onclick=()=>{panel.showModal();$('voice').focus()}
+$('voice').onclick=()=>$(installed?'toggle':'install').focus()
+draw()
+$('settings').click()
+</script></html>

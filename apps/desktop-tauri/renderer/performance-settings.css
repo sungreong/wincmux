@@ -1,0 +1,40 @@
+.resource-settings {
+  color: var(--text-primary);
+  font-size: var(--type-label, 12px);
+  overflow-wrap: anywhere;
+}
+.resource-settings dl {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  background: var(--surface-terminal);
+  margin: 0;
+  padding: 12px 8px;
+  border-radius: 8px;
+  text-align: center;
+}
+.resource-settings dd {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin: 5px 0 0;
+}
+.resource-settings dt, .resource-settings p {
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.resource-settings p { margin: 6px 0 14px; }
+.resource-settings label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+  min-height: 38px;
+}
+.resource-settings select {
+  max-width: 100%;
+  font: inherit;
+  min-width: 104px;
+  min-height: 30px;
+}
+.resource-settings input { width: 16px; height: 16px; margin: 0; }

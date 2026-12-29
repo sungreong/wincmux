@@ -82,6 +82,17 @@ async function run() {
         const pane = window.probePane;
         pane.style.width = width + "px";
         const form = pane.querySelector(".agent-composer-form");
+        const editor = form.querySelector(".composer-entry textarea");
+        const live = form.querySelector(".voice-live");
+        const send = form.querySelector(".composer-submit");
+        if (!live || !send.title || !send.getAttribute("aria-label")) return {width,lang,missing:"voice or send label"};
+        const bounds = () => JSON.stringify([form, editor, send].map(el => el.getBoundingClientRect()));
+        const original = bounds();
+        live.querySelector("strong").textContent = "한글 dictation ".repeat(100);
+        live.hidden = false;
+        const stable = bounds() === original;
+        live.hidden = true;
+        if (!stable || bounds() !== original) return {width,lang,voice:"geometry changed"};
         const box = pane.getBoundingClientRect();
         const controls = [...pane.querySelectorAll(".composer-submit,.composer-toolbar-actions button:not([hidden]),.agent-input-modes button,.remote-composer-item button,.pane-followup-queue-row button")];
         const bad = controls.filter(b=>{

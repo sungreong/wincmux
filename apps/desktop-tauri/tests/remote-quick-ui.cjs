@@ -16,7 +16,7 @@ module.exports = async function verify({docker,click,wait,ev,local,recreate}) {
     await click("dockerAttach");
     await wait('!!document.querySelector(".docker-choice")',"container choice");
     await click("dockerCancel");
-    await ev('(()=>{const c=document.querySelector("#container");c.value="a".repeat(64);c.dispatchEvent(new Event("change"));document.querySelector("#directory").value="/tmp";document.querySelector("#openTarget").click()})()');
+    await ev('(()=>{const c=document.querySelector("#container");c.value="a".repeat(64);c.dispatchEvent(new Event("change"));document.querySelector("#directory").value="/tmp";document.querySelector("#targetForm").requestSubmit()})()');
     await wait('document.querySelector("#workspaceContext").textContent.includes("quick-test") && !document.querySelector("#newTerminal").disabled',"nested shell");
   }
   if(nested) await attachNested();

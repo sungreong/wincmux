@@ -10,13 +10,27 @@ pub fn list(
 ) -> Result<Value> {
     let items = store::rows(
         db,
-        "SELECT * FROM agent_followups
+        "SELECT id,workspace_id,session_id,provider,agent_id,anchor_pid,anchor_started,
+           CASE WHEN length(CAST(prompt AS BLOB)) > 32768 THEN substr(prompt,1,140) || '…' ELSE prompt END AS prompt,
+           length(CAST(prompt AS BLOB)) > 32768 AS prompt_truncated,
+           due_at,status,claim_at,result,created_at,updated_at,delivery_mode,completion_after
+         FROM agent_followups
          WHERE (?1 IS NULL OR workspace_id=?1) AND (?2 IS NULL OR session_id=?2)
          AND (?3=0 OR status IN ('pending','paused','claimed','failed'))
          ORDER BY created_at DESC,rowid DESC LIMIT 100",
         params![workspace, session, queue_only],
     )?;
     Ok(json!({"items":items}))
+}
+
+pub fn original(db: &Connection, session: &str, id: &str) -> Result<Value> {
+    store::rows(
+        db,
+        "SELECT prompt FROM agent_followups WHERE session_id=? AND id=?",
+        [session, id],
+    )?
+    .pop()
+    .ok_or_else(|| "follow-up disappeared".into())
 }
 
 pub fn schedule(
@@ -35,14 +49,9 @@ pub fn schedule(
     if !matches!(delivery_mode, "at_time" | "after_completion" | "when_ready") {
         return Err("invalid follow-up delivery mode".into());
     }
-    if prompt.trim().is_empty()
-        || prompt.len() > 16_000
-        || prompt
-            .chars()
-            .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
-        || matches!(prompt.trim_start().chars().next(), Some('!' | '/'))
-    {
-        return Err("follow-up prompt must be plain text, cannot start with ! or /, and must be at most 16000 bytes".into());
+    crate::input_history::validate_prompt(prompt)?;
+    if matches!(prompt.trim_start().chars().next(), Some('!' | '/')) {
+        return Err("A queued message cannot start with ! or /.".into());
     }
     if due_at < now || due_at > now + 366 * 24 * 3600 {
         return Err("follow-up time is out of range".into());
@@ -209,6 +218,37 @@ pub fn fail_agent(db: &Connection, sid: &str, now: i64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_prompt_is_previewed_but_sent_and_restored_in_full() -> Result<()> {
+        let db = store::open(std::path::Path::new(":memory:"))?;
+        let prompt = "한🧪\n".repeat(131072);
+        let enqueue = |text: &str| {
+            schedule(
+                &db,
+                "s",
+                "w",
+                "terminal",
+                "a",
+                (1, 1),
+                text,
+                1,
+                1,
+                "when_ready",
+                0,
+            )
+        };
+        let saved = enqueue(&prompt)?;
+        let id = saved["id"].as_str().unwrap();
+        assert!(enqueue(&format!("{prompt}a")).is_err());
+        let listing = list(&db, None, Some("s"), true)?;
+        assert!(listing.to_string().len() < 2048);
+        assert_eq!(listing["items"][0]["prompt_truncated"], 1);
+        assert_eq!(original(&db, "s", id)?["prompt"], prompt);
+        assert!(original(&db, "other", id).is_err());
+        assert_eq!(due(&db, 1)?[0]["prompt"], prompt);
+        Ok(())
+    }
 
     #[test]
     fn due_keeps_fifo_when_a_composer_becomes_ready_mid_batch() -> Result<()> {

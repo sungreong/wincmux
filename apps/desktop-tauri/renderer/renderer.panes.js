@@ -2562,11 +2562,13 @@ function isTerminalPromptShortcut(ev) {
 
 function terminalPromptPayload(text, preserveLineBreaks, bracketedPasteMode) {
   const value = text.replace(/\r\n?/g, "\n");
+  window.wincmuxAgentCommandInput.checkSize(value);
   if (/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(value)) {
     throw new Error("입력에 터미널 제어 문자가 포함되어 있습니다.");
   }
   if (!preserveLineBreaks) {
-    return value.replace(/[\n\t]+/g, " ");
+    const single = value.replace(/[\n\t]+/g, " ");
+    return bracketedPasteMode && single.length >= 4096 ? `\x1b[200~${single}\x1b[201~` : single;
   }
   if (!bracketedPasteMode) {
     throw new Error("이 세션은 여러 줄 붙여넣기를 지원하지 않습니다. 한 줄로 편집하거나 복사해 두세요.");
@@ -2697,6 +2699,13 @@ function bindTerminalPrompt() {
   let composing = false;
   let writing = false;
   let requesting = false;
+  const dictation = window.wincmuxVoice?.bind({
+    editor, options, bar: toolbar.querySelector(".composer-toolbar-actions"), entry: editor.parentElement,
+    key: () => target?.view.sessionId === target?.sessionId ? target : null,
+    available: () => !!target && !target.view.detached && !isLocalShellView(target.view) &&
+      !writing && !requesting && !composing && commandInput.mode() === "message"
+  });
+  commandInput.panel.addEventListener("agentmodechange", () => dictation?.refresh());
 
   const showError = (message) => {
     error.textContent = message;
@@ -2713,7 +2722,8 @@ function bindTerminalPrompt() {
     let label = "전송 / 대기열";
     if (queued || agent?.state === "working") label = "대기열에 추가";
     else if (agent?.terminal_ready === true) label = agent.terminal_prompt_empty ? "전송" : "대기열에 추가";
-    sendLabel.textContent = commandInput.mode() === "command" ? "CLI 명령 실행" : (editor.value.trim() || attachments.hasImages()) ? label : "터미널 제출";
+    const action = commandInput.mode() === "command" ? "CLI 명령 실행" : (editor.value.trim() || attachments.hasImages()) ? label : "터미널 제출";
+    updateComposerSubmit(send, sendLabel, action);
   };
   waiting.addEventListener("queuechange", updateSendLabel);
   const updateInsertActions = () => {
@@ -2774,6 +2784,7 @@ function bindTerminalPrompt() {
     const ready = Boolean(view?.sessionId && !view.detached && isPaneViewAttached(view));
     editor.disabled = insert.disabled = insertSingleLine.disabled = expand.disabled = send.disabled = followup.disabled = optionsButton.disabled = !ready;
     renderTarget(view, ready);
+    dictation?.refresh();
     if (form.parentElement !== composer) composer.appendChild(form);
     window.wincmuxFollowups?.bindComposer(view?.paneId, view?.sessionId);
     if (changed || moved) { attachments.render(); updateInsertActions(); }
@@ -2835,6 +2846,7 @@ function bindTerminalPrompt() {
   input.install(form,options);
   expand.addEventListener("click", open);
   followup.addEventListener("click", () => {
+    if (window.wincmuxVoice?.blocked(editor)) return;
     const view = state.paneViews.get(state.selectedPaneId);
     if (!view?.sessionId || view.detached || !isPaneViewAttached(view)) return;
     options.hidePopover();
@@ -2880,6 +2892,7 @@ function bindTerminalPrompt() {
     else if (target && !editor.disabled) editor.focus();
   });
   async function submitPrompt(submitter, dueAt) {
+    if (window.wincmuxVoice?.blocked(editor)) return;
     const shouldSubmit = !submitter || submitter === send;
     if (!target || writing || requesting || composing || (!editor.value && !attachments.hasImages() && !shouldSubmit)) return;
     options.hidePopover();
@@ -3053,7 +3066,7 @@ function bindTerminalPrompt() {
       const key=keyFor(view);
       if(shell) return meta.shellComposer.sessionId===view.sessionId ? {key,info,...meta.shellComposer.floating()} : null;
       if(target?.view!==view || target.sessionId!==view.sessionId)return null;
-      return {key,info,editor,commands:commandInput,attachments,error,label:sendLabel,busy:writing||requesting||composing,
+      return {key,info,editor,commands:commandInput,attachments,error,label:sendLabel,busy:writing||requesting||composing||!!window.wincmuxVoice?.blocked(editor),
         standalone:requestProvider ? standalone : null,
         queue:waiting.dataset.sessionId===view.sessionId ? waiting : null,
         schedule:time=>submitPrompt(send,time),
@@ -3755,7 +3768,7 @@ function createPaneView(paneId, host) {
       setStatus(`링크를 열지 못했습니다: ${error?.message ?? error}`, true);
       window.wincmuxToast.linkError(error);
     },
-    (path, line) => window.wincmuxWorkspaceViewer.revealPath(path, workspaceId, line),
+    (path, line, searchMissing) => window.wincmuxWorkspaceViewer.revealPath(path, workspaceId, line, searchMissing),
     "windows",
     {
       root: () => selectedWorkspace()?.id === workspaceId ? selectedWorkspace().path : null,

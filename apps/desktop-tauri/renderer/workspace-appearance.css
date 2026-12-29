@@ -75,7 +75,26 @@
 .wa-row[data-look=H] {--wa-title:var(--wa-ink)}
 .wa-row[data-look=H]:is(.active,:has(>button:first-child[aria-pressed=true])) :is(.wa-text,.environment-label) {background:var(--wa-fill);padding:2px 5px;border-radius:min(var(--wa-radius),5px)}
 .wa-row[data-look=I] {--wa-bg:color-mix(in srgb,var(--wa-light) calc(64% + var(--wa-strength)),white);--wa-title:#101923}
-:is(#workspaceList,#environmentTabs) .wa-row[data-look=I]:is(.active,:has(>button:first-child[aria-pressed=true])) :is(.ws-path,.environment-location,.ws-index,.ws-favorite-btn,.ws-actions-toggle,.icon-control,.wa-folder) {color:#303945}
+/* Keep the light selection and its interactive children on the same palette. */
+:is(#workspaceList,#environmentTabs,.wa-form) .wa-row[data-look=I]:is(.active,:has(>button:first-child[aria-pressed=true])) {
+  --text-primary:var(--wa-title);
+  --text-secondary:#303945;
+  --text-tertiary:var(--text-secondary);
+  --accent:#144571;
+  --accent-hover:#103659;
+  --warning:#644200;
+  --success:#125334;
+  --danger:#86182a;
+  --surface-hover:rgb(16 25 35 / 9%);
+  --surface-selected:rgb(16 25 35 / 14%);
+  --accent-surface:var(--surface-selected);
+  --success-surface:rgb(18 83 52 / 10%);
+  --warning-surface:rgb(100 66 0 / 10%);
+  --danger-surface:rgb(134 24 42 / 10%);
+  --surface-input:white;
+  --focus-ring:2px solid var(--accent);
+  color:var(--text-primary);
+}
 @media(forced-colors:active){.wa-row.active,.wa-row:has(>button:first-child[aria-pressed=true]),.wa-option[aria-pressed=true],.wa-swatch[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}}
 
 :is(#workspaceList,#environmentTabs,.wa-form) .wa-row[data-custom-classic]:is(.active,:has(>button:first-child[aria-pressed=true])) {

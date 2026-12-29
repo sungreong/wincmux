@@ -42,10 +42,45 @@ window.wincmuxConversationControls = ({dialog, list, info, search, provider, fro
     const value = bytes / (unit === 'KiB' ? 1024 : 1024 * 1024);
     return `${new Intl.NumberFormat(window.wincmuxI18n?.language === 'ko' ? 'ko-KR' : 'en-US', { maximumFractionDigits: 1 }).format(value)} ${unit}`;
   }
-  function pageItems(items) {
+  const t = key => window.wincmuxI18n.t(key);
+  const scope = dialog.id || 'conversation';
+  const element = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  };
+  let openOnly = null, openOnlyText = null;
+  // Created on first use so callers that pass no open panes keep the original filters.
+  function ensureOpenFilter() {
+    const text = t('Open conversations only');
+    if (openOnly) {
+      if (openOnlyText.textContent !== text) openOnlyText.textContent = text;
+      return;
+    }
+    const label = element('label', 'conversation-open-filter');
+    openOnly = element('input');
+    openOnly.type = 'checkbox';
+    openOnly.id = `${scope}OpenOnly`;
+    openOnly.dataset.conversation = 'open-only';
+    openOnly.checked = false;
+    if (list.id) openOnly.setAttribute('aria-controls', list.id);
+    openOnlyText = element('span', '', text);
+    label.append(openOnly, openOnlyText);
+    const anchor = favoritesOnly.closest?.('label');
+    if (anchor?.parentNode) anchor.after(label);
+    else (dialog.querySelector('.conversation-filters') || dialog).append(label);
+    openOnly.addEventListener('change', filterChanged);
+    // Callers reset their own filters when the dialog opens; this one matches that.
+    dialog.addEventListener('close', () => { if (!dialog.open) openOnly.checked = false; });
+  }
+  function pageItems(items, openPanes) {
     let page = getPage();
     const query = search.value.trim().toLowerCase();
-    const visible = items.filter(item => (!provider.value || item.provider === provider.value)
+    if (openPanes) ensureOpenFilter();
+    const onlyOpen = Boolean(openOnly?.checked);
+    const visible = items.filter(item => (!onlyOpen || Boolean(openPanes?.get(itemKey(item))))
+      && (!provider.value || item.provider === provider.value)
       && `${item.title} ${item.id} ${item.cwd}`.toLowerCase().includes(query)
       && (view.value === 'all' || marked(item, 'hidden') === (view.value === 'hidden'))
       && (!favoritesOnly.checked || marked(item, 'favorite'))
@@ -132,5 +167,33 @@ window.wincmuxConversationControls = ({dialog, list, info, search, provider, fro
     }
     return false;
   }
-  return { pageItems, formatBytes, captureFocus, restoreFocus };
+  let openSequence = 0;
+  function decorateOpen(row, details, button, entry) {
+    if (!entry) return;
+    const id = `${scope}-open-${++openSequence}`;
+    const { current } = entry;
+    row.className += current ? ' conversation-open conversation-current' : ' conversation-open';
+    if (current) row.setAttribute('aria-current', 'true');
+    const status = element('span', 'conversation-open-status');
+    status.id = id;
+    status.append(element('span', 'conversation-open-state', t(current ? 'Already open in this terminal' : 'Already open in another terminal')));
+    // Flex drops whitespace-only text visually but keeps the words apart for screen readers.
+    if (entry.working) status.append(' ', element('span', 'conversation-open-working', t('Working')));
+    const location = typeof entry.location === 'string' ? entry.location.trim() : '';
+    if (location) {
+      const place = element('span', 'conversation-open-location', location);
+      place.title = location;
+      place.setAttribute('data-i18n-ignore', '');
+      status.append(' ', place);
+    }
+    const heading = details.querySelector('.conversation-title');
+    heading.id = id + '-title';
+    heading.after(status);
+    button.textContent = t(current ? 'Current conversation' : 'Go to terminal');
+    button.dataset.openState = current ? 'current' : 'other';
+    button.disabled = current || button.disabled;
+    button.title = '';
+    button.setAttribute('aria-describedby', `${heading.id} ${status.id}`);
+  }
+  return { pageItems, decorateOpen, formatBytes, captureFocus, restoreFocus };
 };

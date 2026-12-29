@@ -133,6 +133,8 @@ pub struct Conversation {
     work_request: Option<String>,
     hook_provider: Option<String>,
     conversation_id: Option<Uuid>,
+    // Conversation the launched CLI was told to open, until a hook or a switch supersedes it.
+    launched: Option<(String, Uuid)>,
     hook_agent_id: Option<String>,
     hook_event: Option<String>,
     hook_turn_id: Option<String>,
@@ -200,7 +202,35 @@ impl Conversation {
         self.source == "hook" && matches!(self.state, "done" | "idle" | "error")
     }
 
+    /// The launcher started `provider` with this exact conversation ID.
+    pub fn bind_launch(&mut self, provider: &str, id: &str) {
+        if self.hook_count == 0 {
+            self.launched = Uuid::parse_str(id).ok().map(|id| (provider.to_owned(), id));
+            self.changed = true;
+        }
+    }
+
+    /// The CLI may have moved to a conversation nobody has reported yet.
+    pub fn forget_launch(&mut self) {
+        self.changed |= self.launched.take().is_some();
+    }
+
+    pub fn has_launch(&self) -> bool {
+        self.launched.is_some()
+    }
+
     pub fn snapshot(&self) -> Value {
+        let reported = self.hook_active || self.finished_hook_turn();
+        let launched = self.launched.as_ref();
+        let conversation = self
+            .conversation_id
+            .filter(|_| reported)
+            .or(launched.map(|(_, id)| *id));
+        let provider = self
+            .hook_provider
+            .as_deref()
+            .filter(|_| reported)
+            .or(launched.map(|(provider, _)| provider.as_str()));
         let followup_ready = self.screen_prompt_empty
             && if self.hook_active {
                 self.hook_binding()
@@ -210,11 +240,13 @@ impl Conversation {
             };
         json!({"state":self.state,"source":self.source,"reason":self.reason,"revision":self.revision,
             "followup_ready":followup_ready,
-            "conversation_id":self.conversation_id.filter(|_| self.hook_active || self.finished_hook_turn()).map(|id| id.to_string()),
+            "conversation_id":conversation.map(|id| id.to_string()),
+            // False for a finished report whose CLI has already exited.
+            "conversation_live":conversation.is_some() && (self.hook_active || launched.is_some()),
             "completed_at_ms":self.completed_at_ms,"changed_at_ms":self.changed_at_ms,"work_excerpt":self.work_excerpt,
             "work_request":self.work_request,
             "work_reply":(self.finished_hook_turn() && self.state != "error").then_some(self.work_excerpt.as_ref()).flatten(),
-            "work_provider":self.hook_provider.as_deref().filter(|_| self.hook_active || self.finished_hook_turn()),
+            "work_provider":provider,
             "status_message":(self.source == "osc7501" && self.reason != "Program reported status through OSC 7501").then_some(&self.reason),
             "terminal_completed_count":self.terminal_completed_count,"terminal_ready":self.terminal_ready(),
             "terminal_prompt_visible":self.screen_prompt_visible,"terminal_prompt_empty":self.screen_prompt_empty,
@@ -356,10 +388,14 @@ impl Conversation {
             self.turn_steps
                 .push((step, chrono::Utc::now().timestamp_millis() as u64));
         }
+        let launched = self.launched.take();
         if signal == HookEvent::SessionStart || self.hook_provider.as_deref() != Some(provider) {
             self.conversation_id = None;
         }
         if let Some(id) = agent_id.and_then(|id| Uuid::parse_str(id).ok()) {
+            self.conversation_id = Some(id);
+        } else if let Some((_, id)) = launched.filter(|(tool, _)| tool == provider) {
+            // The first hook of the launched process belongs to its launch ID.
             self.conversation_id = Some(id);
         }
         self.hook_provider = Some(provider.into());
@@ -446,6 +482,7 @@ impl Conversation {
     }
 
     fn end_hook(&mut self, reason: &str) {
+        self.launched = None;
         self.managed_request = None;
         self.startup_ready_seen = false;
         self.awaiting_prompt_hook = false;
@@ -1162,6 +1199,46 @@ mod tests {
             detector.input("next\r");
             assert!(detector.snapshot()["conversation_id"].is_null());
         }
+    }
+
+    #[test]
+    fn launched_conversation_is_known_before_hooks_and_never_outlives_the_session() {
+        let (id, other) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        let launched = || {
+            let mut d = Conversation::new("claude", &[]);
+            d.bind_launch("claude", &id);
+            d
+        };
+        let mut d = launched();
+        assert_eq!(d.snapshot()["conversation_id"], id);
+        assert_eq!(d.snapshot()["work_provider"], "claude");
+        assert_eq!(d.snapshot()["conversation_live"], true);
+        assert_eq!(d.snapshot()["hook"]["active"], false);
+        // A legacy SessionStart without an ID keeps the launch ID once.
+        d.hook("claude", "SessionStart", None, None).unwrap();
+        assert_eq!(d.snapshot()["conversation_id"], id);
+        d.hook("claude", "SessionEnd", None, None).unwrap();
+        assert!(d.snapshot()["conversation_id"].is_null());
+        d.hook("claude", "SessionStart", None, None).unwrap();
+        d.bind_launch("claude", &id);
+        assert!(d.snapshot()["conversation_id"].is_null());
+
+        let mut d = launched();
+        d.hook("claude", "SessionStart", Some(&other), None)
+            .unwrap();
+        assert_eq!(d.snapshot()["conversation_id"], other);
+
+        let mut d = launched();
+        d.hook_process_gone();
+        assert!(d.snapshot()["conversation_id"].is_null());
+        assert!(d.snapshot()["work_provider"].is_null());
+
+        // A finished report keeps its ID for navigation but is no longer live.
+        let mut d = launched();
+        d.hook("claude", "Stop", Some(&id), None).unwrap();
+        d.hook_process_gone();
+        assert_eq!(d.snapshot()["conversation_id"], id);
+        assert_eq!(d.snapshot()["conversation_live"], false);
     }
 
     #[test]

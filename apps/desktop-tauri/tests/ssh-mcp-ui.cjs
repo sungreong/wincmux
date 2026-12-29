@@ -24,7 +24,7 @@ exec "$@"
     await click('dockerAttach');
     await wait('!!document.querySelector(".docker-choice")','Docker fixture');
     await click('dockerCancel');
-    await ev('(()=>{const c=document.querySelector("#container");c.value="a".repeat(64);c.dispatchEvent(new Event("change"));document.querySelector("#directory").value="/tmp";document.querySelector("#openTarget").click()})()');
+    await ev('(()=>{const c=document.querySelector("#container");c.value="a".repeat(64);c.dispatchEvent(new Event("change"));document.querySelector("#directory").value="/tmp";document.querySelector("#targetForm").requestSubmit()})()');
     await wait('document.querySelector("#workspaceContext").textContent.includes("nested-mcp") && !document.querySelector("#newTerminal").disabled','nested shell');
   }
   const dir=path.resolve(__dirname,'../../../artifacts/ssh-mcp');

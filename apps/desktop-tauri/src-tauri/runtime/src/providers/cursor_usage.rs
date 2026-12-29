@@ -90,7 +90,9 @@ fn read_screen(
             input.flush().ok()?;
             submitted = true;
         } else if submitted && screen.contains("Esc to close") {
-            let value = parse(&screen);
+            let Some(value) = parse(&screen) else {
+                continue;
+            };
             // Let the CLI flush its session before the bounded tree-kill fallback.
             for key in [b'\x1b', 3, 3] {
                 if input.write_all(&[key]).is_err() {
@@ -104,7 +106,7 @@ fn read_screen(
                     .recv_timeout(stop.saturating_duration_since(Instant::now()))
                     .is_ok()
             {}
-            return value;
+            return Some(value);
         }
     }
     None

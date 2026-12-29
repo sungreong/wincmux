@@ -1,0 +1,48 @@
+.dv, .dv-content {display:flex;flex-direction:column;gap:3px;min-width:0;min-height:0;}
+.dv {container-type:inline-size;height:100%;min-height:135px;font-size:12px;line-height:1.45;--dv-border:var(--border-default,#48566a);--dv-bg:var(--surface-panel,#202630);--dv-accent:var(--text-link,#83bcff);}
+.dv [hidden] {display:none!important;}
+.dv-content,.dv-scroll,.dv-tree,.dv-raw {flex:1;min-width:0;}
+.dv-tools {position:relative;display:flex;align-items:center;gap:3px;min-width:0;}
+.dv-foot span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.dv-search-toggle {margin-inline-start:auto;}
+.dv-tools strong {font-size:11px;letter-spacing:.04em;color:var(--dv-accent);padding:0 5px;}
+.dv .dv-tools :is(input,select,button),.dv-tree button {height:28px;min-width:28px;max-width:100%;padding:2px 7px;font-size:12px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;border-radius:5px;}
+.dv-tools input {flex:1 1 125px;}
+.dv .dv-tools select {max-width:min(175px,100%);}
+.dv button[aria-pressed=true],.dv td.dv-selected {background:color-mix(in srgb,var(--dv-accent) 24%,var(--dv-bg));}
+.dv .dv-modes {display:flex;gap:2px;flex:none;border-inline-start:1px solid var(--dv-border);padding-inline-start:4px;margin-inline-start:1px;}
+.dv :is(.dv-tools,.dv-tree) button.dv-icon {display:inline-grid;place-items:center;flex:none;width:32px;height:32px;padding:0;background:transparent;border:1px solid transparent;color:inherit;}
+.dv .dv-icon svg {width:18px;height:18px;pointer-events:none;}
+.dv .dv-tools button.dv-icon:disabled {opacity:.42;}
+.dv :is(.dv-tools,.dv-tree) button.dv-icon:enabled:hover {background:color-mix(in srgb,var(--dv-accent) 12%,transparent);}
+.dv .dv-tools button.dv-icon[aria-pressed=true] {border-color:var(--dv-accent);background:color-mix(in srgb,var(--dv-accent) 18%,var(--dv-bg));color:var(--dv-accent);}
+.dv :is(.dv-tools,.dv-tree) button.dv-icon:focus-visible {outline:2px solid var(--dv-accent);outline-offset:-2px;overflow:visible;}
+.dv .dv-tools button.dv-icon:focus-visible::after {content:attr(aria-label);position:absolute;z-index:5;inset-inline-start:0;top:calc(100% + 3px);max-width:100%;padding:4px 7px;white-space:normal;background:var(--dv-bg);border:1px solid var(--dv-border);border-radius:5px;pointer-events:none;}
+.dv .dv-foot button.dv-icon:focus-visible::after {top:auto;bottom:calc(100% + 3px);}
+@container (max-width:300px) {
+  .dv-header strong {display:none;}
+  .dv .dv-tools button.dv-icon {width:28px;}
+  .dv .dv-tools select {padding-inline:3px;flex:1 1 65px;}
+}
+@container (max-width:192px) {
+  .dv-header {overflow-x:auto;scrollbar-width:thin;}
+}
+.dv-scroll,.dv-tree,.dv-raw {overflow:auto;overscroll-behavior:contain;border:1px solid var(--dv-border);border-radius:5px;}
+.dv table {border-spacing:0;border-collapse:separate;width:max-content;min-width:100%;font-size:12px;font-variant-numeric:tabular-nums;user-select:none;}
+.dv :is(th,td) {text-align:left;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;border-right:1px solid var(--dv-border);border-bottom:1px solid var(--dv-border);padding:4px 9px;height:27px;}
+.dv td {cursor:cell;min-width:60px;}
+.dv td:focus-visible {outline:2px solid var(--dv-accent);outline-offset:-2px;}
+.dv tbody tr:hover {background:color-mix(in srgb,var(--dv-accent) 7%,transparent);}
+.dv th {position:sticky;background:var(--dv-bg);z-index:1;}
+.dv th:first-child {left:0;text-align:right;color:var(--text-secondary,#aabbcf);}
+.dv thead th {top:0;z-index:2;padding:0;}
+.dv thead th:first-child {z-index:3;padding:0 9px;}
+.dv th button {display:block;max-width:300px;width:100%;overflow:hidden;text-overflow:ellipsis;text-align:left;white-space:nowrap;color:inherit;font:inherit;border:0;background:transparent;padding:6px 9px;resize:horizontal;}
+.dv th button:hover {color:var(--dv-accent);}
+.dv .dv-foot,.dv-note {color:var(--text-secondary,#aabbcf);}
+.dv-foot [role=status] {margin-left:auto;}
+.dv .dv-tree,.dv .dv-raw {margin:0;padding:8px;font:12px/1.65 var(--font-mono,monospace);}
+.dv-tree details,.dv-leaf {padding-left:14px;overflow-wrap:anywhere;}
+.dv-tree summary {color:var(--dv-accent);cursor:pointer;}
+.dv-tree details {border-left:1px solid var(--dv-border);}
+.dv-note {overflow-wrap:anywhere;max-height:4em;overflow:auto;}

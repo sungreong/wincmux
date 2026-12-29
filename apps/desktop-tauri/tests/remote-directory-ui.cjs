@@ -116,6 +116,33 @@ async function run() {
       assert.equal(await probe("window.browse.path()"), "/home/test/Downloads");
       await click("#directoryList > button");
       assert.equal(await probe("window.browse.path()"), "/home/test");
+      await execute(`
+        el("directoryDialog").close();
+        el("setup").hidden = true;
+        el("workspace").hidden = el("workspaceSidebar").hidden = el("openCode").hidden = false;
+        el("folderFavorites").hidden = el("folderPager").hidden = false;
+        el("folderPageStatus").textContent = "2 / 12";
+        el("openFolderCount").textContent = "12";
+      `);
+      for (const width of [340, 820, 1280]) {
+        await page.eval(`probe.style.width = "${width}px"`);
+        for (const locale of ["ko", "en"]) {
+          await execute(`window.wincmuxI18n.setLanguage("${locale}", false)`);
+          const result = await execute(`
+            const sidebar = el("workspaceSidebar");
+            const heading = el("remoteFoldersTitle").getBoundingClientRect();
+            const buttons = ["folderFavorites", "browse", "saveProfile", "openCode"].map(el);
+            const bounds = buttons.map(b => b.getBoundingClientRect());
+            return {
+              icons: buttons.every(b => b.querySelector("svg") && b.title && b.getAttribute("aria-label")),
+              aligned: bounds.every(b => b.width >= 32 && Math.abs(b.top+b.height/2-heading.top-heading.height/2)<2),
+              fits: heading.right <= bounds[0].left && sidebar.scrollWidth <= sidebar.clientWidth,
+              manual: !!document.querySelector("#openTarget,#targetForm input:not([type=hidden])")
+            };
+          `);
+          assert.deepEqual(result, {icons:true, aligned:true, fits:true, manual:false}, locale+" "+width+" "+JSON.stringify(result));
+        }
+      }
       console.log("Directory checks passed", temp);
     }
   } finally {

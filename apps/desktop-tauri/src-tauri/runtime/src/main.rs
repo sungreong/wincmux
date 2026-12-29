@@ -44,7 +44,8 @@ async fn run() -> Result<()> {
             && wincmux_runtime::providers::events(provider).is_ok()
         {
             let mut bytes = Vec::new();
-            const MAX_HOOK_INPUT: usize = 1024 * 1024;
+            // A JSON escape can take six bytes, plus the hook metadata.
+            const MAX_HOOK_INPUT: usize = 7 * wincmux_runtime::input_history::MAX_PROMPT_BYTES;
             let read = std::io::stdin()
                 .take(MAX_HOOK_INPUT as u64 + 1)
                 .read_to_end(&mut bytes);

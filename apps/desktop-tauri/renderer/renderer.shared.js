@@ -1520,8 +1520,10 @@ function applyAgentState(row) {
     row = { ...row, agent_process_attached: old.agent_process_attached, agent_process_provider: old.agent_process_provider };
   }
   if (old?.wasAttached || row.agent_process_attached) row={...row,wasAttached:true};
+  if (old && JSON.stringify(old) === JSON.stringify(row)) return false;
   state.agentStates.set(row.session_id, row);
   window.wincmuxFocus?.activity(row.session_id,row.state);
+  return true;
 }
 
 function localGroupRows(workspaceId,groupId) {
@@ -1611,7 +1613,12 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
 
     const indexEl = document.createElement("span");
     indexEl.className = "ws-index";
-    indexEl.textContent = String(index + 1);
+    const topPinned = window.wincmuxWorkspaceMarks.has("pin", ["local", ws.id]);
+    if (topPinned) {
+      indexEl.innerHTML = paneIconMarkup("pin");
+      indexEl.title = "Pinned to top";
+      indexEl.setAttribute("aria-label", indexEl.title);
+    } else indexEl.textContent = String(index + 1);
     titleRow.appendChild(indexEl);
 
     const nameEl = document.createElement("button");
@@ -1741,7 +1748,21 @@ function renderWorkspaceRow(ws, index, unreadByWorkspace, mode) {
     graphBtn.setAttribute("aria-label", ws.name + " CodeGraph");
     graphBtn.innerHTML = paneIconMarkup("code");
     graphBtn.onclick = event => { event.stopPropagation(); window.wincmuxGraph.open(ws.id); };
-    actions.append(editBtn, infoBtn, hookBtn, profileBtn, graphBtn, deleteBtn);
+    const pinBtn = document.createElement("button");
+    pinBtn.type = "button";
+    pinBtn.className = "ws-pin-btn";
+    pinBtn.title = topPinned ? "Unpin from top" : "Pin to top";
+    pinBtn.setAttribute("aria-label", pinBtn.title);
+    pinBtn.setAttribute("aria-pressed", String(topPinned));
+    pinBtn.innerHTML = paneIconMarkup("pin");
+    pinBtn.append(document.createTextNode(pinBtn.title));
+    pinBtn.onclick = event => {
+      event.stopPropagation();
+      window.wincmuxWorkspaceMarks.toggle("pin", ["local", ws.id]);
+      renderWorkspaces(ws.id);
+      document.getElementById(actions.id)?.parentElement?.querySelector(".ws-actions-toggle")?.focus();
+    };
+    actions.append(pinBtn, editBtn, infoBtn, hookBtn, profileBtn, graphBtn, deleteBtn);
 
     const actionToggle = document.createElement("button");
     actionToggle.type = "button";
@@ -1871,7 +1892,7 @@ function renderWorkspaceFolderHeader(entry, rows, unreadByWorkspace) {
   return header;
 }
 
-function renderWorkspaces() {
+function renderWorkspaces(revealId) {
   window.refreshLocalActivity?.();
   const unreadByWorkspace = unreadCountsByWorkspace();
   const mode = state.workspaceListMode;
@@ -1884,12 +1905,18 @@ function renderWorkspaces() {
     && (!options.unread || (unreadByWorkspace.get(ws.id) ?? 0) > 0));
   if (options.sort === "recent") filtered.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || String(b.last_active ?? "").localeCompare(String(a.last_active ?? "")));
   if (options.sort === "name") filtered.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || a.name.localeCompare(b.name, window.wincmuxI18n?.language ?? "en", { sensitivity: "base" }));
-  const pageSize = [15, 30, 50].includes(Number(options.pageSize)) ? Number(options.pageSize) : 15;
-  const pages = paginateWorkspaceEntries(workspaceFolderEntries(filtered), pageSize);
+  const marks = window.wincmuxWorkspaceMarks;
+  const pageSize = marks.sizes.includes(Number(options.pageSize)) ? Number(options.pageSize) : 15;
+  const pins = new Set(filtered.filter(ws => marks.has("pin", ["local", ws.id])).map(ws => ws.id));
+  const ordered = marks.pinnedFirst(filtered, ws => pins.has(ws.id));
+  const pages = paginateWorkspaceEntries(workspaceFolderEntries(ordered, pins), pageSize);
   const selectedPage = pages.findIndex((entries) => entries.some((entry) => entry.type === "workspace"
     ? entry.workspace.id === state.selectedWorkspaceId
     : entry.members.some(({ workspace }) => workspace.id === state.selectedWorkspaceId)));
-  if (workspaceLastRenderedSelection !== state.selectedWorkspaceId) {
+  if (typeof revealId === "string") {
+    options.page = pages.findIndex(entries => entries.some(entry => entry.type === "workspace"
+      ? entry.workspace.id === revealId : entry.members.some(row => row.workspace.id === revealId)));
+  } else if (workspaceLastRenderedSelection !== state.selectedWorkspaceId) {
     workspaceLastRenderedSelection = state.selectedWorkspaceId;
     if (selectedPage >= 0) options.page = selectedPage;
   }

@@ -53,11 +53,7 @@ dialog.viewer-editor-dialog[open] { display: flex; flex-direction: column; gap: 
 .workspace-viewer-folder-bar #viewerFolderPath, .workspace-viewer-folder-bar > span { color: var(--text-secondary); font-size: var(--type-label); }
 .workspace-viewer-folder-bar button, .viewer-saved-controls button, .viewer-saved-controls .viewer-folder-trigger { box-sizing: border-box; height: var(--chrome-h); padding: 0 8px; border-color: var(--border-default); border-radius: var(--chrome-radius); background: transparent; color: var(--text-primary); font-size: var(--type-label); }
 .workspace-viewer-folder-bar button:hover:not(:disabled), .viewer-saved-controls button:hover:not(:disabled) { background: var(--surface-hover); }
-.workspace-viewer-search, #searchForm { padding: 6px 5px; gap: 4px; }
-#searchForm .search-primary { flex-wrap: wrap; }
-#searchForm .search-primary > input { flex: 1 1 100%; width: auto; min-width: 0; }
-#searchForm .search-primary > button { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#searchForm .search-primary > #searchClear { flex: 0 0 var(--chrome-h); padding-inline: 0; }
+.workspace-viewer-search, #searchForm { padding: 6px 5px; gap: 4px; container: file-search / inline-size; }
 .workspace-viewer-search-line > input, #searchForm .search-primary > input { border-color: var(--border-default); border-radius: var(--chrome-radius); background: var(--surface-input); }
 .workspace-viewer-search-line > input::placeholder, #searchForm input::placeholder, .workspace-viewer-find input::placeholder { color: var(--text-tertiary); }
 .workspace-viewer-search-line > input:focus, #searchForm input:focus, .workspace-viewer-find input:focus { border-color: var(--accent); }
@@ -91,14 +87,44 @@ dialog.viewer-editor-dialog[open] { display: flex; flex-direction: column; gap: 
 .viewer > header, .workspace-viewer-header { flex-wrap: wrap; }
 .workspace-viewer-find { display: grid; grid-template-columns: minmax(0, 1fr) auto 32px 32px; }
 .workspace-viewer-find > button { width: 32px; min-width: 0; padding-inline: 0; }
-#viewerFolderBar:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-#viewerFolderBar > :is(span, details[open]) { grid-column: 1 / -1; }
+#viewerFolderBar:not([hidden]), .viewer-saved-controls { display: flex; align-items: center; flex-wrap: wrap; }
+#viewerFolderBar > span, .viewer-saved-controls #location { flex: 1 1 100%; }
+#viewerFolderBar .viewer-folder-trigger, .viewer-saved-controls .viewer-folder-trigger { flex: 1 1 96px; }
 #viewerFolderBar #viewerSavedFolderMode { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-#viewerFolderBar:has(details[open]) #viewerSavedFolderMode { grid-column: 1 / -1; }
 #viewerProviders:not([hidden]) { flex-wrap: wrap; max-width: 100%; }
 .viewer-folder-commands { max-width: 100%; }
-:is(.workspace-viewer-folder-bar, .viewer-saved-controls) .viewer-folder-commands > div > button {
-  max-width: 100%; white-space: normal; height: auto; min-height: var(--chrome-h); overflow-wrap: anywhere;
+:is(#viewerSearchForm, #searchForm) > :is(.search-primary, .workspace-viewer-search-line) {
+  display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 32px); align-items: center; gap: 3px;
+}
+:is(#viewerSearchForm, #searchForm) > div:first-child > input { width: 100%; min-width: 0; height: 32px; }
+:is(#viewerSearchForm, #searchForm) > div:first-child > button[data-pane-icon],
+:is(#viewerFolderBar, .viewer-saved-controls) .viewer-folder-commands button:not([hidden]) {
+  position: relative; box-sizing: border-box; display: inline-grid; place-items: center;
+  width: 32px; height: 32px; min-height: 32px; min-width: 32px; padding: 0;
+  overflow: visible; border: 1px solid transparent; color: var(--text-secondary);
+}
+:is(#viewerSearchForm, #searchForm, .viewer-folder-commands) button[data-pane-icon] svg { pointer-events: none; }
+:is(#viewerSearchForm, #searchForm, #viewerFolderBar, .viewer-saved-controls) button[data-pane-icon]:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-hover); }
+:is(#viewerFolderBar, .viewer-saved-controls) .viewer-folder-commands button:disabled { opacity: .6; }
+:is(#viewerFolderBar, .viewer-saved-controls) .viewer-folder-commands button[data-pane-icon=folderSaved] { color: var(--accent); opacity: 1; }
+:is(#viewerSearchForm,#searchForm) > div:first-child > button:is(.is-filtered,[aria-expanded=true]) { color: var(--accent); background: var(--surface-selected); border-color: var(--border-strong); }
+:is(#viewerSearchForm,#searchForm) button[data-count]::after {
+  content: attr(data-count); position: absolute; top: -3px; right: -2px; min-width: 14px;
+  border-radius: 7px; padding: 0 2px; background: var(--accent); color: var(--surface-panel); font: 600 10px/14px var(--font-ui);
+}
+@container file-search (max-width: 208px) {
+  :is(#viewerSearchForm, #searchForm) > :is(.search-primary, .workspace-viewer-search-line) {
+    grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+  }
+  :is(#viewerSearchForm, #searchForm) > div:first-child > input { grid-column: 1 / -1; }
+  :is(#viewerSearchForm, #searchForm) > div:first-child > button[data-pane-icon] {
+    width: 100%; border-color: var(--border-default);
+  }
+}
+.viewer-keyboard-hint {
+  position: fixed; z-index: 2147483646; pointer-events: none; max-width: min(320px, 90vw);
+  padding: 5px 8px; border-radius: var(--radius-control); border: 1px solid var(--border-strong);
+  background: var(--surface-panel); color: var(--text-primary); font-size: var(--type-label); overflow-wrap: anywhere;
 }
 .workspace-viewer-preview-bar .preview-settings, #previewHeader .preview-settings {
   flex: none; padding: 0;

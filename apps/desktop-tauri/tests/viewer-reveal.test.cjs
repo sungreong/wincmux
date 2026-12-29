@@ -7,11 +7,26 @@ const vm = require("node:vm");
 const script = readFileSync(path.join(__dirname, "../renderer/workspace-viewer-panel.js"), "utf8");
 const load = () => {
   const window = {};
+  vm.runInNewContext(readFileSync(path.join(__dirname, "../renderer/terminal-links.js"), "utf8"), { window });
   vm.runInNewContext(script, { window });
   return window.wincmuxViewerPanel;
 };
 // vm arrays come from another realm; compare as plain JSON.
 const plain = value => JSON.parse(JSON.stringify(value));
+
+test("terminal search uses only the last name and never searches for a root or parent", () => {
+  const { fallbackFileName } = load();
+  assert.equal(fallbackFileName("C:\\repo\\old\\결과 보고서.html"), "결과 보고서.html");
+  assert.equal(fallbackFileName("/repo/runs/reports/final/summary.html"), "summary.html");
+  assert.equal(fallbackFileName("src/.env"), ".env");
+  assert.equal(fallbackFileName("src/reports/"), "reports");
+  assert.equal(fallbackFileName("src/summary.html입니다"), "summary.html");
+  assert.equal(fallbackFileName("src/결과.jsonlSee"), "결과.jsonl");
+  assert.equal(fallbackFileName("src/보고서.final.xlsx를"), "보고서.final.xlsx");
+  for (const file of ["app.jsx", "data.jsonc", "archive.tar.gz", "index.html", "a.d.ts", "결과파일.py"])
+    assert.equal(fallbackFileName(file), file);
+  for (const path of ["", "/", "C:\\", "src/..", "./"]) assert.equal(fallbackFileName(path), "");
+});
 
 test("planReveal opens ancestors from the visible root and keeps saved/focus roots", () => {
   const { planReveal } = load();

@@ -346,8 +346,8 @@ pub async fn action(state: &SshWindow, action: &str, params: &Value) -> Result<V
                 };
                 let input = if matches!(action, "terminal-input" | "shell-submit") {
                     let text = params["text"].as_str().ok_or("터미널 입력을 확인하세요.")?;
-                    if text.len() > 128 * 1024 {
-                        return Err("터미널 입력이 너무 깁니다.".into());
+                    if text.len() > wincmux_runtime::input_history::MAX_PROMPT_BYTES {
+                        return Err(wincmux_runtime::input_history::PROMPT_TOO_LONG.into());
                     }
                     let data = text.as_bytes().to_vec();
                     if let Some(reply) = reply {
@@ -454,8 +454,18 @@ pub async fn ssh_pty(
         Some("codex-login") => Some("codex login --device-auth"),
         Some("claude-status") => Some("claude auth status"),
         Some("codex-status") => Some("codex login status"),
-        Some("cursor-agent-login") => Some("NO_OPEN_BROWSER=1 cursor-agent login"),
-        Some("cursor-agent-status") => Some("cursor-agent status"),
+        Some(action @ ("cursor-agent-login" | "cursor-agent-status")) => {
+            prefix.push_str(wincmux_runtime::providers::cursor::REMOTE_LOCATE);
+            if action == "cursor-agent-login" {
+                Some(
+                    r#"case "$executable" in */grok) "$executable" login --device-auth;; *) NO_OPEN_BROWSER=1 cursor-agent login;; esac"#,
+                )
+            } else {
+                Some(
+                    r#"case "$executable" in */grok) "$executable" usage --json;; *) cursor-agent status;; esac"#,
+                )
+            }
+        }
         Some(_) => return Err("Unknown login tool".into()),
         None => None,
     };

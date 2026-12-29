@@ -1,0 +1,150 @@
+/* Voice input settings tab. Shared by local, SSH, and Docker. */
+#settings-page-voice .voice-settings,
+.voice-settings {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  color: var(--text-primary, #e5e9ef);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.voice-settings :is(button, select, input) {
+  font: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+.voice-lead,
+.voice-scope,
+.voice-error,
+.voice-notice {
+  margin: 0 0 8px;
+  color: var(--text-secondary, #a9b1bd);
+  font-size: var(--type-label, 12px);
+  line-height: 1.45;
+}
+.voice-notice { padding-top: 5px; }
+.voice-settings h4 {
+  margin: 16px 0 0;
+  color: var(--accent, #9ab9df);
+  font-size: var(--type-label, 12px);
+  font-weight: var(--weight-strong, 600);
+}
+.voice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-default, #303640) 55%, transparent);
+}
+.voice-settings .voice-copy {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 16em;
+  min-width: 0;
+  margin: 0;
+  color: inherit;
+}
+.voice-settings .voice-copy strong {
+  color: var(--text-primary, #e5e9ef);
+  font-weight: var(--weight-medium, 500);
+}
+.voice-settings .voice-copy small,
+.voice-model-state {
+  color: var(--text-secondary, #a9b1bd);
+  font-size: var(--type-label, 12px);
+  line-height: 1.45;
+}
+.voice-model-state { color: var(--success, #a1c5ac); }
+.voice-model-state.is-idle { color: var(--text-secondary, #a9b1bd); }
+.voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.voice-settings button,
+.voice-settings .voice-select {
+  min-height: var(--form-control-height, 32px);
+  padding: 4px 10px;
+  color: var(--text-primary, #e5e9ef);
+  background: var(--surface-control, #1d2127);
+  border: 1px solid var(--border-strong, #515d6d);
+  border-radius: var(--form-control-radius, 6px);
+  cursor: pointer;
+}
+.voice-settings button:hover:not(:disabled),
+.voice-settings .voice-select:hover:not(:disabled) {
+  background: var(--surface-hover, #282d35);
+}
+.voice-settings button:disabled,
+.voice-settings .voice-select:disabled,
+.voice-settings .voice-switch:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.voice-settings .voice-primary {
+  background: var(--accent, #9ab9df);
+  border-color: transparent;
+  color: var(--text-on-accent, #101923);
+  font-weight: var(--weight-strong, 600);
+}
+.voice-settings .voice-primary:hover:not(:disabled) {
+  background: var(--accent-hover, #bad0eb);
+}
+.voice-settings .voice-danger { color: var(--danger, #e1a0a0); }
+.voice-settings .voice-select {
+  flex: 0 1 220px;
+  min-width: min(100%, 160px);
+}
+.voice-settings input.voice-switch {
+  appearance: none;
+  display: block;
+  width: 44px;
+  height: 24px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-strong, #515d6d);
+  border-radius: 20px;
+  background: var(--surface-input, #111418);
+  cursor: pointer;
+}
+.voice-settings input.voice-switch::after {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: 2px;
+  border-radius: 50%;
+  background: var(--text-secondary, #a9b1bd);
+  transition: transform .15s ease;
+}
+.voice-settings input.voice-switch:checked {
+  background: var(--accent, #9ab9df);
+}
+.voice-settings input.voice-switch:checked::after {
+  transform: translateX(20px);
+  background: var(--surface-panel, #171a1f);
+}
+.voice-settings :is(button, select, input):focus-visible {
+  outline: var(--focus-ring, 2px solid #9ab9df);
+  outline-offset: 2px;
+}
+.voice-error { color: var(--danger, #e1a0a0); }
+.voice-scope { margin: 12px 0 0; }
+@media (max-width: 680px) {
+  .voice-row { align-items: stretch; }
+  .voice-actions,
+  .voice-settings .voice-select { width: 100%; flex-basis: 100%; }
+  .voice-actions button { flex: 1 1 auto; white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-settings input.voice-switch::after { transition: none; }
+}
+@media (forced-colors: active) {
+  .voice-settings input.voice-switch,
+  .voice-settings button,
+  .voice-settings .voice-select { border: 1px solid ButtonText; }
+}

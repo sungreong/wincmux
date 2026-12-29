@@ -80,6 +80,9 @@ target은 정확한 로컬 프로젝트 루트 또는 확인한 워크스페이�
 
 ## AI 요청 추적
 
+- 메시지와 예약 입력은 건당 UTF-8 기준 1MiB(1,048,576바이트)까지 보낸다. 이미지 파일은 별도로 저장하며 메시지에 넣는 경로와 안내 문구는 이 한도에 포함된다. MCP 이미지 업로드는 한 번에 최대 16장, 합계 20MiB다.
+- 대기열 목록의 `prompt_truncated`가 1이면 `prompt`는 미리보기다. 실제 전송에는 저장한 원문을 사용한다.
+
 - terminal_input은 enter=true, 비어 있지 않은 본문, 훅이나 CLI 프로세스로 확인한 Claude·Codex·Cursor 세션일 때만 입력 이력에 남기고 저장에 성공하면 task_id를 반환합니다. 셸 명령, press_key, Enter 없는 초안은 추적하지 않으며 task_id가 없습니다. 확인된 Claude·Codex·Cursor 세션에 bracketed paste로 보낼 때는 본문을 붙여넣고 잠시 기다린 뒤 같은 세션인지 다시 확인하고 Enter를 따로 보냅니다. 입력 이력은 이 Enter에만 붙습니다. 세션이 바뀌었으면 Enter를 보내지 않고 오류를 반환하며, 실패해도 자동으로 다시 보내지 않으므로 입력창의 초안을 확인합니다. 셸과 press_key는 한 번에 보냅니다.
 - queue_followup은 `followup:<id>` 형식의 task_id를 반환합니다. list_followups는 항목마다 task_id를 붙이고 include_status=true이면 작업공간을 지정한 경우에만 최신 20건의 상태를 읽습니다.
 - history 그룹의 get_task_status는 읽기 전용입니다. workspace_id와 task_id 또는 entry_id 중 하나를 보냅니다. 숨긴 항목, 없는 항목, 다른 작업공간 항목은 모두 `Task not found`입니다. 응답 발췌는 include_excerpt=true일 때만 반환하고 요청 본문은 반환하지 않습니다.

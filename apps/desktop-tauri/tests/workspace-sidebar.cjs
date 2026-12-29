@@ -52,16 +52,19 @@ async function run() {
         const visible=buttons.every((button,index)=>{
           const b=button.getBoundingClientRect();
           return button.title && button.getAttribute('aria-label') && button.querySelector('svg') &&
-            b.width>=24 && b.height>=30 && b.top===buttons[0].getBoundingClientRect().top &&
-            (!index || b.left>=buttons[index-1].getBoundingClientRect().right+2) &&
+            b.width>=24 && b.height>=30 &&
+            (!index ? b.bottom+2<=buttons[1].getBoundingClientRect().top :
+              b.top===buttons[1].getBoundingClientRect().top &&
+              (index===1 || b.left>=buttons[index-1].getBoundingClientRect().right+2)) &&
             b.top>=toggle.getBoundingClientRect().bottom &&
             b.bottom<=bounds.bottom && b.bottom<=next.top &&
             b.left>=bounds.left && b.right<=bounds.right &&
             button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
         });
-        return {count:buttons.length,visible};
+        return {count:buttons.length,visible,rects:buttons.map(b=>[b.className,b.getBoundingClientRect().left,b.offsetWidth,b.getBoundingClientRect().top])};
       })()`);
-      assert.deepEqual(layout,{count:6,visible:true},mode);
+      assert.equal(layout.count,7,mode);
+      assert.ok(layout.visible,mode+" "+JSON.stringify(layout.rects));
       if (mode==='simple') {
         const shot=await cdp.request('Page.captureScreenshot',{format:'png',fromSurface:true});
         fs.mkdirSync(path.join(root,'artifacts'),{recursive:true});
@@ -96,6 +99,17 @@ async function run() {
     assert.equal(await group(), 'duplicate');
     assert.equal(await cdp.eval('document.querySelectorAll(".ws-folder-member").length'), 2);
     assert.equal(await cdp.eval('state.workspaceListMode'), 'compact');
+    const toggleTop = () => cdp.eval(`(() => {
+      const actions=document.getElementById("ws-actions-"+${JSON.stringify(ids.second)});
+      actions.parentElement.querySelector(".ws-actions-toggle").click();
+      actions.querySelector(".ws-pin-btn").click();
+    })()`);
+    await toggleTop();
+    await cdp.eval("loadWorkspaces()");
+    assert.equal(await cdp.eval('workspaceList.querySelector(".ws-title").textContent'), "second");
+    assert.equal(await cdp.eval('workspaceList.querySelector(".ws-favorite-btn").getAttribute("aria-pressed")'), "false");
+    await toggleTop();
+    assert.equal(await group(), "duplicate");
     await cdp.eval(`(()=>{const input=document.getElementById('workspaceSearchInput');input.value='project-a';input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
     assert.equal(await cdp.eval('document.querySelectorAll("#workspaceList li:not(.ws-empty)").length'), 1);
     await cdp.eval(`workspaceSearchInput.value='unmatched-90218';workspaceSearchInput.dispatchEvent(new Event("input"))`);

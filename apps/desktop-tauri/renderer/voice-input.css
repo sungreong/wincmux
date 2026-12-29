@@ -1,0 +1,66 @@
+.voice-mic[hidden], .voice-live[hidden] { display: none !important; }
+button.voice-mic { flex: 0 0 32px; width: 32px; height: 32px; padding: 5px; color: var(--text-secondary); }
+button.voice-mic svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+button.voice-mic[aria-pressed=false] svg:last-child,
+button.voice-mic[aria-pressed=true] svg:first-child { display: none; }
+button.voice-mic[aria-pressed=true] { color: var(--danger); background: var(--danger-surface); }
+button.voice-mic[aria-pressed=true] svg:last-child { fill: currentColor; stroke: none; }
+footer:has(.voice-mic:not([hidden])) { flex-wrap: wrap; }
+
+.voice-draft { display: grid; flex: 1; min-height: 44px; grid-template-rows: minmax(0,1fr); }
+.voice-draft textarea { height: 100%; }
+:is(.composer-entry,.voice-draft) > textarea:has(+ .voice-live:not([hidden])) {
+  grid-area: 1 / 1;
+  color: transparent !important;
+  caret-color: transparent;
+}
+:is(.composer-entry,.voice-draft) > textarea:has(+ .voice-live:not([hidden]))::placeholder { opacity: 0; }
+.voice-live {
+  grid-area: 1 / 1;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+  contain: size;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--text-primary);
+  pointer-events: none;
+}
+.composer-entry:has(.voice-live:not([hidden])) .voice-live {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.voice-live span {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 7px 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+.terminal-prompt .voice-live span { padding: calc(var(--space-3) + 1px); }
+.voice-live strong { color: var(--accent); font-weight: inherit; }
+
+.voice-live button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  margin: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  pointer-events: auto;
+}
+.voice-live button:hover { background: var(--surface-hover); color: var(--text-primary); }
+.voice-live button svg { width: 16px; height: 16px; }

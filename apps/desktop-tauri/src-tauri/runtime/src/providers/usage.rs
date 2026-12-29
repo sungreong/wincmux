@@ -74,11 +74,15 @@ impl Adapter {
 
     pub fn remote_script(self, prefix: &str) -> String {
         let (tool, source) = match self {
-            Self::CursorCli => ("cursor-agent", include_str!("cursor_usage.py")),
+            Self::CursorCli => ("\"$executable\"", include_str!("cursor_usage.py")),
             Self::ClaudeOauth => ("claude", include_str!("../../../src/account_usage.py")),
             Self::CodexOauth => ("codex", include_str!("../../../src/account_usage.py")),
         };
-        format!("{prefix}export PATH=\"$HOME/.local/bin:$PATH\"; if command -v python3 >/dev/null; then python3 - {tool} <<'WINCMUX_USAGE'\n{source}\nWINCMUX_USAGE\nelse echo '{{\"state\":\"python\",\"windows\":[]}}'; fi")
+        let locate = match self {
+            Self::CursorCli => super::cursor::REMOTE_LOCATE,
+            _ => "export PATH=\"$HOME/.local/bin:$PATH\";",
+        };
+        format!("{prefix}{locate} if command -v python3 >/dev/null; then python3 - {tool} <<'WINCMUX_USAGE'\n{source}\nWINCMUX_USAGE\nelse echo '{{\"state\":\"python\",\"windows\":[]}}'; fi")
     }
 
     pub fn decode_remote(self, output: &[u8]) -> Value {
@@ -86,7 +90,7 @@ impl Adapter {
             return unavailable();
         };
         normalize(match self {
-            Self::CursorCli if value["state"] != "python" => value["screen"]
+            Self::CursorCli if value.get("screen").is_some() => value["screen"]
                 .as_str()
                 .and_then(cursor_usage::parse)
                 .unwrap_or_else(unavailable),

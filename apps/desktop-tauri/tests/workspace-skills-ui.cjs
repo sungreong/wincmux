@@ -42,7 +42,7 @@ async function run() {
     await main.eval('window.__TAURI__.core.invoke("open_docker_workspace")');
     page = await connect(port, child, target => target.url.includes('ssh-workspace.html'));
     await until(() => page.eval(`[...document.getElementById('container').options].some(option=>option.textContent.includes('${container}'))`).catch(() => false), 'test container');
-    await page.eval(`(() => { const select=document.getElementById('container'); select.value=[...select.options].find(option=>option.textContent.includes('${container}')).value; select.dispatchEvent(new Event('change',{bubbles:true})); document.getElementById('directory').value='/tmp/wincmux-skill-project'; document.getElementById('openTarget').click(); })()`);
+    await page.eval(`(() => { const select=document.getElementById('container'); select.value=[...select.options].find(option=>option.textContent.includes('${container}')).value; select.dispatchEvent(new Event('change',{bubbles:true})); document.getElementById('directory').value='/tmp/wincmux-skill-project'; document.getElementById('targetForm').requestSubmit(); })()`);
     await until(() => page.eval('!document.getElementById("workArea").hidden').catch(() => false), 'Docker workspace');
     const sidebar = await page.eval(`(() => {
       const area=document.getElementById('workArea').getBoundingClientRect();

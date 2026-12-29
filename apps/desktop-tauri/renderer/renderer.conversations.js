@@ -1,5 +1,5 @@
 (() => {
-  let controls;
+  let controls, paneTracker, listedProfiles;
   let dialog, list, info, error, search, provider, children, heading, fromDate, toDate, view, favoritesOnly, compact, pageSize, sortOrder, pageLabel, previous, next;
   let workspaceId = null, targetPaneId = null, targetProfiles, items = [], generation = 0, busy = false, page = 1;
   const preferenceKey = 'wincmux.conversations.preferences.v1';
@@ -10,7 +10,7 @@
     } catch { return {}; }
   }
   const preferences = readPreferences();
-  const itemKey = item => `${item.provider}:${item.id}`;
+  const itemKey = item => `${item.provider}:${String(item.id || '').toLowerCase()}`;
   const marked = (item, field) => preferences[itemKey(item)]?.[field] === true;
   function setMarked(item, field, enabled, focusTarget = null) {
     const focusSnapshot = controls?.captureFocus(focusTarget);
@@ -53,7 +53,20 @@
     const focusSnapshot = dialog?.open
       ? controls?.captureFocus(context.focusTarget ?? { type: 'row', provider: item.provider, id: item.id, action: 'resume' })
       : null;
-    sameWorkspace(wsId); busy = true;
+    sameWorkspace(wsId);
+    // Recheck just before launch so a conversation opened after the list appeared is not started twice.
+    if (dialog?.open && paneTracker) {
+      const live = paneTracker.read().get(itemKey(item));
+      if (live) {
+        if (live.current) { dialog.close(); return null; }
+        const focus = await live.jump();
+        if (!focus) { render(); return null; }
+        dialog.close();
+        if (typeof focus === 'function') focus();
+        return live;
+      }
+    }
+    busy = true;
     if (dialog) { dialog.dataset.busy = 'true'; render(); }
     try {
       const profiles = context.accountProfiles ?? window.wincmuxLocalAccounts?.selection(wsId);
@@ -80,9 +93,11 @@
   function render() {
     if (!list) return;
     list.replaceChildren();
-    const visible = controls.pageItems(items);
+    const openPanes = paneTracker.read();
+    const visible = controls.pageItems(items, openPanes);
     for (let rowIndex = 0; rowIndex < visible.length; rowIndex++) {
       const item = visible[rowIndex];
+      const entry = openPanes.get(itemKey(item));
       const row = element('article', 'conversation-row'); row.dataset.id = item.id; row.dataset.provider = item.provider;
       const icon = element('span', `conversation-icon conversation-${item.provider}`);
       icon.innerHTML = window.wincmuxLaunchProfiles.iconMarkup(item.provider);
@@ -98,7 +113,7 @@
       detail.append(title, meta, cwd, id);
       let missingId = null;
       const missingText = window.wincmuxI18n?.t('Restore the original folder for this conversation.') ?? '대화를 실행했던 원래 폴더를 복원하세요.';
-      if (!item.cwd_exists) {
+      if (!entry && !item.cwd_exists) {
         const missing = element('span', 'conversation-meta conversation-missing-cwd', missingText);
         missingId = `conversation-missing-${rowIndex}`;
         missing.id = missingId;
@@ -120,17 +135,18 @@
       const button = element('button', 'conversation-resume', item.cwd_exists ? '이 대화 재개' : '폴더 없음');
       const providerDisabled = window.wincmuxProviders.some(p => p.id === item.provider && p.uiEnabled === false);
       button.type = 'button'; button.disabled = busy || providerDisabled;
-      if (!item.cwd_exists) {
+      if (!entry && !item.cwd_exists) {
         button.setAttribute('aria-disabled', 'true');
         button.setAttribute('aria-describedby', missingId);
         button.title = missingText;
       } else {
         button.title = item.resume_command;
       }
-      button.addEventListener('click', () => {
+      controls.decorateOpen(row, detail, button, entry);
+      button.addEventListener('click', () => paneTracker.select(item, entry, () => {
         if (!item.cwd_exists) return;
-        void resume(item, { accountProfiles: targetProfiles, focusTarget: { type: 'row', provider: item.provider, id: item.id, action: 'resume', index: rowIndex } }).catch(showError);
-      });
+        void resume(item, { accountProfiles: listedProfiles, focusTarget: { type: 'row', provider: item.provider, id: item.id, action: 'resume', index: rowIndex } }).catch(showError);
+      }));
       row.append(icon, detail, actions, button); list.append(row);
     }
     if (!visible.length) list.append(element('p', 'conversation-empty', items.length
@@ -140,13 +156,16 @@
     for (const button of dialog.querySelectorAll('[data-picker]')) button.disabled = busy;
   }
   async function refresh(force = false) {
+    paneTracker.stop();
     const sequence = ++generation, wsId = workspaceId;
     error.hidden = true; list.replaceChildren(element('p', 'conversation-empty', '프로젝트 대화 이력을 조회하고 있습니다…'));
     try {
-      const result = await rpc('conversation.list', { account_profiles: targetProfiles ?? window.wincmuxLocalAccounts?.selection(wsId), workspace_id: wsId, include_children: children.checked, refresh: force });
+      const profiles = targetProfiles ?? window.wincmuxLocalAccounts?.selection(wsId);
+      const result = await rpc('conversation.list', { account_profiles: profiles, workspace_id: wsId, include_children: children.checked, refresh: force });
       if (sequence !== generation || workspaceId !== wsId || !dialog.open) return;
-      sameWorkspace(wsId); items = result.items ?? [];
+      sameWorkspace(wsId); listedProfiles = profiles; items = result.items ?? [];
       dialog.querySelector('.conversation-warning').textContent = (result.warnings ?? []).join(' '); render();
+      paneTracker.watch();
     } catch (err) { if (sequence === generation) { items = []; render(); showError(err); } }
   }
   async function open(paneId = state.selectedPaneId, context = {}) {
@@ -210,6 +229,10 @@
     controls = window.wincmuxConversationControls({ dialog, list, info, search, provider, fromDate, toDate, view, favoritesOnly,
       compact, pageSize, sortOrder, pageLabel, previous, next, marked, itemKey, render,
       getPage: () => page, setPage: value => { page = value; } });
+    paneTracker = window.wincmuxConversationPanes({ dialog, controls, render, itemKey, report: showError,
+      terminals: () => window.wincmuxLocalConversationTargets?.terminals(workspaceId) ?? [],
+      profiles: () => listedProfiles,
+      jump: row => window.wincmuxLocalConversationTargets.jump(workspaceId, row) });
     children.addEventListener('change', () => { void refresh(); });
     dialog.querySelector('[data-action="refresh"]').addEventListener('click', () => { void refresh(true); });
     dialog.querySelector('[data-action="close"]').addEventListener('click', () => dialog.close());

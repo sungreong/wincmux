@@ -15,6 +15,7 @@ async function run() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wincmux-viewer-live-'));
   const project = path.join(temp, 'project');
   fs.mkdirSync(project);
+  if(process.argv.includes('--data-viewer'))require('./data-viewer-ui.cjs').create(project);
   const lines = n => Array.from({ length: n }, (_, i) => `line ${i} stable`).join('\n');
   fs.writeFileSync(path.join(project, 'note.txt'), lines(400));
   fs.writeFileSync(path.join(project, 'other.txt'), 'unrelated');
@@ -52,6 +53,7 @@ async function run() {
     await ev('wincmuxWorkspaceViewer.open("files")');
     await until(() => ev(`!!document.querySelector('#viewerTree button[title="note.txt"]')`), 'file tree', LIVE);
 
+    if(process.argv.includes('--data-viewer'))return await require('./data-viewer-ui.cjs').verify(cdp,'local',name=>ev('document.querySelector(\'#viewerTree button[title="'+name+'"]\').click()'));
     // The probe API reports one stamp per path and changes only for the touched file.
     const probe = () => ev(`window.wincmux.viewerAction('viewer-probe',${JSON.stringify(project)},{paths:['note.txt','other.txt','missing.txt']}).then(r=>r.stamps)`);
     const before = await probe();

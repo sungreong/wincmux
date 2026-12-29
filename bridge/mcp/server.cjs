@@ -7,7 +7,7 @@ const readline = require('node:readline');
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 
-let version = '0.2.323';
+let version = '0.2.337';
 try { version = require('../../package.json').version; } catch { /* Bundled resource has no package.json. */ }
 const pipe = process.env.WINCMUX_TAURI_PIPE || '\\\\.\\pipe\\wincmux-tauri-rpc';
 const catalog = require(fs.existsSync(path.join(__dirname, 'catalog.json'))
@@ -83,6 +83,11 @@ const skillLookup = {
 };
 const registry = require('./tools.json');
 const groups = [...new Set(registry.map(row=>row.group))];
+const maxPromptBytes = 1024 * 1024;
+const promptSchema = { type: 'string', maxLength: maxPromptBytes, description: 'Up to 1 MiB of UTF-8 text including image references.' };
+function checkPromptSize(text) {
+  if (Buffer.byteLength(text, 'utf8') > maxPromptBytes) throw Error('Message exceeds 1 MiB (1,048,576 UTF-8 bytes).');
+}
 const tools = [
   tool('wincmux_mode','Central WinCMux entry. Discover groups, list tools in a group, inspect one schema, then run it with arguments. For code symbols, callers or impact, first call groups, then tools in code_search, then describe, then run. Never skip discovery. Only run executes a tool. Pass mode=guide for the shared skill. Refresh after changes.',
     required({mode:{type:'string',enum:['groups','tools','describe','run','refresh','guide']},group:{type:'string',enum:groups},tool:{type:'string'},arguments:{type:'object',additionalProperties:true}},['mode']),false),
@@ -173,16 +178,16 @@ const tools = [
       images:{type:'array',minItems:1,maxItems:16,items:required({
         path:{type:'string',description:'Absolute image file path on the Windows MCP host. Use either path or data_url.'},
         data_url:{type:'string',description:'Base64 data URL for PNG, JPEG, WebP or GIF.'},title:{type:'string',maxLength:120}
-      },[])},question:{type:'string'},delivery:{type:'string',enum:['save','insert','submit']}
+      },[])},question:promptSchema,delivery:{type:'string',enum:['save','insert','submit']}
     },['workspace_id','pane_id','session_id','images']),false),
   tool('wincmux_terminal_input', 'Type text directly into a running terminal. Set enter=true to submit once (confirmed Claude, Codex and Cursor sessions receive Enter separately after a bracketed paste; it is not resent if that fails). This sends immediately, including while an agent is busy; use wincmux_queue_followup to wait. A submitted prompt to a confirmed Claude, Codex or Cursor session returns task_id when its history is saved; shells, keys and drafts are not tracked.',
-    required({ window_id: windowId, session_id: sid, text: { type: 'string', maxLength: 16000 }, enter: { type: 'boolean' } }, ['session_id', 'text']), false),
+    required({ window_id: windowId, session_id: sid, text: promptSchema, enter: { type: 'boolean' } }, ['session_id', 'text']), false),
   tool('wincmux_press_key', 'Press Enter, Escape, Tab, Ctrl+C, or an arrow in a running terminal.',
     required({ window_id: windowId, session_id: sid, key: { type: 'string', enum: ['enter', 'escape', 'tab', 'ctrl_c', 'up', 'down', 'left', 'right'] } }, ['session_id', 'key']), false),
   tool('wincmux_close_terminal', 'Close one specified terminal session. This ends its running process and any pending follow-ups.',
     required({ window_id: windowId, session_id: sid }, ['session_id']), false),
   tool('wincmux_queue_followup', 'Queue a prompt for a specific running Claude, Codex or Cursor terminal. when_ready sends as soon as the CLI accepts input; after_completion waits for a new completed turn. Returns task_id for wincmux_get_task_status.',
-    required({ window_id: windowId, session_id: sid, prompt: { type: 'string', minLength: 1, maxLength: 16000 }, delivery_mode: { type: 'string', enum: ['when_ready', 'after_completion', 'at_time'] }, due_at: { type: 'integer' } }, ['session_id', 'prompt']), false),
+    required({ window_id: windowId, session_id: sid, prompt: { ...promptSchema, minLength: 1 }, delivery_mode: { type: 'string', enum: ['when_ready', 'after_completion', 'at_time'] }, due_at: { type: 'integer' } }, ['session_id', 'prompt']), false),
   tool('wincmux_send_followup_now', 'Submit one pending or paused follow-up to its bound terminal immediately, without waiting for readiness or scheduled time. The agent may process it later.',
     required({ id: { type: 'string', description: 'Follow-up ID from wincmux_list_followups' } }, ['id']), false),
   tool('wincmux_list_followups', 'List queued and recently sent follow-up prompts, optionally for one terminal. Each item has task_id. include_status reads state for the 20 newest items and requires a workspace.',
@@ -507,6 +512,7 @@ async function uploadImages(args) {
   if (!Array.isArray(images) || !images.length || images.length>16) throw Error('Choose 1 to 16 images.');
   if (!['save','insert','submit'].includes(delivery) || typeof question!=='string' || (question && delivery==='save'))
     throw Error('Use insert or submit with a question.');
+  checkPromptSize(question);
   let remaining = 20*1024*1024;
   const payload = [];
   for (const item of images) {
@@ -1003,7 +1009,8 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
     case 'wincmux_upload_images': return uploadImages(args);
     case 'wincmux_terminal_input': {
       const session_id = string(args.session_id, 'session_id');
-      if (typeof args.text !== 'string' || args.text.length > 16000) throw Error('text must be at most 16000 characters');
+      if (typeof args.text !== 'string') throw Error('text must be a string');
+      checkPromptSize(args.text);
       if (/[\x00-\x08\x0b-\x1f\x7f]/.test(args.text)) throw Error('text contains a terminal control character');
       if (args.enter !== undefined && typeof args.enter !== 'boolean') throw Error('enter must be boolean');
       let data = args.text;
@@ -1064,6 +1071,7 @@ async function dispatchTool(name, args = {}, resolvedProfile) {
     case 'wincmux_queue_followup': {
       const session_id = string(args.session_id, 'session_id');
       const prompt = string(args.prompt, 'prompt');
+      checkPromptSize(prompt);
       const delivery_mode = args.delivery_mode ?? 'when_ready';
       if (!['when_ready', 'after_completion', 'at_time'].includes(delivery_mode)) throw Error('invalid delivery_mode');
       if (delivery_mode === 'at_time' && !Number.isInteger(args.due_at)) throw Error('due_at is required for at_time');
@@ -1201,9 +1209,14 @@ function start() {
     let message;
     try {
       const bytes = Buffer.byteLength(line,'utf8');
-      if (bytes > 28*1024*1024) throw Error('MCP request too large');
+      if (bytes > 34 * maxPromptBytes) throw Error('MCP request too large');
       message = JSON.parse(line);
-      if (bytes > 1024*1024 && !(message.method==='tools/call' && route(message.params?.name,message.params?.arguments).name==='wincmux_upload_images')) throw Error('MCP request too large');
+      if (bytes > maxPromptBytes) {
+        // The wire envelope includes JSON escapes, tool routing and possibly base64 images.
+        const tool = message.method === 'tools/call' && route(message.params?.name, message.params?.arguments).name;
+        const input = tool === 'wincmux_terminal_input' || tool === 'wincmux_queue_followup';
+        if (tool !== 'wincmux_upload_images' && !(input && bytes <= 7 * maxPromptBytes)) throw Error('MCP request too large');
+      }
       const response = await handle(message);
       if (message.method==='tools/list' && response?.result) last=JSON.stringify(response.result.tools.map(t=>t.name));
       if (message.params?.name==='wincmux_mode' && message.params.arguments?.mode==='refresh') void refresh();

@@ -1,5 +1,5 @@
 use crate::{
-    assets, core,
+    assets, core, download_destination,
     store::{self, text, Result},
     terminal::hidden_command,
     toast, workspace_viewer,
@@ -159,11 +159,10 @@ impl Desktop {
                             .and_then(|value| value.to_str())
                             .ok_or("invalid file name")?;
                         let Some(destination) =
-                            app.dialog().file().set_file_name(name).blocking_save_file()
+                            download_destination::choose(app, name, p["language"] == "en")?
                         else {
                             return Ok(json!({"cancelled":true}));
                         };
-                        let destination = destination.into_path()?;
                         if source == destination
                             || destination.exists() && source == destination.canonicalize()?
                         {

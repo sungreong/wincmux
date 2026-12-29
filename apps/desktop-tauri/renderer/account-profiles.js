@@ -96,6 +96,12 @@
     const cacheKey = key(ctx.scope,tool,id,usage);
     const providerKey = key(ctx.scope,tool);
     const now = Date.now();
+    if (lookups.size >= 128) {
+      for (const [k,item] of lookups) {
+        if (!item.pending && now - (item.time ?? 0) >= identityTTL) lookups.delete(k);
+      }
+      for (const [k,until] of cooldowns) if (until <= now) cooldowns.delete(k);
+    }
     let entry = lookups.get(cacheKey);
     const accountKey = usage ? usageKey(ctx.scope,tool,id,email,quotaScope) : null;
     const storage = accountKey || snapshotKey(ctx.scope,tool,id);
